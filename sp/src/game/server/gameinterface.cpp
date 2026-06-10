@@ -129,6 +129,9 @@ extern ConVar tf_mm_servermode;
 #include "replay/ireplaysystem.h"
 #endif
 
+#include "GhostEngine.h"
+#include "timer.h"
+
 extern IToolFrameworkServer *g_pToolFrameworkServer;
 extern IParticleSystemQuery *g_pParticleSystemQuery;
 
@@ -1204,7 +1207,28 @@ void CServerGameDLL::GameFrame( bool simulating )
 		gpGlobals->frametime *= 2.0f;
 	}
 
+	if (BlaTimer::timer()->IsRunning()) 
+	{
+		if (BlaTimer::timer()->InLevelLoad())
+		{
+			CBasePlayer* player = UTIL_GetLocalPlayer();
+			if (player)
+			{
+				//Msg("Found the player at tick %f!\n", (float) gpGlobals->tickcount);
+				BlaTimer::timer()->Init((float)gpGlobals->tickcount);
+				BlaTimer::timer()->SetRunning(true);
+			}
+		}
+		else
+		{
+			BlaTimer::timer()->DispatchTimeMessage();
+		}
+	}
+
 	float oldframetime = gpGlobals->frametime;
+
+	if (!BlaTimer::timer()->InLevelLoad())
+		GhostEngine::flPlayTime += gpGlobals->interval_per_tick;
 
 #ifdef _DEBUG
 	// For profiling.. let them enable/disable the networkvar manual mode stuff.
@@ -1375,6 +1399,17 @@ void CServerGameDLL::LevelShutdown( void )
 	g_pServerBenchmark->EndBenchmark();
 
 	MDLCACHE_CRITICAL_SECTION();
+
+	GhostEngine::getEngine()->transferGhostData();
+	// ScriptedSnark: FIXME
+#if 0
+	GhostOnlineEngine::getEngine()->inTransition = true;
+#endif
+	if (BlaTimer::timer()->IsRunning())
+	{
+		BlaTimer::timer()->SetLevelLoad(true);
+	}
+
 	IGameSystem::LevelShutdownPreEntityAllSystems();
 
 	// YWB:
@@ -2712,6 +2747,12 @@ void CServerGameClients::ClientDisconnect( edict_t *pEdict )
 		// Make sure anything we "own" is simulated by the server from now on
 		player->ClearPlayerSimulationList();
 #endif
+
+		if (BlaTimer::timer()->IsRunning())
+		{
+			BlaTimer::timer()->SetLevelLoad(true);
+		}
+
 		#if defined( TF_DLL )
 			if ( !player->IsFakeClient() )
 			{

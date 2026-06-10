@@ -23,6 +23,8 @@
 #include "game.h"
 #include "player_resource.h"
 #include "engine/IEngineSound.h"
+#include "GhostEngine.h"
+#include "timer.h"
 
 #include "tier0/vprof.h"
 

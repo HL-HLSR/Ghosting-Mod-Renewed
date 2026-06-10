@@ -15,6 +15,9 @@
 #include "eventqueue.h"
 #include "soundent.h"
 #include "logicrelay.h"
+#include "GhostEngine.h"
+#include "timer.h"
+#include "GhostRecord.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -142,6 +145,31 @@ void CLogicRelay::InputTrigger( inputdata_t &inputdata )
 {
 	if ((!m_bDisabled) && (!m_bWaitForRefire))
 	{
+		//CREDIT TO NoFaTe a.k.a. OrfeasZ for the start/end catch!
+		const char* name = GetEntityName().ToCStr();
+
+		//trainstation_01 (train starts moving), start recording, playback, and timer
+		if (Q_strcmp(name, "logic_start_train") == 0)
+		{
+			GhostEngine::flPlayTime = .0f;
+			GhostEngine::getEngine()->stopAllRuns();
+			engine->ClientCommand(UTIL_GetLocalPlayer()->edict(), "gh_stop");
+
+			BlaTimer::timer()->Start();
+			GhostEngine::getEngine()->playAllGhosts();
+			if (GhostEngine::getEngine()->shouldAutoRecord()) engine->ClientCommand(UTIL_GetLocalPlayer()->edict(), "gh_record");
+
+			// ScriptedSnark: FIXME
+#if 0
+			const char* pszRuns = gh_autoplay.GetString();
+			CUtlVector<char*> vecRuns;
+			Q_SplitString(pszRuns, "/", vecRuns);
+			if (pszRuns != NULL)
+				for (int i = 0; i < vecRuns.Size(); i++)
+					GhostEngine::getEngine()->StartRun(vecRuns[i], true);
+#endif
+		}
+
 		m_OnTrigger.FireOutput( inputdata.pActivator, this );
 		
 		if (m_spawnflags & SF_REMOVE_ON_FIRE)

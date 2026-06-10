@@ -69,6 +69,8 @@
 #include "dt_utlvector_send.h"
 #include "vote_controller.h"
 #include "ai_speech.h"
+#include "GhostEngine.h"
+#include "timer.h"
 
 #if defined USES_ECON_ITEMS
 #include "econ_wearable.h"
@@ -7578,6 +7580,24 @@ END_DATADESC()
 
 void CStripWeapons::InputStripWeapons(inputdata_t &data)
 {
+	CBasePlayer* pLocalPlayer = UTIL_GetLocalPlayer();
+
+	if (!Q_strcmp(GetEntityName().ToCStr(), "weaponstrip_end_game")
+		&& pLocalPlayer->GetAbsOrigin().DistTo(Vector(-2449.5f, -1380.2f, -446.f)) > 256.f
+		&& pLocalPlayer->GetActiveWeapon())
+	{
+		// This too
+#if 0
+		float finalTick = BlaTimer::timer()->GetCurrentTime();
+#endif
+		BlaTimer::timer()->Stop();
+		// ScriptedSnark: FIXME
+#if 0
+		GhostRecord::endRun(finalTick);
+#endif
+		engine->ClientCommand(pLocalPlayer->edict(), "stop");
+	}
+
 	StripWeapons(data, false);
 }
 
