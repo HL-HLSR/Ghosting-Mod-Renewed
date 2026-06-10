@@ -54,3 +54,8 @@ config.cfg
 # shader files
 *.tmp
 
+*.vcxproj
+*.vcxproj.filters
+*.sln
+*.vpc_crc
+/sp/src/.vs/games
