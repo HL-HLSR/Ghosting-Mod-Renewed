@@ -77,6 +77,8 @@ public:
 public:
 
 	bool	IsRunningEnterExitAnim( void ) { return m_bEnterAnimOn || m_bExitAnimOn; }
+	float   GetSpeed() { return m_AirBoatSpeed; }
+
 	// NVNT added to check if the vehicle needs to aim
 	virtual bool HasGun(void){return m_bHasGun;}
 
@@ -93,6 +95,7 @@ protected:
 
 	CHandle<C_BasePlayer>		m_hPlayer;
 	int							m_nSpeed;
+	float						m_AirBoatSpeed;
 	int							m_nRPM;
 	float						m_flThrottle;
 	int							m_nBoostTimeLeft;
