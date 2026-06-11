@@ -53,7 +53,7 @@ ConVar player_limit_jump_speed( "player_limit_jump_speed", "1", FCVAR_REPLICATED
 // option_duck_method is a carrier convar. Its sole purpose is to serve an easy-to-flip
 // convar which is ONLY set by the X360 controller menu to tell us which way to bind the
 // duck controls. Its value is meaningless anytime we don't have the options window open.
-ConVar option_duck_method("option_duck_method", "1", FCVAR_REPLICATED|FCVAR_ARCHIVE );// 0 = HOLD to duck, 1 = Duck is a toggle
+ConVar option_duck_method("option_duck_method", "0", FCVAR_REPLICATED|FCVAR_ARCHIVE );// 0 = HOLD to duck, 1 = Duck is a toggle
 
 #ifdef STAGING_ONLY
 #ifdef CLIENT_DLL
@@ -1736,8 +1736,8 @@ void CGameMovement::AirAccelerate( Vector& wishdir, float wishspeed, float accel
 	accelspeed = accel * wishspeed * gpGlobals->frametime * player->m_surfaceFriction;
 
 	// Cap it
-	if (accelspeed > addspeed)
-		accelspeed = addspeed;
+	if (accelspeed > (addspeed * 2))
+		accelspeed = (addspeed * 2);
 	
 	// Adjust pmove vel.
 	for (i=0 ; i<3 ; i++)
@@ -2404,6 +2404,8 @@ bool CGameMovement::CheckJumpButton( void )
 		return false;
 #endif
 
+	// ScriptedSnark: TODO: bla_pogo
+
 	if ( mv->m_nOldButtons & IN_JUMP )
 		return false;		// don't pogo stick
 
@@ -2433,8 +2435,8 @@ bool CGameMovement::CheckJumpButton( void )
 	if ( g_bMovementOptimizations )
 	{
 #if defined(HL2_DLL) || defined(HL2_CLIENT_DLL)
-		Assert( GetCurrentGravity() == 600.0f );
-		flMul = 160.0f;	// approx. 21 units.
+		Assert(sv_gravity.GetFloat() == 800.0f);
+		flMul = sqrt(2 * sv_gravity.GetFloat() * GAMEMOVEMENT_JUMP_HEIGHT);
 #else
 		Assert( GetCurrentGravity() == 800.0f );
 		flMul = 268.3281572999747f;
@@ -2474,6 +2476,8 @@ bool CGameMovement::CheckJumpButton( void )
 		vecForward.z = 0;
 		VectorNormalize( vecForward );
 		
+		// ABH
+#if 0
 		// We give a certain percentage of the current forward movement as a bonus to the jump speed.  That bonus is clipped
 		// to not accumulate over time.
 		float flSpeedBoostPerc = ( !pMoveData->m_bIsSprinting && !player->m_Local.m_bDucked ) ? 0.5f : 0.1f;
@@ -2492,6 +2496,15 @@ bool CGameMovement::CheckJumpButton( void )
 
 		// Add it on
 		VectorAdd( (vecForward*flSpeedAddition), mv->m_vecVelocity, mv->m_vecVelocity );
+#endif
+
+		// good ol' bunny-hopping
+		float flBoost = 0.1f;
+		if (!pMoveData->m_bIsSprinting && !player->m_Local.m_bDucked)
+			flBoost = 0.5f;
+
+		for (int iAxis = 0; iAxis < 2; iAxis++)
+			vecForward[iAxis] *= (mv->m_flForwardMove * flBoost);
 	}
 #endif
 
@@ -2508,7 +2521,7 @@ bool CGameMovement::CheckJumpButton( void )
 	if ( gpGlobals->maxClients == 1 )
 	{
 		player->m_Local.m_flJumpTime = GAMEMOVEMENT_JUMP_TIME;
-		player->m_Local.m_bInDuckJump = true;
+		player->m_Local.m_bInDuckJump = false;
 	}
 
 #if defined( HL2_DLL )
@@ -4026,7 +4039,7 @@ void CGameMovement::FixPlayerCrouchStuck( bool upward )
 		return;
 	
 	VectorCopy( mv->GetAbsOrigin(), test );	
-	for ( i = 0; i < 36; i++ )
+	for ( i = 0; i < 72; i++ )
 	{
 		Vector org = mv->GetAbsOrigin();
 		org.z += direction;
@@ -4051,16 +4064,17 @@ bool CGameMovement::CanUnduck()
 	{
 		for ( i = 0; i < 3; i++ )
 		{
-			newOrigin[i] += ( VEC_DUCK_HULL_MIN_SCALED( player )[i] - VEC_HULL_MIN_SCALED( player )[i] );
+			newOrigin[i] += ( VEC_DUCK_HULL_MIN_SCALED( player )[i] + VEC_HULL_MIN_SCALED( player )[i] );
 		}
 	}
 	else
 	{
 		// If in air an letting go of crouch, make sure we can offset origin to make
 		//  up for uncrouching
-		Vector hullSizeNormal = VEC_HULL_MAX_SCALED( player ) - VEC_HULL_MIN_SCALED( player );
-		Vector hullSizeCrouch = VEC_DUCK_HULL_MAX_SCALED( player ) - VEC_DUCK_HULL_MIN_SCALED( player );
-		Vector viewDelta = ( hullSizeNormal - hullSizeCrouch );
+		Vector hullSizeNormal = VEC_HULL_MAX_SCALED( player ) + VEC_HULL_MIN_SCALED( player );
+		Vector hullSizeCrouch = VEC_DUCK_HULL_MAX_SCALED( player ) + VEC_DUCK_HULL_MIN_SCALED( player );
+		Vector viewDelta = hullSizeNormal;
+		viewDelta.z += 36;
 		viewDelta.Negate();
 		VectorAdd( newOrigin, viewDelta, newOrigin );
 	}
@@ -4308,12 +4322,12 @@ bool CGameMovement::CanUnDuckJump( trace_t &trace )
 {
 	// Trace down to the stand position and see if we can stand.
 	Vector vecEnd( mv->GetAbsOrigin() );
-	vecEnd.z -= 36.0f;						// This will have to change if bounding hull change!
+	vecEnd.z -= 18.0f;						// This will have to change if bounding hull change!
 	TracePlayerBBox( mv->GetAbsOrigin(), vecEnd, PlayerSolidMask(), COLLISION_GROUP_PLAYER_MOVEMENT, trace );
 	if ( trace.fraction < 1.0f )
 	{
 		// Find the endpoint.
-		vecEnd.z = mv->GetAbsOrigin().z + ( -36.0f * trace.fraction );
+		vecEnd.z = mv->GetAbsOrigin().z + ( -18.0f * trace.fraction );
 
 		// Test a normal hull.
 		trace_t traceUp;
