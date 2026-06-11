@@ -71,6 +71,7 @@
 #include "ai_speech.h"
 #include "GhostEngine.h"
 #include "timer.h"
+#include "GhostRecord.h"
 
 #if defined USES_ECON_ITEMS
 #include "econ_wearable.h"
@@ -7586,15 +7587,11 @@ void CStripWeapons::InputStripWeapons(inputdata_t &data)
 		&& pLocalPlayer->GetAbsOrigin().DistTo(Vector(-2449.5f, -1380.2f, -446.f)) > 256.f
 		&& pLocalPlayer->GetActiveWeapon())
 	{
-		// This too
-#if 0
 		float finalTick = BlaTimer::timer()->GetCurrentTime();
-#endif
+
 		BlaTimer::timer()->Stop();
-		// ScriptedSnark: FIXME
-#if 0
 		GhostRecord::endRun(finalTick);
-#endif
+
 		engine->ClientCommand(pLocalPlayer->edict(), "stop");
 	}
 

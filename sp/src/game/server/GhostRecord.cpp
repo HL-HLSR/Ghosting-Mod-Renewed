@@ -65,19 +65,19 @@ void GhostRecord::writeHeader() {
 	filesystem->Write(&version, sizeof(version), myFile); 
 	unsigned char game = 0x00;//HL2
 	filesystem->Write(&game, sizeof(game), myFile);
-	unsigned char gr = gpGlobals->ghostRed;
+	unsigned char gr = GhostEngine::ghostRed;
 	filesystem->Write(&gr, sizeof(gr), myFile);//ghost red
-	unsigned char gg = gpGlobals->ghostGreen;
+	unsigned char gg = GhostEngine::ghostGreen;
 	filesystem->Write(&gg, sizeof(gg), myFile);//ghost green
-	unsigned char gb = gpGlobals->ghostBlue;
+	unsigned char gb = GhostEngine::ghostBlue;
 	filesystem->Write(&gb, sizeof(gb), myFile);//ghost blue
-	unsigned char tr = gpGlobals->trailRed;
+	unsigned char tr = GhostEngine::trailRed;
 	filesystem->Write(&tr, sizeof(tr), myFile);//trail red
-	unsigned char tg = gpGlobals->trailGreen;
+	unsigned char tg = GhostEngine::trailGreen;
 	filesystem->Write(&tg, sizeof(tg), myFile);//trail green
-	unsigned char tb = gpGlobals->trailBlue;
+	unsigned char tb = GhostEngine::trailBlue;
 	filesystem->Write(&tb, sizeof(tb), myFile);//trail blue
-	unsigned char tl = gpGlobals->trailLength;
+	unsigned char tl = GhostEngine::trailLength;
 	filesystem->Write(&tl, sizeof(tl), myFile);//trail length
 }
 
@@ -123,9 +123,8 @@ void GhostRecord::record(const CCommand &args) {
 	Q_strcpy(playerName, ghName.GetString());
 	Q_strcpy(fileName, "runs/");
 	if (args.ArgC() > 1 && (Q_strcmp(args.Arg(1), "") != 0)) {
-		Q_strcat(fileName, args.Arg(1), sizeof(fileName));//specified name
+		Q_strcat(fileName, args.Arg(1), sizeof(fileName));
 	} else {
-		//gets the next avaliable filename for starting to record.
 		char fileNameGenerated[MAX_PATH];
 		GhostUtils::generateFileName(playerName, fileNameGenerated);
 		if (fileNameGenerated) {
@@ -134,7 +133,7 @@ void GhostRecord::record(const CCommand &args) {
 	}
 	V_SetExtension(fileName, ".run", sizeof(fileName));
 	Msg("File name is %s\n", fileName);
-	if (!(filesystem->FileExists(fileName, "MOD"))) {//this is for the user-specified file
+	if (!(filesystem->FileExists(fileName, "MOD"))) {
 		Msg("Recording to %s...\n", fileName);
 		myFile = filesystem->Open(fileName, "w+b", "MOD");
 		shouldRecord = true;

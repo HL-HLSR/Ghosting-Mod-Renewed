@@ -18,7 +18,7 @@ public:
 		{
 			toCopyInto.AddToTail(Q_atoi(parts[index]));
 			++index;
-			parts[index] = strtok(0, " ");
+			parts[index] = strtok(0, delim);
 		}  
 	}
 
@@ -34,7 +34,7 @@ public:
 				vec[2] = 60;
 			}
 		} else {
-			vec.RemoveAll();
+			vec.SetSize(3);
 			vec[0] = 237;
 			vec[1] = 133;
 			vec[2] = 60;
@@ -45,12 +45,15 @@ public:
 	//and assigns the r, g, b values to the vector.
 	static void getColor(const char* word, CUtlVector<unsigned char> &vec) {
 		if (!word) {
+			vec.SetSize(3);
 			vec[0] = 237;
 			vec[1] = 133;
 			vec[2] = 60;
+			return;
 		}
 		splitByDelimeter(word, " ", vec);
 		if (vec.Count() == 0) {//default to orange
+			vec.SetSize(3);
 			vec[0] = 237;
 			vec[1] = 133;
 			vec[2] = 60;
@@ -59,6 +62,7 @@ public:
 				fixInts(vec);
 			} else {
 				vec.RemoveAll();
+				vec.SetSize(3);
 				vec[0] = 237;
 				vec[1] = 133;
 				vec[2] = 60;
@@ -206,8 +210,8 @@ public:
 	static int getFileCount(const char* searchkey) {
 		char fileName[256];
 		Q_strcpy(fileName, "runs/");
-		Q_strcat(fileName, searchkey, 256);
-		Q_strcat(fileName, "_*.run", 256);
+		Q_strcat(fileName, searchkey, sizeof(fileName));
+		Q_strcat(fileName, "_*.run", sizeof(fileName));
 		int toReturn = 0;
 		FileFindHandle_t findHandle; // note: FileFINDHandle
 		const char *pFilename = filesystem->FindFirstEx(fileName, "MOD", &findHandle );

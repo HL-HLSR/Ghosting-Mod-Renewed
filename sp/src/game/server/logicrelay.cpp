@@ -137,7 +137,7 @@ void CLogicRelay::InputToggle( inputdata_t &inputdata )
 	m_bDisabled = !m_bDisabled;
 }
 
-
+extern ConVar gh_autoplay;
 //-----------------------------------------------------------------------------
 // Purpose: Input handler that triggers the relay.
 //-----------------------------------------------------------------------------
@@ -159,15 +159,12 @@ void CLogicRelay::InputTrigger( inputdata_t &inputdata )
 			GhostEngine::getEngine()->playAllGhosts();
 			if (GhostEngine::getEngine()->shouldAutoRecord()) engine->ClientCommand(UTIL_GetLocalPlayer()->edict(), "gh_record");
 
-			// ScriptedSnark: FIXME
-#if 0
 			const char* pszRuns = gh_autoplay.GetString();
 			CUtlVector<char*> vecRuns;
 			Q_SplitString(pszRuns, "/", vecRuns);
 			if (pszRuns != NULL)
 				for (int i = 0; i < vecRuns.Size(); i++)
 					GhostEngine::getEngine()->StartRun(vecRuns[i], true);
-#endif
 		}
 
 		m_OnTrigger.FireOutput( inputdata.pActivator, this );

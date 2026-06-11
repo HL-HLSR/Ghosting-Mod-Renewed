@@ -3,6 +3,10 @@
 #include "GhostOnlineEngine.h"
 #include "GhostEngine.h"
 #include "GhostRecord.h"
+
+// ScriptedSnark: Gocnak, why :sob:
+#pragma warning( disable : 4005 )
+
 #include "SFML\include\SFML\Network.hpp"
 #include <WS2tcpip.h>
 
@@ -238,8 +242,8 @@ bool GhostOnlineEngine::isActive() {
 void GhostOnlineEngine::sendFirstData() {
 	if (!shouldAct) return;
 	sf::Packet pack;
-	pack << "c" << GhostRecord::getGhostName() << gpGlobals->trailLength << gpGlobals->trailRed << gpGlobals->trailGreen << gpGlobals->trailBlue
-		<< gpGlobals->ghostRed << gpGlobals->ghostGreen << gpGlobals->ghostBlue;
+	pack << "c" << GhostRecord::getGhostName() << GhostEngine::trailLength << GhostEngine::trailRed << GhostEngine::trailGreen << GhostEngine::trailBlue
+		<< GhostEngine::ghostRed << GhostEngine::ghostGreen << GhostEngine::ghostBlue;
 	sendSock.send(pack, serverIPAddress, serverPort.GetInt());
 	firstTime = false;
 }

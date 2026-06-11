@@ -1,10 +1,7 @@
 ﻿#include "cbase.h"
 #include "GhostEntity.h"
 #include "GhostEngine.h"
-// ScriptedSnark: FIXME
-#if 0
 #include "ghosthud.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -21,7 +18,8 @@ void ChangeModelCallback(IConVar *var, const char *pszOldValue, float flOldValue
 	int size = pGhostEngine->ghosts.Count();
 	for (int i = 0; i < size; i++)
 		if (GhostRun * it = pGhostEngine->ghosts[i])
-			it->ent->SetGhostModel(dynamic_cast<ConVar *>(var)->GetString());
+			if (it->ent)
+				it->ent->SetGhostModel(dynamic_cast<ConVar *>(var)->GetString());
 }
 
 void ChangeOpacityCallback(IConVar *var, const char *pszOldValue, float flOldValue)
@@ -35,7 +33,8 @@ void ChangeOpacityCallback(IConVar *var, const char *pszOldValue, float flOldVal
 	int size = pGhostEngine->ghosts.Count();
 	for (int i = 0; i < size; i++)
 		if (GhostRun * it = pGhostEngine->ghosts[i])
-			it->ent->SetRenderColorA(nOpacity);
+			if (it->ent)
+				it->ent->SetRenderColorA(nOpacity);
 }
 
 ConVar gh_model("gh_model", MODEL, FCVAR_ARCHIVE | FCVAR_REPLICATED, "Changes ghosts models", ChangeModelCallback);
@@ -149,10 +148,7 @@ void GhostEntity::updateStep() {
 				flDistance = vGhPos.DistTo(pLp->GetAbsOrigin());
 			}
 
-	// ScriptedSnark: FIXME
-#if 0
 	GhostHud::hud()->UpdateGhost((size_t)thisrun, step, currentMap, flYawDelta, flDistance);
-#endif
 
 	thisrun->step = step;
 	thisrun->startTime = startTime;
@@ -211,7 +207,9 @@ void GhostEntity::HandleGhost() {
 					float yaw2 = nextStep->yaw;
 					float t1 = currentStep->tim;
 					float t2 = nextStep->tim;
-					float scalar = ((GhostEngine::GetPlayTime() - startTime) - t1) / (t2 - t1);
+					float dt = t2 - t1;
+					if (dt == 0.0f) dt = 0.001f;
+					float scalar = ((GhostEngine::GetPlayTime() - startTime) - t1) / dt;
 					float xfinal = x + (scalar * (x2 - x));
 					float yfinal = y + (scalar * (y2 - y));
 					float zfinal = z + (scalar * (z2 - z));

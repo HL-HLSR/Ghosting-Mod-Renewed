@@ -6,19 +6,21 @@
 #include <iomanip>
 #include <fstream>
 #include "filesystem.h"
-// ScriptedSnark: FIXME
-#if 0
 #include "ghosthud.h"
-#endif
 #include "timer.h"
 #include "GhostUtils.h"
-// ScriptedSnark: FIXME
-#if 0
 #include "GhostRecord.h"
 #include "engine/baseautocompletefilelist.h"
-#endif
 
 #include "tier0/memdbgon.h"
+
+unsigned char GhostEngine::ghostRed = 237;
+unsigned char GhostEngine::ghostGreen = 133;
+unsigned char GhostEngine::ghostBlue = 60;
+unsigned char GhostEngine::trailRed = 237;
+unsigned char GhostEngine::trailGreen = 133;
+unsigned char GhostEngine::trailBlue = 60;
+unsigned char GhostEngine::trailLength = 5;
 
 //Is the engine supporting any ghosts right now?
 bool GhostEngine::isActive() {
@@ -47,13 +49,10 @@ static void listRunC(const CCommand &args) {
 	GhostUtils::listRun(args.Arg(1));
 }
 
-// ScriptedSnark: FIXME
-#if 0
 CON_COMMAND_AUTOCOMPLETEFILE(gh_listrun, listRunC, "Gives an in-depth look at a ghost file.", "runs", run);
-#endif
 
 static ConVar autoRecord("gh_autorecord", "1", FCVAR_ARCHIVE | FCVAR_REPLICATED, "Auto records the ghost file for you.\n 1 = on, 0 = off");
-static ConVar gh_autoplay("gh_autoplay", "", FCVAR_REPLICATED, "Auto play the ghosts runs.\nExample: gh_autoplay \"run1.run/run2.run/run3.run\"");
+ConVar gh_autoplay("gh_autoplay", "", FCVAR_REPLICATED, "Auto play the ghosts runs.\nExample: gh_autoplay \"run1.run/run2.run/run3.run\"");
 bool GhostEngine::shouldAutoRecord() {
 	return autoRecord.GetBool();
 }
@@ -67,10 +66,7 @@ static void onTrailLengthChange(IConVar *var, const char* pOldValue, float fOldV
 		var->SetValue(((ConVar*)var)->GetDefault());
 	}
 
-	// ScriptedSnark: FIXME
-#if 0
-	gpGlobals->trailLength = (unsigned char)((ConVar*)var)->GetInt();
-#endif
+	GhostEngine::trailLength = (unsigned char)((ConVar*)var)->GetInt();
 }
 static ConVar spriteLength("gh_trail_length", "5", 
 						   FCVAR_ARCHIVE | FCVAR_REPLICATED, 
@@ -82,8 +78,6 @@ unsigned char GhostEngine::getTrailLength() {
 
 
 static void onColorTChange(IConVar *var, const char* pOldValue, float fOldValue) {
-	// ScriptedSnark: FIXME
-#if 0
 	if (!((ConVar*)var)->GetString()) return;
 	if (!pOldValue) return;
 	if (Q_strcmp(((ConVar*)var)->GetString(), pOldValue) == 0) {
@@ -94,14 +88,13 @@ static void onColorTChange(IConVar *var, const char* pOldValue, float fOldValue)
 	if (vec[0] != 237) {
 		std::stringstream ss;
 		ss << (int)vec[0] << " " << (int)vec[1] << " " << (int)vec[2];
-		gpGlobals->trailRed = vec[0];
-		gpGlobals->trailGreen = vec[1];
-		gpGlobals->trailBlue = vec[2];
+		GhostEngine::trailRed = vec[0];
+		GhostEngine::trailGreen = vec[1];
+		GhostEngine::trailBlue = vec[2];
 		var->SetValue(ss.str().c_str());
 	} else {
 		((ConVar*)var)->Revert();
 	}
-#endif
 }
 static ConVar spriteColor("gh_trail_color", "237 133 60", 
 						  FCVAR_ARCHIVE | FCVAR_REPLICATED, 
@@ -109,8 +102,6 @@ static ConVar spriteColor("gh_trail_color", "237 133 60",
 						  onColorTChange);
 
 static void onColorGChange(IConVar *var, const char* pOldValue, float fOldValue) {
-	// ScriptedSnark: FIXME
-#if 0
 	if (!((ConVar*)var)->GetString()) return;
 	if (!pOldValue) return;
 	if (Q_strcmp(((ConVar*)var)->GetString(), pOldValue) == 0) {
@@ -121,14 +112,13 @@ static void onColorGChange(IConVar *var, const char* pOldValue, float fOldValue)
 	if (vec[0] != 237) {
 		std::stringstream ss;
 		ss << (int)vec[0] << " " << (int)vec[1] << " " << (int)vec[2];
-		gpGlobals->ghostRed = vec[0];
-		gpGlobals->ghostGreen = vec[1];
-		gpGlobals->ghostBlue = vec[2];
+		GhostEngine::ghostRed = vec[0];
+		GhostEngine::ghostGreen = vec[1];
+		GhostEngine::ghostBlue = vec[2];
 		var->SetValue(ss.str().c_str());
 	} else {
 		((ConVar*)var)->Revert();
 	}
-#endif
 }
 static ConVar ghostColor("gh_ghost_color", "237 133 60", 
 						 FCVAR_ARCHIVE | FCVAR_REPLICATED, 
@@ -136,24 +126,17 @@ static ConVar ghostColor("gh_ghost_color", "237 133 60",
 
 
 void GhostEngine::initVars() {
-	// ScriptedSnark: FIXME
-#if 0
 	CUtlVector<unsigned char> vec;
 	GhostUtils::getColor(ghostColor.GetString(), vec);
-	gpGlobals->ghostRed = vec[0];
-	gpGlobals->ghostGreen = vec[1];
-	gpGlobals->ghostBlue = vec[2];
-	Msg("Setting ghost color: R: %i, G: %i, B: %i\n", gpGlobals->ghostRed, gpGlobals->ghostGreen, gpGlobals->ghostBlue);
+	GhostEngine::ghostRed = vec[0];
+	GhostEngine::ghostGreen = vec[1];
+	GhostEngine::ghostBlue = vec[2];
 	vec.RemoveAll();
 	GhostUtils::getColor(spriteColor.GetString(), vec);
-	gpGlobals->trailRed = vec[0];
-	gpGlobals->trailGreen = vec[1];
-	gpGlobals->trailBlue = vec[2];
-	Msg("Current trail color: R: %i, G: %i, B: %i\n", gpGlobals->trailRed, gpGlobals->trailGreen, gpGlobals->trailBlue);
-	gpGlobals->trailLength = (unsigned char)spriteLength.GetInt();
-	Msg("Current trail length: %i\n", gpGlobals->trailLength);
-	Msg("Name for the person is %s\n", GhostRecord::getGhostName());
-#endif
+	GhostEngine::trailRed = vec[0];
+	GhostEngine::trailGreen = vec[1];
+	GhostEngine::trailBlue = vec[2];
+	GhostEngine::trailLength = (unsigned char)spriteLength.GetInt();
 }
 
 //-----------------------------------------END VARS ----------------------------------------------------------------
@@ -183,8 +166,11 @@ void GhostEngine::ResetGhosts(void) {
 	int size = ghosts.Count();
 	for (int i = 0; i < size; i++) {
 		GhostRun* it = ghosts[i];
-		Msg("Attempting to reset ghost: %s...\n", it->ghostName, it->step);
-		if (it && it->isPlaying) it->StartRun(true);
+		if (it)
+		{
+			Msg("Attempting to reset ghost: %s...\n", it->ghostName, it->step);
+			if (it->isPlaying) it->StartRun(true);
+		}
 	}
 }
 
@@ -225,10 +211,8 @@ void startRun_f (const CCommand &args) {
 		GhostEngine::getEngine()->StartRun(args.Arg(1), true);
 	}
 }
-// ScriptedSnark: FIXME
-#if 0
+
 CON_COMMAND_AUTOCOMPLETEFILE(gh_play, startRun_f, "Loads a ghost and immediately starts playing it.", "runs", run);
-#endif
 
 void loadRun_f(const CCommand &args) {
 	if ( (args.ArgC() > 1) && (args.Arg(1) != NULL) && (Q_strcmp(args.Arg(1), "") != 0)) {
@@ -236,10 +220,7 @@ void loadRun_f(const CCommand &args) {
 	}
 }
 
-// ScriptedSnark: FIXME
-#if 0
 CON_COMMAND_AUTOCOMPLETEFILE(gh_load, loadRun_f, "Loads a ghost but does not play it. Use gh_play_all_ghosts to play it.", "runs", run);
-#endif
 
 //Recursive until none left. 
 //Didn't want to bother with having the size of the vector change in mid-loop
@@ -267,10 +248,7 @@ void GhostEngine::restartAllGhosts() {
 			it->step = 0;
 			it->startTime = 0.0f;
 			Q_strcpy(it->currentMap, it->ghostData.RunData[0].map);
-			// ScriptedSnark: FIXME
-#if 0
 			GhostHud::hud()->UpdateGhost((size_t)it, 0, "Resetting...");
-#endif
 		}
 	}
 	//now the ghostruns are primed with their ents removed.
@@ -330,5 +308,3 @@ ConCommand startTimer_c("gh_timer_start", startTimer, "Starts the timer.", 0);
 ConCommand stopTimer_c("gh_timer_stop", stopTimer, "Stops the timer.", 0);
 
 float GhostEngine::flPlayTime = .0f;
-
-

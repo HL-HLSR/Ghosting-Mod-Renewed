@@ -13,6 +13,13 @@ public:
 	//CUtlVector<OnlineGhostRun*> onlineGhosts;
 	static GhostEngine* instance;
 	static float flPlayTime;
+	static unsigned char ghostRed;
+	static unsigned char ghostGreen;
+	static unsigned char ghostBlue;
+	static unsigned char trailRed;
+	static unsigned char trailGreen;
+	static unsigned char trailBlue;
+	static unsigned char trailLength;
 	static float GetPlayTime();
 	bool isActive();
 	//convars

@@ -2,10 +2,7 @@
 #include "GhostRun.h"
 #include "GhostEngine.h"
 #include "filesystem.h"
-// ScriptedSnark: FIXME
-#if 0
 #include "ghosthud.h"
-#endif
 #include "GhostUtils.h"
 
 #include "tier0/memdbgon.h"
@@ -23,10 +20,7 @@ bool GhostRun::openRun(const char* fileName) {
 		startTime = 0.0f;
 		step = 0;
 		isPlaying = false;
-		// ScriptedSnark: FIXME
-#if 0
 		GhostHud::hud()->AddGhost((size_t)this, ghostName, "Not playing yet!");
-#endif
 		return true;
 	} else {
 		Msg("Could not open run %s!\n", fileName);
@@ -71,10 +65,9 @@ void GhostRun::EndRun() {
 		ent->clearRunData();
 		ent->EndRun();
 	}
-	// ScriptedSnark: FIXME
-#if 0
+
 	GhostHud::hud()->RemoveGhost((size_t)this);
-#endif
+
 	ghostData.RunData.RemoveAll();
 	step = 0;
 	GhostEngine::getEngine()->EndRun(this);

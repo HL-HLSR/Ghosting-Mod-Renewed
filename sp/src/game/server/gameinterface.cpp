@@ -90,6 +90,14 @@
 #include "serverbenchmark_base.h"
 #include "querycache.h"
 
+//ghosting
+#include "GhostEngine.h"
+#include "timer.h"
+#include "GhostRecord.h"
+#include "GhostOnlineEngine.h"
+#include "TickCounter.h"
+
+//CUtlVector<TickCounter*> counters;
 
 #ifdef TF_DLL
 #include "gc_clientsystem.h"
@@ -129,13 +137,13 @@ extern ConVar tf_mm_servermode;
 #include "replay/ireplaysystem.h"
 #endif
 
-#include "GhostEngine.h"
-#include "timer.h"
-
 extern IToolFrameworkServer *g_pToolFrameworkServer;
 extern IParticleSystemQuery *g_pParticleSystemQuery;
 
 extern ConVar commentary;
+
+extern ConVar gh_opacity;
+extern ConVar gh_opacity_range;
 
 #ifndef NO_STEAM
 // this context is not available on dedicated servers
@@ -659,7 +667,7 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 
 	// init the cvar list first in case inits want to reference them
 	InitializeCvars();
-	
+
 	// Initialize the particle system
 	if ( !g_pParticleSystemMgr->Init( g_pParticleSystemQuery ) )
 	{
@@ -745,6 +753,9 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 	gamestatsuploader->InitConnection();
 #endif
 
+	filesystem->CreateDirHierarchy("runs", "MOD");
+	filesystem->CreateDirHierarchy("runs/demos", "MOD");
+
 	return true;
 }
 
@@ -755,6 +766,10 @@ void CServerGameDLL::PostInit()
 
 void CServerGameDLL::DLLShutdown( void )
 {
+	if (GhostOnlineEngine::getEngine()->shouldAct)
+	{
+		GhostOnlineEngine::getEngine()->disconnect(true);
+	}
 
 	// Due to dependencies, these are not autogamesystems
 	ModelSoundsCacheShutdown();
@@ -1120,7 +1135,11 @@ void CServerGameDLL::ServerActivate( edict_t *pEdictList, int edictCount, int cl
 		}
 	}
 
+	GhostRecord::mapNameDirty = true;
+	GhostEngine::getEngine()->ResetGhosts();
+	GhostOnlineEngine::getEngine()->ResetGhosts();
 	IGameSystem::LevelInitPostEntityAllSystems();
+
 	// No more precaching after PostEntityAllSystems!!!
 	CBaseEntity::SetAllowPrecache( false );
 
@@ -1275,6 +1294,76 @@ void CServerGameDLL::GameFrame( bool simulating )
 	// FIXME:  Should this only occur on the final tick?
 	UpdateAllClientData();
 
+	if (GhostRecord::shouldRecord) {
+		CBasePlayer* player = UTIL_GetLocalPlayer();
+		if (player) {
+			float timet = (GhostEngine::GetPlayTime() - GhostRecord::startTime);
+			Vector loc = player->GetAbsOrigin();
+			if (GhostRecord::firstTime) {
+				GhostRecord::writeHeader();
+				GhostRecord::firstTime = false;
+			}
+			if (timet >= GhostRecord::nextTime) {//see if we should update again
+				const char* mapToWrite = "";
+				const char* playerToWrite = "";
+				if (GhostRecord::mapNameDirty) {
+					//We used to double check to optimize file size, but
+					//now it's needed for load-less time detection.
+					mapToWrite = STRING(gpGlobals->mapname);
+					Q_strcpy(GhostRecord::mapName, mapToWrite);
+					GhostRecord::mapNameDirty = false;
+				}
+				if (GhostRecord::playerNameDirty) {
+					playerToWrite = GhostRecord::playerName;
+					GhostRecord::playerNameDirty = false;
+				}
+				GhostRecord::writeLine(mapToWrite, playerToWrite, timet, loc.x, loc.y, loc.z, player->EyeAngles().y);
+				GhostRecord::nextTime = timet + 0.04f;//~20 times a second, the more there is, the smoother it'll be
+			}
+		}
+	}
+
+	if (GhostEngine* pGhostEngine = GhostEngine::getEngine())
+	{
+		float flOpacityRange = gh_opacity_range.GetFloat();
+		if (flOpacityRange > .0f)
+			if (CBasePlayer* pLocalPlayer = UTIL_GetLocalPlayer())
+			{
+				Vector vPlayerPos = pLocalPlayer->GetAbsOrigin();
+	
+				float flMult = gh_opacity.GetInt() / flOpacityRange;
+	
+				int size = pGhostEngine->ghosts.Count();
+				for (int i = 0; i < size; i++)
+					if (GhostRun* it = pGhostEngine->ghosts[i])
+						if (GhostEntity* pGhost = it->ent)
+						{
+							float flDistance = pGhost->GetAbsOrigin().DistTo(vPlayerPos);
+							if (flDistance <= flOpacityRange)
+								pGhost->SetRenderColorA(flDistance * flMult);
+						}
+			}
+	}
+
+	if (GhostOnlineEngine::getEngine()) {
+		if (GhostOnlineEngine::getEngine()->shouldAct && !GhostOnlineEngine::getEngine()->inTransition) {
+			CBasePlayer* player = UTIL_GetLocalPlayer();
+			if (player) {
+				float timet = GhostEngine::GetPlayTime();
+				Vector loc = player->EyePosition();
+				Vector vel = player->GetLocalVelocity();
+				if (GhostOnlineEngine::firstTime) {
+					GhostOnlineEngine::getEngine()->sendFirstData();
+				}
+				if (timet >= GhostOnlineEngine::nextTime) {
+					OnlineRunLine l = GhostUtils::createLine(GhostRecord::getGhostName(), STRING(gpGlobals->mapname), vel.x, vel.y, vel.z, loc.x, loc.y, loc.z);
+					GhostOnlineEngine::getEngine()->sendLine(l);
+					GhostOnlineEngine::nextTime = timet + 0.04f;
+				}
+			}
+		}
+	}
+
 	if ( g_pGameRules )
 	{
 		g_pGameRules->EndGameFrame();
@@ -1401,10 +1490,8 @@ void CServerGameDLL::LevelShutdown( void )
 	MDLCACHE_CRITICAL_SECTION();
 
 	GhostEngine::getEngine()->transferGhostData();
-	// ScriptedSnark: FIXME
-#if 0
 	GhostOnlineEngine::getEngine()->inTransition = true;
-#endif
+
 	if (BlaTimer::timer()->IsRunning())
 	{
 		BlaTimer::timer()->SetLevelLoad(true);
