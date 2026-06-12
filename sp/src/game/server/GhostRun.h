@@ -14,6 +14,7 @@ public:
 	//ends the run for good
 	void EndRun();
 	bool openRun(const char*);
+	bool openRun(const GhostUtils::GhostData& preloaded);
 	GhostEntity* ent;
 	float startTime;
 	unsigned int step;

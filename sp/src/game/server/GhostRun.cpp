@@ -28,6 +28,17 @@ bool GhostRun::openRun(const char* fileName) {
 	}
 }
 
+bool GhostRun::openRun(const GhostUtils::GhostData& preloaded) {
+	ghostData = preloaded;
+	Q_strcpy(currentMap, ghostData.RunData[0].map);
+	Q_strcpy(ghostName, ghostData.RunData[0].name);
+	startTime = 0.0f;
+	step = 0;
+	isPlaying = false;
+	GhostHud::hud()->AddGhost((size_t)this, ghostName, "Not playing yet!");
+	return true;
+}
+
 //The "resetGhost" boolean is for level transitions, as the settings for the new ghost
 //need to be updated. IT IS NOT RESTARTING THE RUN!
 void GhostRun::StartRun(bool resetGhost) {
