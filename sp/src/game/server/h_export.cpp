@@ -22,6 +22,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#if 0
 HMODULE win32DLLHandle;
 
 // Required DLL entry point
@@ -43,6 +44,7 @@ BOOL WINAPI DllMain( HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved )
     }
 	return TRUE;
 }
+#endif
 
 #endif
 
