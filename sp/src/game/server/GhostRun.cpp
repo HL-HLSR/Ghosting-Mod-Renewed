@@ -50,7 +50,7 @@ void GhostRun::StartRun(bool resetGhost) {
 		if (resetGhost) {
 			entity->step = step;
 			if(DispatchSpawn(entity) == 0) {
-				entity->startTime = startTime;
+				entity->startTime = GhostEngine::GetPlayTime() - ghostData.RunData[step].tim;
 				entity->StartRun();
 				ent = entity;
 			}

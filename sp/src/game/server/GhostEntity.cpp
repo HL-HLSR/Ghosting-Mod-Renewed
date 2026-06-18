@@ -117,7 +117,7 @@ void GhostEntity::updateStep() {
 	currentStep = &ghostData.RunData[step];
 	float currentTime = (GhostEngine::GetPlayTime() - startTime);
 	if (currentTime > currentStep->tim) {//catching up to a fast ghost, you came in late
-		unsigned int x = step + 1;
+		unsigned int x = step;
 		while (++x < runsize) {
 			if (Q_strlen(ghostData.RunData[x].map) > 0) {
 				Q_strcpy(currentMap, ghostData.RunData[x].map);
