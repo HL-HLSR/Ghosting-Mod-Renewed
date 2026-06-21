@@ -9,6 +9,15 @@ class GhostEntity : public CBaseAnimating
 	DECLARE_DATADESC();
 public:
 
+	// Ghosts are created and owned entirely by GhostEngine and rebuilt on every
+	// level init (GhostEngine::ResetGhosts). They must never be written into
+	// savegames or carried across level transitions: otherwise loading a save (or
+	// changing level) restores orphaned copies GhostEngine doesn't manage, leaving
+	// static "phantom" ghost models on the map. FCAP_DONT_SAVE drops them from the
+	// entity save list (which backs both savegames and transitions). The trail
+	// (CSpriteTrail) already excludes itself the same way.
+	virtual int ObjectCaps( void ) { return BaseClass::ObjectCaps() | FCAP_DONT_SAVE; }
+
 	//returns the ghost's name
 	const char* GetGhostName();
 	//returns the ghost's model

@@ -50,7 +50,14 @@ void GhostRun::StartRun(bool resetGhost) {
 		if (resetGhost) {
 			entity->step = step;
 			if(DispatchSpawn(entity) == 0) {
-				entity->startTime = GhostEngine::GetPlayTime() - ghostData.RunData[step].tim;
+				// Preserve the continuous anchor across the level transition.
+				// flPlayTime is the same clock before and after (frozen during the
+				// load, then resumed), so reusing the run's stored startTime keeps
+				// the ghost exactly in step. The old code re-derived it from
+				// RunData[step].tim, which snapped currentTime back to the last
+				// waypoint and raised startTime by up to one sample (0.04s) on every
+				// transition - a cumulative lag over a full run / save-load spam.
+				entity->startTime = startTime;
 				entity->StartRun();
 				ent = entity;
 			}
@@ -58,8 +65,13 @@ void GhostRun::StartRun(bool resetGhost) {
 			isPlaying = true;
 			entity->SetAbsOrigin(Vector(ghostData.RunData[0].x, ghostData.RunData[0].y, ghostData.RunData[0].z));
 			if (DispatchSpawn(entity) == 0) {
-				entity->startTime = GhostEngine::GetPlayTime();
+				// Mirror the anchor onto the GhostRun too, so a transition that
+				// happens before the first think (which normally copies it back)
+				// still has a valid startTime to preserve above.
+				startTime = GhostEngine::GetPlayTime();
+				entity->startTime = startTime;
 				entity->step = 0;
+				step = 0;
 				entity->StartRun();
 				ent = entity;
 			}
