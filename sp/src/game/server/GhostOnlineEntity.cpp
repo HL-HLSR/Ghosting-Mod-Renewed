@@ -8,6 +8,10 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+// Shared with the offline ghost (defined in GhostEntity.cpp); defaults to models/player.mdl.
+extern ConVar gh_model;
+extern ConVar gh_opacity;
+
 LINK_ENTITY_TO_CLASS( ghost_online_entity, GhostOnlineEntity );
 
 BEGIN_DATADESC(GhostOnlineEntity)
@@ -29,11 +33,11 @@ void GhostOnlineEntity::Spawn( void )
 		}
 	}
 	AddEffects(EF_NODRAW);
-	SetModel("models/cone.mdl");
+	SetGhostModel(gh_model.GetString());
 	SetSolid( SOLID_NONE );
 	SetRenderMode(kRenderTransColor);
 	SetRenderColor(ghostData.ghostRed, ghostData.ghostGreen, ghostData.ghostBlue);
-	SetRenderColorA(75);
+	SetRenderColorA(gh_opacity.GetInt());
 	SetMoveType( MOVETYPE_NOCLIP );
 	isActive = true;
 	startTime = 0;
@@ -71,29 +75,62 @@ void GhostOnlineEntity::SetGhostName(const char * newname) {
 	}
 }
 
+void GhostOnlineEntity::SetGhostModel(const char * newmodel) {
+	if (newmodel) {
+		Q_strcpy(m_gModel, newmodel);
+		PrecacheModel(m_gModel);
+		SetModel(m_gModel);
+	}
+}
+
 void GhostOnlineEntity::HandleGhost() {
 	if (Q_strlen(currentStep.name) > 0) {
-		//if it's not on the map
 		GhostOnlineRun* run = GhostOnlineEngine::getEngine()->getRun(this);
-		if (run) GhostHud::hud()->UpdateGhost((size_t)run, 0, currentStep.map);
-		if (Q_strcmp(STRING(gpGlobals->mapname), currentStep.map) != 0) {
+		bool sameMap = (Q_strcmp(STRING(gpGlobals->mapname), currentStep.map) == 0);
+
+		// Compute the HUD's yaw arrow + distance while we share the player's map.
+		float flYawDelta = .0f, flDistance = .0f;
+		if (sameMap) {
+			if (CBasePlayer *pLp = UTIL_GetLocalPlayer()) {
+				Vector vGhPos = GetAbsOrigin();
+				QAngle eyeAngles = pLp->EyeAngles();
+				QAngle ang;
+				VectorAngles(vGhPos - pLp->EyePosition(), ang);
+				flYawDelta = AngleNormalize(eyeAngles.y - ang.y);
+				flDistance = vGhPos.DistTo(pLp->GetAbsOrigin());
+			}
+		}
+
+		if (run) GhostHud::hud()->UpdateGhost((size_t)run, 0, currentStep.map, flYawDelta, flDistance);
+
+		//hide the ghost while it's on a different map than us
+		if (!sameMap) {
 			if (!IsEffectActive(EF_NODRAW)) AddEffects(EF_NODRAW);
 			return;
 		}
 		if (IsEffectActive(EF_NODRAW)) RemoveEffects(EF_NODRAW);
-	}//TODO else { AddEffect(EF_NODRAW)
+	}
+}
+
+const char* GhostOnlineEntity::GetGhostModel() {
+	return m_gModel;
 }
 
 void GhostOnlineEntity::updateStep(OnlineRunLine step) {
-	if (Q_strlen(currentStep.map) > 0) {
-		if (Vector(currentStep.locX, currentStep.locY, currentStep.locZ) == Vector(step.locX, step.locY, step.locZ)) {
-			SetAbsVelocity(Vector(0,0,0));
-			return;
-		}
-	}
+	bool samePos = (Q_strlen(currentStep.map) > 0)
+		&& (Vector(currentStep.locX, currentStep.locY, currentStep.locZ) == Vector(step.locX, step.locY, step.locZ));
 	currentStep = step;
-	SetAbsOrigin(Vector(currentStep.locX, currentStep.locY, currentStep.locZ - 15.0f));
-	SetLocalVelocity(Vector(currentStep.velX, currentStep.velY, currentStep.velZ));
+
+	if (samePos) {
+		// Standing still: stop drifting, but still allow the ghost to turn in place.
+		SetAbsVelocity(Vector(0, 0, 0));
+	} else {
+		// locZ is the player's absolute origin (feet), so place the model there directly.
+		SetAbsOrigin(Vector(step.locX, step.locY, step.locZ));
+		SetLocalVelocity(Vector(step.velX, step.velY, step.velZ));
+	}
+	// Face the ghost the way the player was looking (yaw only; pitching the body would tilt the model).
+	SetAbsAngles(QAngle(0, step.yaw, 0));
 }
 
 void GhostOnlineEntity::StartRun() {

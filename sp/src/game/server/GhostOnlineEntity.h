@@ -17,6 +17,7 @@ public:
 	bool isActive;
 
 	void SetGhostName( const char* );
+	void SetGhostModel( const char* );
 
 	GhostUtils::GhostData ghostData;//we're only using this for colors and trail length
 

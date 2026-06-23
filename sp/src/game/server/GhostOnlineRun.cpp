@@ -8,6 +8,9 @@
 
 
 
+GhostOnlineRun::~GhostOnlineRun(void) {
+}
+
 GhostOnlineRun::GhostOnlineRun(const char* name, GhostUtils::GhostData data) {
 	ghostData = data;
 	Q_strcpy(ghostName, name);//reset the name

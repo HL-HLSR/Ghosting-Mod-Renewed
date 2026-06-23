@@ -45,6 +45,8 @@
 #include "weapon_physcannon.h"
 #endif
 
+#include "GhostEngine.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -1014,7 +1016,20 @@ static ConCommand bugswap("bug_swap", CC_Player_BugBaitSwap, "Automatically swap
 //------------------------------------------------------------------------------
 void CC_Player_Use( const CCommand &args )
 {
-	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() ); 
+	// "use" with no weapon name does nothing and would index args[1] out of range.
+	if ( args.ArgC() < 2 )
+		return;
+
+	// Don't run weapon selection until the client is fully in-game (SignOnState==Full).
+	// If this command is processed during the load/signon window (e.g. "use weapon_rpg"
+	// fired while loading), SelectItem -> Weapon_Switch -> Deploy broadcasts a reliable
+	// svc_UserMessage (type 23) to a client slot that isn't ready yet, and the engine
+	// aborts with "Host_Error: Reliable message (type 23) discarded." - crashing the
+	// server on the 2018 engine. The client signals readiness via "_gh_ingame".
+	if ( !GhostEngine::IsClientInGame() )
+		return;
+
+	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() );
 	if ( pPlayer)
 	{
 		pPlayer->SelectItem((char *)args[1]);
