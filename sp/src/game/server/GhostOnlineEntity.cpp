@@ -145,8 +145,7 @@ const char* GhostOnlineEntity::GetGhostModel() {
 void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	bool hadStep = (Q_strlen(currentStep.map) > 0);
 	bool sameMap = hadStep && (Q_strcmp(currentStep.map, step.map) == 0);
-	bool samePos = hadStep
-		&& (Vector(currentStep.locX, currentStep.locY, currentStep.locZ) == Vector(step.locX, step.locY, step.locZ));
+	Vector prevPos(currentStep.locX, currentStep.locY, currentStep.locZ);
 	currentStep = step;
 	m_flLastUpdateTime = Plat_FloatTime();
 
@@ -154,10 +153,16 @@ void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	Vector target(step.locX, step.locY, step.locZ);
 	Vector packetVel(step.velX, step.velY, step.velZ);
 	float flError = (target - GetAbsOrigin()).Length();
+	// How far the *player* actually moved since the last packet. A standing player's
+	// origin still wobbles a fraction of a unit (ground physics), so an exact-equality
+	// test never fires and the ghost ends up chasing a barely-moving target with a
+	// velocity of error*8 - which makes it micro-oscillate (jitter). Treat anything
+	// under a couple of units of movement as "not moving" (< ~50 u/s at 40ms cadence).
+	float flMoved = hadStep ? (target - prevPos).Length() : 0.0f;
 
-	if (step.paused || samePos) {
-		// Paused player, or just standing still: snap onto the reported spot and
-		// kill all velocity so the ghost can never coast away on stale momentum.
+	if (step.paused || (hadStep && flMoved < 2.0f)) {
+		// Paused or effectively standing still: pin to the exact spot and kill all
+		// velocity, so the ghost neither drifts on stale momentum nor jitters.
 		SetAbsOrigin(target);
 		SetAbsVelocity(Vector(0, 0, 0));
 	} else if (!hadStep || !sameMap || flError > 128.0f) {
