@@ -66,20 +66,32 @@ void GhostOnlineEntity::Think( void )
 	if (Q_strlen(m_gName) > 0) {
 		HandleGhost();
 
-		// A connected client (even paused) sends a keepalive ~every 40ms. If we
-		// haven't heard anything for a while its connection dropped/crashed:
-		// freeze the ghost so it can't drift off on the last velocity, and label it.
-		float flSinceUpdate = Plat_FloatTime() - m_flLastUpdateTime;
-		const float FREEZE_AFTER = 0.25f;	// stop coasting almost immediately on packet loss
-		const float TIMEOUT_AFTER = 2.0f;	// only call it a real timeout after a clear gap
-
-		bool bTimedOut = (flSinceUpdate > TIMEOUT_AFTER);
-		if (flSinceUpdate > FREEZE_AFTER) {
-			SetAbsVelocity(Vector(0, 0, 0));
+		// Ease the origin toward the last reported position instead of using engine
+		// velocity. This converges and then holds perfectly still once the target
+		// stops changing (no standing/paused jitter), and it can never coast off on
+		// stale momentum when packets stop (there is no velocity to carry it away).
+		Vector target(currentStep.locX, currentStep.locY, currentStep.locZ);
+		Vector cur = GetAbsOrigin();
+		Vector delta = target - cur;
+		float dist = delta.Length();
+		if (dist > 0.05f) {
+			if (dist > 128.0f) {
+				SetAbsOrigin(target);	// too far to interpolate nicely - snap
+			} else {
+				// Frame-rate independent ease-in toward the target.
+				float t = gpGlobals->frametime * 20.0f;
+				if (t > 1.0f) t = 1.0f;
+				SetAbsOrigin(cur + delta * t);
+			}
 		}
+		SetAbsVelocity(Vector(0, 0, 0));
 
+		// Status label: active -> just the nick; paused/timed-out -> nick + status.
+		// A connected client (even paused) keepalives ~every 40ms, so a long gap
+		// with no packets means its connection dropped.
+		float flSinceUpdate = Plat_FloatTime() - m_flLastUpdateTime;
+		bool bTimedOut = (flSinceUpdate > 2.0f);
 		if (!IsEffectActive(EF_NODRAW)) {
-			// Active -> just the nick. Paused/timed-out -> nick + status.
 			const char* status = bTimedOut ? " [timed out]" : (currentStep.paused ? " [paused]" : "");
 			if (status[0]) {
 				char label[288];
@@ -145,36 +157,25 @@ const char* GhostOnlineEntity::GetGhostModel() {
 void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	bool hadStep = (Q_strlen(currentStep.map) > 0);
 	bool sameMap = hadStep && (Q_strcmp(currentStep.map, step.map) == 0);
-	Vector prevPos(currentStep.locX, currentStep.locY, currentStep.locZ);
 	currentStep = step;
 	m_flLastUpdateTime = Plat_FloatTime();
 
 	// locZ is the player's absolute origin (feet), so aim the model there directly.
 	Vector target(step.locX, step.locY, step.locZ);
-	Vector packetVel(step.velX, step.velY, step.velZ);
 	float flError = (target - GetAbsOrigin()).Length();
-	// How far the *player* actually moved since the last packet. A standing player's
-	// origin still wobbles a fraction of a unit (ground physics), so an exact-equality
-	// test never fires and the ghost ends up chasing a barely-moving target with a
-	// velocity of error*8 - which makes it micro-oscillate (jitter). Treat anything
-	// under a couple of units of movement as "not moving" (< ~50 u/s at 40ms cadence).
-	float flMoved = hadStep ? (target - prevPos).Length() : 0.0f;
 
-	if (step.paused || (hadStep && flMoved < 2.0f)) {
-		// Paused or effectively standing still: pin to the exact spot and kill all
-		// velocity, so the ghost neither drifts on stale momentum nor jitters.
+	// Snap straight to the target when there's nothing to ease from (first packet,
+	// map change), when we're a teleport away, or when the sender is paused (pin it
+	// exactly). Otherwise Think() eases the origin toward the target every frame.
+	if (!hadStep || !sameMap || flError > 128.0f || step.paused) {
 		SetAbsOrigin(target);
-		SetAbsVelocity(Vector(0, 0, 0));
-	} else if (!hadStep || !sameMap || flError > 128.0f) {
-		// First packet, a map change, or we're way off: just snap into place.
-		SetAbsOrigin(target);
-		SetLocalVelocity(packetVel);
-	} else {
-		// Smooth: keep our current origin and steer toward where the packet says
-		// we should be. Updates arrive ~every 40ms; folding the error in at 8/s
-		// closes it within a few ticks without the visible pop of a teleport.
-		SetLocalVelocity(packetVel + (target - GetAbsOrigin()) * 8.0f);
 	}
+	// IMPORTANT: the ghost is moved ONLY by repositioning its origin (in Think),
+	// never by engine velocity. A non-zero velocity makes the client extrapolate
+	// the ghost sideways, so when a moving player stops, the stale velocity drags
+	// the ghost off for a frame before the next packet yanks it back = jitter.
+	// Keeping velocity at zero removes that entirely.
+	SetAbsVelocity(Vector(0, 0, 0));
 	// Face the ghost the way the player was looking (yaw only; pitching the body would tilt the model).
 	SetAbsAngles(QAngle(0, step.yaw, 0));
 }
