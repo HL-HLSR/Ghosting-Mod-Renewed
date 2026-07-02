@@ -6,10 +6,13 @@
 
 #include "cbase.h"
 #include "hud_chat.h"
+#include "hud.h"
 #include "hud_macros.h"
 #include "text_message.h"
 #include "vguicenterprint.h"
 #include "hud_basechat.h"
+#include "iclientmode.h"
+#include "engine/IEngineSound.h"
 #include <vgui/ILocalize.h>
 
 
@@ -19,6 +22,8 @@ DECLARE_HUDELEMENT( CHudChat );
 DECLARE_HUD_MESSAGE( CHudChat, SayText );
 DECLARE_HUD_MESSAGE( CHudChat, SayText2 );
 DECLARE_HUD_MESSAGE( CHudChat, TextMsg );
+DECLARE_HUD_MESSAGE( CHudChat, GhostChat );
+DECLARE_HUD_MESSAGE( CHudChat, GhostOnlineState );
 
 //=====================
 //CHudChat
@@ -26,7 +31,7 @@ DECLARE_HUD_MESSAGE( CHudChat, TextMsg );
 
 CHudChat::CHudChat( const char *pElementName ) : BaseClass( pElementName )
 {
-	
+	m_bGhostOnline = false;
 }
 
 void CHudChat::Init( void )
@@ -36,6 +41,194 @@ void CHudChat::Init( void )
 	HOOK_HUD_MESSAGE( CHudChat, SayText );
 	HOOK_HUD_MESSAGE( CHudChat, SayText2 );
 	HOOK_HUD_MESSAGE( CHudChat, TextMsg );
+	HOOK_HUD_MESSAGE( CHudChat, GhostChat );
+	HOOK_HUD_MESSAGE( CHudChat, GhostOnlineState );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: A chat message relayed by the dedicated ghost server (or echoed
+//          locally in solo). Format on the wire: name string + message string.
+//-----------------------------------------------------------------------------
+// Strip control bytes (< 0x20 and 0x7F) in place. The chat renderer treats
+// low bytes 1-8 as color codes; we only ever want the ones WE put in the
+// format string, never ones smuggled inside a network-supplied name/text.
+static void StripControlChars( char *s )
+{
+	char *w = s;
+	for ( char *r = s; *r; r++ )
+	{
+		unsigned char c = (unsigned char)*r;
+		if ( c >= 0x20 && c != 0x7F )
+			*w++ = *r;
+	}
+	*w = '\0';
+}
+
+void CHudChat::MsgFunc_GhostChat( bf_read &msg )
+{
+	int kind = msg.ReadByte();		// 0 = chat, 1 = system (join/leave/kick/etc.)
+	char szName[64];
+	char szText[256];
+
+	msg.ReadString( szName, sizeof( szName ) );
+	msg.ReadString( szText, sizeof( szText ) );
+
+	// Defense in depth: never trust the relayed name/text to be free of color
+	// codes or escapes, even though the server sanitizes too.
+	StripControlChars( szName );
+	StripControlChars( szText );
+
+	if ( kind == 1 )
+	{
+		// System line: single colored message, no "name:" prefix, no sound.
+		if ( !szText[0] )
+			return;
+		ChatPrintf( 0, CHAT_FILTER_NONE, "%c%s", COLOR_PLAYERNAME, szText );
+		return;
+	}
+
+	if ( !szName[0] || !szText[0] )
+		return;
+
+	if ( Q_stricmp( szName, "SERVER" ) == 0 )
+	{
+		// Host/broadcast messages: red "SERVER" so they're unmistakably the server,
+		// not a player. (The nickname "SERVER" is reserved server-side.)
+		SetCustomColor( g_ColorRed );
+		ChatPrintf( 0, CHAT_FILTER_NONE, "%c%s%c: %s", COLOR_CUSTOM, szName, COLOR_NORMAL, szText );
+	}
+	else
+	{
+		// HL2DM look: colorized player name, default color for the text.
+		ChatPrintf( 0, CHAT_FILTER_NONE, "%c%s%c: %s", COLOR_PLAYERNAME, szName, COLOR_NORMAL, szText );
+	}
+
+	// Same notification sound HL2DM plays for incoming chat.
+	CLocalPlayerFilter filter;
+	C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "HudChat.Message" );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: server.dll tells us whether we're connected to a ghost server.
+//          Chat can only be opened while connected.
+//-----------------------------------------------------------------------------
+void CHudChat::MsgFunc_GhostOnlineState( bf_read &msg )
+{
+	bool bOnline = ( msg.ReadByte() != 0 );
+
+	// If we get disconnected/kicked while typing, close the input line.
+	if ( m_bGhostOnline && !bOnline && GetMessageMode() != MM_NONE )
+	{
+		StopMessageMode();
+	}
+
+	m_bGhostOnline = bOnline;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Open the chat window - only while connected to a ghost server.
+//          In solo (not connected) the bind/command does nothing but notify.
+//-----------------------------------------------------------------------------
+void CHudChat::StartMessageMode( int iMessageModeType )
+{
+	if ( !m_bGhostOnline )
+	{
+		Printf( CHAT_FILTER_NONE, "You must be connected to a ghost server to chat (gh_online_connect)." );
+		return;
+	}
+
+	// Ghost chat has no teams; every message goes to the global chat.
+	BaseClass::StartMessageMode( MM_SAY );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Route the typed message to gh_say instead of "say". Online, the
+//          ghost server echoes it back with an id (no local print, no dupes);
+//          in solo, gh_say displays it locally right away.
+//-----------------------------------------------------------------------------
+void CHudChat::Send( void )
+{
+	wchar_t szTextbuf[128];
+	m_pChatInput->GetMessageText( szTextbuf, sizeof( szTextbuf ) );
+
+	char ansi[128];
+	g_pVGuiLocalize->ConvertUnicodeToANSI( szTextbuf, ansi, sizeof( ansi ) );
+
+	// The text travels inside a quoted console command; anything that could
+	// break out of the quotes becomes a space.
+	bool bHasText = false;
+	for ( char *p = ansi; *p; p++ )
+	{
+		if ( *p == '"' || *p == ';' || *p == '\n' || *p == '\r' )
+			*p = ' ';
+		if ( *p != ' ' && *p != '\t' )
+			bHasText = true;
+	}
+
+	if ( bHasText )
+	{
+		char szbuf[160];
+		Q_snprintf( szbuf, sizeof( szbuf ), "gh_say \"%s\"", ansi );
+		engine->ClientCmd_Unrestricted( szbuf );
+	}
+
+	m_pChatInput->ClearEntry();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: HL2DM name colors (yellow like DM's teamless deathmatch).
+//-----------------------------------------------------------------------------
+Color CHudChat::GetClientColor( int clientIndex )
+{
+	return g_ColorYellow;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: HL2DM parity - don't cancel/wipe chat at level change or respawn.
+//          Ghosting runs switch maps constantly; history should survive that.
+//-----------------------------------------------------------------------------
+void CHudChat::Reset( void )
+{
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: HL2DM parity - offset for the input line only while it's visible.
+//-----------------------------------------------------------------------------
+int CHudChat::GetChatInputOffset( void )
+{
+	if ( m_pChatInput->IsVisible() )
+	{
+		return m_iFontHeight;
+	}
+	else
+		return 0;
+}
+
+//-----------------------------------------------------------------------------
+// The multiplayer engine registers "messagemode"/"messagemode2" itself, but the
+// singleplayer engine doesn't - so binds to them print "Unknown command".
+// Register them here and open the chat entry, like HL2DM.
+//-----------------------------------------------------------------------------
+static void OpenGhostChat( void )
+{
+	if ( !engine->IsInGame() )
+		return;
+
+	CHudChat *pChat = (CHudChat *)GET_HUDELEMENT( CHudChat );
+	if ( pChat )
+	{
+		pChat->StartMessageMode( MM_SAY );
+	}
+}
+
+CON_COMMAND( messagemode, "Opens the chat entry" )
+{
+	OpenGhostChat();
+}
+
+CON_COMMAND( messagemode2, "Opens the chat entry" )
+{
+	OpenGhostChat();
 }
 
 //-----------------------------------------------------------------------------

@@ -788,11 +788,9 @@ vgui::Panel *ClientModeShared::GetMessagePanel()
 //-----------------------------------------------------------------------------
 void ClientModeShared::StartMessageMode( int iMessageModeType )
 {
-	// Can only show chat UI in multiplayer!!!
-	if ( gpGlobals->maxClients == 1 )
-	{
-		return;
-	}
+	// Stock SDK blocks the chat UI in singleplayer (maxClients == 1). Ghosting
+	// is a singleplayer mod whose chat talks to the external ghost server (and
+	// echoes locally in solo), so that check is deliberately removed.
 	if ( m_pChatElement )
 	{
 		m_pChatElement->StartMessageMode( iMessageModeType );

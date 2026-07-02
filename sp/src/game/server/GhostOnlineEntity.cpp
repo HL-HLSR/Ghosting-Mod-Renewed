@@ -117,17 +117,29 @@ const char* GhostOnlineEntity::GetGhostModel() {
 }
 
 void GhostOnlineEntity::updateStep(OnlineRunLine step) {
-	bool samePos = (Q_strlen(currentStep.map) > 0)
+	bool hadStep = (Q_strlen(currentStep.map) > 0);
+	bool sameMap = hadStep && (Q_strcmp(currentStep.map, step.map) == 0);
+	bool samePos = hadStep
 		&& (Vector(currentStep.locX, currentStep.locY, currentStep.locZ) == Vector(step.locX, step.locY, step.locZ));
 	currentStep = step;
+
+	// locZ is the player's absolute origin (feet), so aim the model there directly.
+	Vector target(step.locX, step.locY, step.locZ);
+	Vector packetVel(step.velX, step.velY, step.velZ);
+	float flError = (target - GetAbsOrigin()).Length();
 
 	if (samePos) {
 		// Standing still: stop drifting, but still allow the ghost to turn in place.
 		SetAbsVelocity(Vector(0, 0, 0));
+	} else if (!hadStep || !sameMap || flError > 128.0f) {
+		// First packet, a map change, or we're way off: just snap into place.
+		SetAbsOrigin(target);
+		SetLocalVelocity(packetVel);
 	} else {
-		// locZ is the player's absolute origin (feet), so place the model there directly.
-		SetAbsOrigin(Vector(step.locX, step.locY, step.locZ));
-		SetLocalVelocity(Vector(step.velX, step.velY, step.velZ));
+		// Smooth: keep our current origin and steer toward where the packet says
+		// we should be. Updates arrive ~every 40ms; folding the error in at 8/s
+		// closes it within a few ticks without the visible pop of a teleport.
+		SetLocalVelocity(packetVel + (target - GetAbsOrigin()) * 8.0f);
 	}
 	// Face the ghost the way the player was looking (yaw only; pitching the body would tilt the model).
 	SetAbsAngles(QAngle(0, step.yaw, 0));

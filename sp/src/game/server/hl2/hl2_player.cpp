@@ -1128,7 +1128,9 @@ void CHL2_Player::Spawn(void)
 
 	SuitPower_SetCharge( 100 );
 
-	m_Local.m_iHideHUD |= HIDEHUD_CHAT;
+	// Stock HL2 hides the chat HUD in singleplayer (|= HIDEHUD_CHAT). Ghosting uses
+	// the HL2DM-style chat for its online mode, so keep the bit cleared instead.
+	m_Local.m_iHideHUD &= ~HIDEHUD_CHAT;
 
 	m_pPlayerAISquad = g_AI_SquadManager.FindCreateSquad(AllocPooledString(PLAYER_SQUADNAME));
 
@@ -3280,6 +3282,10 @@ void CHL2_Player::OnRestore()
 {
 	BaseClass::OnRestore();
 	m_pPlayerAISquad = g_AI_SquadManager.FindCreateSquad(AllocPooledString(PLAYER_SQUADNAME));
+
+	// Old saves were written with HIDEHUD_CHAT baked into m_iHideHUD (stock HL2
+	// sets it on spawn); clear it so the chat HUD works after loading them too.
+	m_Local.m_iHideHUD &= ~HIDEHUD_CHAT;
 }
 
 //---------------------------------------------------------
