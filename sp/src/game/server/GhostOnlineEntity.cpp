@@ -41,6 +41,9 @@ void GhostOnlineEntity::Spawn( void )
 	SetMoveType( MOVETYPE_NOCLIP );
 	isActive = true;
 	startTime = 0;
+	// Seed with "now" so a freshly spawned ghost isn't instantly seen as stale.
+	m_flLastUpdateTime = Plat_FloatTime();
+	currentStep.paused = 0;
 }
 
 void GhostOnlineEntity::CreateTrail(){
@@ -62,7 +65,30 @@ void GhostOnlineEntity::Think( void )
 	CBaseAnimating::Think();
 	if (Q_strlen(m_gName) > 0) {
 		HandleGhost();
-		if (!IsEffectActive(EF_NODRAW)) EntityText(0, m_gName, 0);
+
+		// A connected client (even paused) sends a keepalive ~every 40ms. If we
+		// haven't heard anything for a while its connection dropped/crashed:
+		// freeze the ghost so it can't drift off on the last velocity, and label it.
+		float flSinceUpdate = Plat_FloatTime() - m_flLastUpdateTime;
+		const float FREEZE_AFTER = 0.25f;	// stop coasting almost immediately on packet loss
+		const float TIMEOUT_AFTER = 2.0f;	// only call it a real timeout after a clear gap
+
+		bool bTimedOut = (flSinceUpdate > TIMEOUT_AFTER);
+		if (flSinceUpdate > FREEZE_AFTER) {
+			SetAbsVelocity(Vector(0, 0, 0));
+		}
+
+		if (!IsEffectActive(EF_NODRAW)) {
+			// Active -> just the nick. Paused/timed-out -> nick + status.
+			const char* status = bTimedOut ? " [timed out]" : (currentStep.paused ? " [paused]" : "");
+			if (status[0]) {
+				char label[288];
+				Q_snprintf(label, sizeof(label), "%s%s", m_gName, status);
+				EntityText(0, label, 0);
+			} else {
+				EntityText(0, m_gName, 0);
+			}
+		}
 	} else {
 		Remove();
 	}
@@ -122,14 +148,17 @@ void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	bool samePos = hadStep
 		&& (Vector(currentStep.locX, currentStep.locY, currentStep.locZ) == Vector(step.locX, step.locY, step.locZ));
 	currentStep = step;
+	m_flLastUpdateTime = Plat_FloatTime();
 
 	// locZ is the player's absolute origin (feet), so aim the model there directly.
 	Vector target(step.locX, step.locY, step.locZ);
 	Vector packetVel(step.velX, step.velY, step.velZ);
 	float flError = (target - GetAbsOrigin()).Length();
 
-	if (samePos) {
-		// Standing still: stop drifting, but still allow the ghost to turn in place.
+	if (step.paused || samePos) {
+		// Paused player, or just standing still: snap onto the reported spot and
+		// kill all velocity so the ghost can never coast away on stale momentum.
+		SetAbsOrigin(target);
 		SetAbsVelocity(Vector(0, 0, 0));
 	} else if (!hadStep || !sameMap || flError > 128.0f) {
 		// First packet, a map change, or we're way off: just snap into place.

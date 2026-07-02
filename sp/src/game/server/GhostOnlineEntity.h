@@ -40,6 +40,7 @@ private:
 	char  m_gName[256];
 	OnlineRunLine currentStep;
 	float startTime;
+	float m_flLastUpdateTime;	// wall-clock time of the last received step (staleness/timeout detection)
 	CBaseEntity *trail;
-	
+
 };
