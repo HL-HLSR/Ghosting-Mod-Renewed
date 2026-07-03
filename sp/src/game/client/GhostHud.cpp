@@ -4,6 +4,7 @@
 #include "hud_macros.h"
 #include "iclientmode.h"
 #include "view.h"
+#include "filesystem.h"
 
 using namespace vgui;
 
@@ -126,18 +127,19 @@ void GhostHud::Init()
 	initialTall = 48;
 }
 
-// Race: the host forces us onto the start map. Sanitize the name to a bare map
-// token (no spaces/semicolons) so the console command can't be injected into.
+// Race: the host tells us to load the shared start save so everyone begins from
+// the exact same point. Sanitize to a bare token (no spaces/semicolons) so the
+// console command can't be injected into.
 void GhostHud::MsgFunc_GhostForceMap(bf_read &msg)
 {
-	char mapname[64];
-	msg.ReadString(mapname, sizeof(mapname));
+	char savename[64];
+	msg.ReadString(savename, sizeof(savename));
 
 	char clean[64];
 	int w = 0;
-	for (int r = 0; mapname[r] && w < (int)sizeof(clean) - 1; r++)
+	for (int r = 0; savename[r] && w < (int)sizeof(clean) - 1; r++)
 	{
-		char c = mapname[r];
+		char c = savename[r];
 		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')
 			clean[w++] = c;
 	}
@@ -145,8 +147,15 @@ void GhostHud::MsgFunc_GhostForceMap(bf_read &msg)
 	if (!clean[0])
 		return;
 
+	// The race requires a save with this name; warn if it's missing (the host also
+	// announces the requirement). Best-effort - we still attempt the load.
+	char savePath[128];
+	Q_snprintf(savePath, sizeof(savePath), "SAVE/%s.sav", clean);
+	if (filesystem && !filesystem->FileExists(savePath, "MOD"))
+		Warning("[Race] Save '%s' not found - you need a save named '%s' to race!\n", clean, clean);
+
 	char cmd[96];
-	Q_snprintf(cmd, sizeof(cmd), "map %s\n", clean);
+	Q_snprintf(cmd, sizeof(cmd), "load %s\n", clean);
 	engine->ClientCmd_Unrestricted(cmd);
 }
 
