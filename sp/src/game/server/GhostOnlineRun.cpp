@@ -13,6 +13,8 @@ GhostOnlineRun::~GhostOnlineRun(void) {
 
 GhostOnlineRun::GhostOnlineRun(const char* name, GhostUtils::GhostData data) {
 	ghostData = data;
+	raceStatus = 0;
+	isRaceRunner = false;
 	Q_strcpy(ghostName, name);//reset the name
 	//TODO keep two names here, name for the hud and the name for comparison
 	Q_strcpy(ghostNameHud, "OL ");

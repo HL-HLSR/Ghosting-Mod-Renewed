@@ -24,6 +24,21 @@ static ConVar gh_hud_custom("gh_hud_custom", "0",
 									   FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 									   "Turns on HudLayout.res options for GhostHud." );
 
+// Race status codes (must match the host/server.dll: packet type 10 / GhostRaceStatus).
+enum { RS_NONE = 0, RS_READY = 1, RS_LOADING = 2, RS_INRACE = 3, RS_DONE = 4 };
+
+static const char* RaceStatusText(int s)
+{
+	switch (s)
+	{
+	case RS_READY:   return "READY";
+	case RS_LOADING: return "LOADING...";
+	case RS_INRACE:  return "IN RACE";
+	case RS_DONE:    return "DONE";
+	default:         return "";
+	}
+}
+
 class GhostHud : public CHudElement, public Panel {
 
 	DECLARE_CLASS_SIMPLE(GhostHud, Panel);
@@ -38,8 +53,13 @@ public:
 	void MsgFunc_GhostHud_AddGhost(bf_read &msg);
 	void MsgFunc_GhostHud_RemoveGhost(bf_read &msg);
 	void MsgFunc_GhostHud_UpdateGhost(bf_read &msg);
+	void MsgFunc_GhostRaceStatus(bf_read &msg);
+	void MsgFunc_GhostForceMap(bf_read &msg);
 
 	virtual void Paint();
+
+	// True while any tracked player carries a race status/runner flag.
+	bool RaceActive();
 
 private:
 	int initialTall;
@@ -50,6 +70,8 @@ private:
 		int step;
 		float flYawDelta;
 		float flDistance;
+		int raceStatus;   // RS_* code
+		bool isRunner;    // true = participating in the current race
 	};
 	CUtlVector<GhostData> ghosts;
 
@@ -85,6 +107,8 @@ DECLARE_HUDELEMENT(GhostHud);
 DECLARE_HUD_MESSAGE(GhostHud, GhostHud_AddGhost);
 DECLARE_HUD_MESSAGE(GhostHud, GhostHud_RemoveGhost);
 DECLARE_HUD_MESSAGE(GhostHud, GhostHud_UpdateGhost);
+DECLARE_HUD_MESSAGE(GhostHud, GhostRaceStatus);
+DECLARE_HUD_MESSAGE(GhostHud, GhostForceMap);
 
 GhostHud::GhostHud(const char *pElementName) :
 	CHudElement(pElementName), Panel(NULL, "GhostHud")
@@ -97,7 +121,65 @@ void GhostHud::Init()
 	HOOK_HUD_MESSAGE(GhostHud, GhostHud_AddGhost);
 	HOOK_HUD_MESSAGE(GhostHud, GhostHud_RemoveGhost);
 	HOOK_HUD_MESSAGE(GhostHud, GhostHud_UpdateGhost);
+	HOOK_HUD_MESSAGE(GhostHud, GhostRaceStatus);
+	HOOK_HUD_MESSAGE(GhostHud, GhostForceMap);
 	initialTall = 48;
+}
+
+// Race: the host forces us onto the start map. Sanitize the name to a bare map
+// token (no spaces/semicolons) so the console command can't be injected into.
+void GhostHud::MsgFunc_GhostForceMap(bf_read &msg)
+{
+	char mapname[64];
+	msg.ReadString(mapname, sizeof(mapname));
+
+	char clean[64];
+	int w = 0;
+	for (int r = 0; mapname[r] && w < (int)sizeof(clean) - 1; r++)
+	{
+		char c = mapname[r];
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')
+			clean[w++] = c;
+	}
+	clean[w] = '\0';
+	if (!clean[0])
+		return;
+
+	char cmd[96];
+	Q_snprintf(cmd, sizeof(cmd), "map %s\n", clean);
+	engine->ClientCmd_Unrestricted(cmd);
+}
+
+// Race status for a player arrives by name (the table is keyed by run pointer).
+void GhostHud::MsgFunc_GhostRaceStatus(bf_read &msg)
+{
+	char name[32];
+	msg.ReadString(name, sizeof(name));
+	int status = msg.ReadByte();
+	bool isRunner = (msg.ReadByte() != 0);
+
+	int size = ghosts.Count();
+	for (int i = 0; i < size; i++)
+	{
+		// The online ghost name is stored with an "OL " prefix on the run side;
+		// match against the tail so the plain nick from the host lines up.
+		const char* stored = ghosts[i].name;
+		if (Q_stristr(stored, name) != NULL)
+		{
+			ghosts[i].raceStatus = status;
+			ghosts[i].isRunner = isRunner;
+			break;
+		}
+	}
+}
+
+bool GhostHud::RaceActive()
+{
+	int size = ghosts.Count();
+	for (int i = 0; i < size; i++)
+		if (ghosts[i].isRunner || ghosts[i].raceStatus != RS_NONE)
+			return true;
+	return false;
 }
 
 
@@ -206,69 +288,185 @@ void GhostHud::Paint(void) {
 	surface()->DrawSetTextColor(GetFgColor());
 	float yPos = text_ypos;
 	int size = ghosts.Count();
-	if (size > 0) {
-		if (!gh_hud_custom.GetBool())
-			if (size >= 3) {
-				SetTall(initialTall + (15 * (size - 2)));
-			} else {
-				SetTall(initialTall);
-			}
-		for (int i = 0; i < size; i++) {
-			wchar_t name[32U];
+	if (size <= 0)
+		return;
 
-			char nameEl[256];
-			int nMaxNameLength = 10, nMaxMapLength = 15;
-
-			EllipsString(nameEl, ghosts[i].name, nMaxNameLength, false);
-			g_pVGuiLocalize->ConvertANSIToUnicode(nameEl, name, sizeof(name));
-
-			surface()->DrawSetTextPos(text_xpos, yPos);
-			surface()->DrawSetTextColor(m_GhostNameColor);
-			surface()->DrawPrintText(name, wcslen(name));
-
-			char szCurMap[128];
-			GetCurrentMap(szCurMap);
-
-			if (!Q_strcmp(szCurMap, ghosts[i].map))
-			{
-				wchar_t wszChar = L'?';
-				float flAdy = ghosts[i].flYawDelta;
-
-				if ((flAdy >= 0 && flAdy <= 50) || (flAdy <= 0 && flAdy >= -50))
-					wszChar = L'↑';
-				else if ((flAdy >= 130 && flAdy <= 180) || (flAdy <= -130 && flAdy >= -180))
-					wszChar = L'↓';
-				else if (flAdy < 0)
-					wszChar = L'←';
-				else if (flAdy > 0)
-					wszChar = L'→';
-
-				surface()->DrawSetTextPos(nMaxNameLength * 10 + 25, yPos);
-				surface()->DrawSetTextColor(m_GhostDirColor);
-				surface()->DrawUnicodeChar(wszChar);	// arrow
-
-				surface()->DrawSetTextPos(nMaxNameLength * 10 + 45, yPos);
-
-				wchar_t wszDist[16];
-				swprintf(wszDist, L"%im", (int)(ghosts[i].flDistance * 0.019f));
-
-				surface()->DrawSetTextColor(m_GhostDistColor);
-				surface()->DrawUnicodeString(wszDist);	// distance in meters
-			}
-			else
-			{
-				wchar_t map[32U];
-				char mapEl[256];
-
-				EllipsString(mapEl, ghosts[i].map, nMaxMapLength, true);
-				g_pVGuiLocalize->ConvertANSIToUnicode(mapEl, map, sizeof(map));
-
-				surface()->DrawSetTextPos(nMaxNameLength * 10 + 45, yPos);
-				surface()->DrawSetTextColor(m_GhostMapColor);
-				surface()->DrawPrintText(map, wcslen(map));		// map name
-			}
-
-			yPos += 15.0f;
+	if (!gh_hud_custom.GetBool())
+		if (size >= 3) {
+			SetTall(initialTall + (15 * (size - 2)));
+		} else {
+			SetTall(initialTall);
 		}
+
+	bool bRace = RaceActive();
+
+	// Draw order: during a race put runners first (top of the list), spectators after.
+	CUtlVector<int> order;
+	if (bRace) {
+		for (int i = 0; i < size; i++) if (ghosts[i].isRunner) order.AddToTail(i);
+		for (int i = 0; i < size; i++) if (!ghosts[i].isRunner) order.AddToTail(i);
+	} else {
+		for (int i = 0; i < size; i++) order.AddToTail(i);
 	}
+
+	int nMaxNameLength = 10, nMaxMapLength = 15;
+	const int statusX = nMaxNameLength * 10 + 45 + 85;
+
+	for (int oi = 0; oi < order.Count(); oi++) {
+		int i = order[oi];
+
+		// Spectators are dimmed while a race is running; everyone else is opaque.
+		int alpha = (bRace && !ghosts[i].isRunner) ? 70 : 255;
+		Color cName(m_GhostNameColor.r(), m_GhostNameColor.g(), m_GhostNameColor.b(), alpha);
+		Color cDir (m_GhostDirColor.r(),  m_GhostDirColor.g(),  m_GhostDirColor.b(),  (alpha * m_GhostDirColor.a()) / 255);
+		Color cDist(m_GhostDistColor.r(), m_GhostDistColor.g(), m_GhostDistColor.b(), (alpha * m_GhostDistColor.a()) / 255);
+		Color cMap (m_GhostMapColor.r(),  m_GhostMapColor.g(),  m_GhostMapColor.b(),  (alpha * m_GhostMapColor.a()) / 255);
+
+		wchar_t name[32U];
+		char nameEl[256];
+
+		EllipsString(nameEl, ghosts[i].name, nMaxNameLength, false);
+		g_pVGuiLocalize->ConvertANSIToUnicode(nameEl, name, sizeof(name));
+
+		surface()->DrawSetTextPos(text_xpos, yPos);
+		surface()->DrawSetTextColor(cName);
+		surface()->DrawPrintText(name, wcslen(name));
+
+		char szCurMap[128];
+		GetCurrentMap(szCurMap);
+
+		if (!Q_strcmp(szCurMap, ghosts[i].map))
+		{
+			wchar_t wszChar = L'?';
+			float flAdy = ghosts[i].flYawDelta;
+
+			if ((flAdy >= 0 && flAdy <= 50) || (flAdy <= 0 && flAdy >= -50))
+				wszChar = L'↑';
+			else if ((flAdy >= 130 && flAdy <= 180) || (flAdy <= -130 && flAdy >= -180))
+				wszChar = L'↓';
+			else if (flAdy < 0)
+				wszChar = L'←';
+			else if (flAdy > 0)
+				wszChar = L'→';
+
+			surface()->DrawSetTextPos(nMaxNameLength * 10 + 25, yPos);
+			surface()->DrawSetTextColor(cDir);
+			surface()->DrawUnicodeChar(wszChar);	// arrow
+
+			surface()->DrawSetTextPos(nMaxNameLength * 10 + 45, yPos);
+
+			wchar_t wszDist[16];
+			swprintf(wszDist, L"%im", (int)(ghosts[i].flDistance * 0.019f));
+
+			surface()->DrawSetTextColor(cDist);
+			surface()->DrawUnicodeString(wszDist);	// distance in meters
+		}
+		else
+		{
+			wchar_t map[32U];
+			char mapEl[256];
+
+			EllipsString(mapEl, ghosts[i].map, nMaxMapLength, true);
+			g_pVGuiLocalize->ConvertANSIToUnicode(mapEl, map, sizeof(map));
+
+			surface()->DrawSetTextPos(nMaxNameLength * 10 + 45, yPos);
+			surface()->DrawSetTextColor(cMap);
+			surface()->DrawPrintText(map, wcslen(map));		// map name
+		}
+
+		// Race status column on the far right (yellow, HUD-toned).
+		const char* statusStr = RaceStatusText(ghosts[i].raceStatus);
+		if (statusStr[0])
+		{
+			wchar_t wszStatus[24];
+			g_pVGuiLocalize->ConvertANSIToUnicode(statusStr, wszStatus, sizeof(wszStatus));
+			surface()->DrawSetTextPos(statusX, yPos);
+			surface()->DrawSetTextColor(Color(255, 220, 70, alpha));
+			surface()->DrawPrintText(wszStatus, wcslen(wszStatus));
+		}
+
+		yPos += 15.0f;
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Full-screen "PAUSED BY SERVER" overlay for the race server pause. A separate
+// HUD element so it can cover the whole screen (the ghost table is small).
+//-----------------------------------------------------------------------------
+class CHudServerPause : public CHudElement, public Panel
+{
+	DECLARE_CLASS_SIMPLE(CHudServerPause, Panel);
+
+public:
+	CHudServerPause(const char *pElementName);
+	virtual void Init();
+	virtual void ApplySchemeSettings(IScheme *pScheme);
+	virtual bool ShouldDraw() { return m_bActive; }
+	virtual void Paint();
+
+	void MsgFunc_GhostServerPause(bf_read &msg);
+
+private:
+	bool m_bActive;
+	char m_szLabel[64];
+	CPanelAnimationVar(HFont, m_hFont, "Font", "DefaultLarge");
+};
+
+DECLARE_HUDELEMENT(CHudServerPause);
+DECLARE_HUD_MESSAGE(CHudServerPause, GhostServerPause);
+
+CHudServerPause::CHudServerPause(const char *pElementName)
+	: CHudElement(pElementName), Panel(NULL, "HudServerPause")
+{
+	SetParent(g_pClientMode->GetViewport());
+	m_bActive = false;
+	m_szLabel[0] = '\0';
+	SetPaintBackgroundEnabled(false);
+	SetZPos(200);	// above the rest of the HUD
+}
+
+void CHudServerPause::Init()
+{
+	HOOK_HUD_MESSAGE(CHudServerPause, GhostServerPause);
+	m_bActive = false;
+}
+
+void CHudServerPause::ApplySchemeSettings(IScheme *pScheme)
+{
+	BaseClass::ApplySchemeSettings(pScheme);
+	int w, h;
+	surface()->GetScreenSize(w, h);
+	SetBounds(0, 0, w, h);
+}
+
+void CHudServerPause::MsgFunc_GhostServerPause(bf_read &msg)
+{
+	m_bActive = (msg.ReadByte() != 0);
+	msg.ReadString(m_szLabel, sizeof(m_szLabel));
+	if (!m_szLabel[0])
+		Q_strncpy(m_szLabel, "PAUSED BY SERVER", sizeof(m_szLabel));
+	// Keep covering the whole (possibly resized) screen.
+	int sw, sh;
+	surface()->GetScreenSize(sw, sh);
+	SetBounds(0, 0, sw, sh);
+}
+
+void CHudServerPause::Paint()
+{
+	int w, h;
+	GetSize(w, h);
+
+	// Translucent dim over the frozen game.
+	surface()->DrawSetColor(Color(0, 0, 0, 140));
+	surface()->DrawFilledRect(0, 0, w, h);
+
+	wchar_t label[64];
+	g_pVGuiLocalize->ConvertANSIToUnicode(m_szLabel, label, sizeof(label));
+
+	surface()->DrawSetTextFont(m_hFont);
+	int tw = 0, th = 0;
+	surface()->GetTextSize(m_hFont, label, tw, th);
+	surface()->DrawSetTextPos((w - tw) / 2, (h - th) / 2);
+	surface()->DrawSetTextColor(Color(255, 220, 70, 255));
+	surface()->DrawPrintText(label, wcslen(label));
 }

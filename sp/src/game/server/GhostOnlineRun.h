@@ -38,6 +38,10 @@ public:
 
 	GhostUtils::GhostData ghostData;
 
+	// Race state for this player (driven by the host's race status packets).
+	unsigned char raceStatus;   // 0 none, 1 READY, 2 LOADING, 3 IN RACE, 4 DONE
+	bool isRaceRunner;          // true = participating in the current race
+
 private:
 	bool isStarted;
 

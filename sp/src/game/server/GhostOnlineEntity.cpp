@@ -141,8 +141,11 @@ void GhostOnlineEntity::HandleGhost() {
 
 		if (run) GhostHud::hud()->UpdateGhost((size_t)run, 0, currentStep.map, flYawDelta, flDistance);
 
-		//hide the ghost while it's on a different map than us
-		if (!sameMap) {
+		// Hide the model when on a different map, or when race rules say this ghost
+		// shouldn't be visible to us (a runner doesn't see spectators). The HUD
+		// table row above still updates so map/status stays live either way.
+		bool bHide = !sameMap || !GhostOnlineEngine::getEngine()->shouldDrawGhost(run);
+		if (bHide) {
 			if (!IsEffectActive(EF_NODRAW)) AddEffects(EF_NODRAW);
 			return;
 		}
