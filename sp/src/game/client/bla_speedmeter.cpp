@@ -56,6 +56,104 @@ CHudSpeedMeter::CHudSpeedMeter(const char* pElementName) :
 	SetHiddenBits(HIDEHUD_PLAYERDEAD);
 }
 
+//-----------------------------------------------------------------------------
+// Hardcoded "CHEATS ARE ENABLED" warning box, placed just above the speedometer.
+// Position/size/visibility are set in code every frame, so it can NOT be moved,
+// hidden or removed via HudLayout.res or any resource file. Blinks ~1Hz while
+// sv_cheats is on.
+//-----------------------------------------------------------------------------
+class CHudCheatsWarning : public CHudElement, public vgui::Panel
+{
+	DECLARE_CLASS_SIMPLE(CHudCheatsWarning, vgui::Panel);
+
+public:
+	CHudCheatsWarning(const char* pElementName);
+	virtual void ApplySchemeSettings(vgui::IScheme* pScheme);
+	virtual bool ShouldDraw();
+	virtual void Paint();
+
+private:
+	vgui::HFont m_hBigFont;
+	vgui::HFont m_hSmallFont;
+};
+
+DECLARE_HUDELEMENT(CHudCheatsWarning);
+
+CHudCheatsWarning::CHudCheatsWarning(const char* pElementName)
+	: CHudElement(pElementName), vgui::Panel(NULL, "HudCheatsWarning")
+{
+	SetParent(g_pClientMode->GetViewport());
+	SetPaintBackgroundEnabled(false);
+	SetHiddenBits(0);	// always allowed to draw (subject to ShouldDraw below)
+	m_hBigFont = 0;
+	m_hSmallFont = 0;
+}
+
+void CHudCheatsWarning::ApplySchemeSettings(vgui::IScheme* pScheme)
+{
+	BaseClass::ApplySchemeSettings(pScheme);
+	m_hBigFont = pScheme->GetFont("DefaultBold", true);
+	if (!m_hBigFont) m_hBigFont = pScheme->GetFont("Default", true);
+	m_hSmallFont = pScheme->GetFont("DefaultSmall", true);
+	if (!m_hSmallFont) m_hSmallFont = pScheme->GetFont("Default", true);
+}
+
+bool CHudCheatsWarning::ShouldDraw()
+{
+	static ConVarRef sv_cheats("sv_cheats");
+	if (!sv_cheats.IsValid() || !sv_cheats.GetBool())
+		return false;
+	// Blink: visible for the first half of each second.
+	if (fmod((double)gpGlobals->realtime, 1.0) >= 0.5)
+		return false;
+	return CHudElement::ShouldDraw();
+}
+
+void CHudCheatsWarning::Paint()
+{
+	int sw, sh;
+	surface()->GetScreenSize(sw, sh);
+
+	const wchar_t* line1 = L"CHEATS ARE ENABLED";
+	const wchar_t* line2 = L"run 'sv_cheats 0'";
+
+	// Measure the text (proportional fonts scale with resolution, so this fits
+	// on 1080p, 1440p, etc. automatically).
+	int tw1 = 0, th1 = 0, tw2 = 0, th2 = 0;
+	surface()->GetTextSize(m_hBigFont, line1, tw1, th1);
+	surface()->GetTextSize(m_hSmallFont, line2, tw2, th2);
+
+	// Box auto-sized to the widest line + padding, so text is never clipped.
+	int padX = th1;                 // scale padding to the font size
+	int padY = th1 / 2;
+	int gap  = th1 / 4;
+	int w = Max(tw1, tw2) + padX * 2;
+	int h = th1 + gap + th2 + padY * 2;
+
+	// Position: centered horizontally, and higher up (above the speedometer).
+	int x = (sw - w) / 2;
+	int y = (int)(sh * 0.70f) - h / 2;
+	SetBounds(x, y, w, h);	// re-asserted every frame -> not moveable via res
+
+	// Translucent black box with a red outline.
+	surface()->DrawSetColor(Color(0, 0, 0, 170));
+	surface()->DrawFilledRect(0, 0, w, h);
+	surface()->DrawSetColor(Color(255, 40, 40, 220));
+	surface()->DrawOutlinedRect(0, 0, w, h);
+
+	// "CHEATS ARE ENABLED" (bold red, centered).
+	surface()->DrawSetTextFont(m_hBigFont);
+	surface()->DrawSetTextColor(Color(255, 40, 40, 255));
+	surface()->DrawSetTextPos((w - tw1) / 2, padY);
+	surface()->DrawPrintText(line1, wcslen(line1));
+
+	// "run 'sv_cheats 0'" (small, centered below).
+	surface()->DrawSetTextFont(m_hSmallFont);
+	surface()->DrawSetTextColor(Color(255, 180, 180, 255));
+	surface()->DrawSetTextPos((w - tw2) / 2, padY + th1 + gap);
+	surface()->DrawPrintText(line2, wcslen(line2));
+}
+
 void CHudSpeedMeter::OnThink()
 {
 	// ScriptedSnark: I had to rewrite this code a little bit
