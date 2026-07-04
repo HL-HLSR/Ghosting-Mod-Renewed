@@ -25,6 +25,10 @@ static ConVar gh_speedmeter_hvel("gh_speedmeter_hvel", "0", (FCVAR_CLIENTDLL | F
 // anchor itself directly above the speedometer, wherever HudLayout.res puts it.
 static vgui::Panel* g_pSpeedMeterPanel = NULL;
 
+// Exposed (external linkage) so the run-complete notification in another file
+// can anchor to the speedometer as well.
+vgui::Panel* GhGetSpeedMeterPanel() { return g_pSpeedMeterPanel; }
+
 class CHudSpeedMeter : public CHudElement, public CHudNumericDisplay
 {
 	DECLARE_CLASS_SIMPLE(CHudSpeedMeter, CHudNumericDisplay);
@@ -107,6 +111,10 @@ bool CHudCheatsWarning::ShouldDraw()
 {
 	static ConVarRef sv_cheats("sv_cheats");
 	if (!sv_cheats.IsValid() || !sv_cheats.GetBool())
+		return false;
+	// Suppress on the scripted ending maps where the game itself enables cheats.
+	const char* level = engine ? engine->GetLevelName() : NULL;
+	if (level && (Q_stristr(level, "d3_citadel_05") || Q_stristr(level, "d3_breen_01")))
 		return false;
 	// Blink: visible for the first half of each second.
 	if (fmod((double)gpGlobals->realtime, 1.0) >= 0.5)
