@@ -21,6 +21,10 @@ static ConVar gh_speedmeter("gh_speedmeter", "1",
 
 static ConVar gh_speedmeter_hvel("gh_speedmeter_hvel", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE), "If set to 1, doesn't take the vertical velocity component into account.");
 
+// Set by CHudSpeedMeter's constructor so the hardcoded cheats-warning box can
+// anchor itself directly above the speedometer, wherever HudLayout.res puts it.
+static vgui::Panel* g_pSpeedMeterPanel = NULL;
+
 class CHudSpeedMeter : public CHudElement, public CHudNumericDisplay
 {
 	DECLARE_CLASS_SIMPLE(CHudSpeedMeter, CHudNumericDisplay);
@@ -54,6 +58,7 @@ CHudSpeedMeter::CHudSpeedMeter(const char* pElementName) :
 {
 	SetParent(g_pClientMode->GetViewport());
 	SetHiddenBits(HIDEHUD_PLAYERDEAD);
+	g_pSpeedMeterPanel = this;
 }
 
 //-----------------------------------------------------------------------------
@@ -130,9 +135,24 @@ void CHudCheatsWarning::Paint()
 	int w = Max(tw1, tw2) + padX * 2;
 	int h = th1 + gap + th2 + padY * 2;
 
-	// Position: centered horizontally, and higher up (above the speedometer).
-	int x = (sw - w) / 2;
-	int y = (int)(sh * 0.70f) - h / 2;
+	// Position: directly above the speedometer, centered on it. We read the
+	// speedometer panel's live bounds (set by HudLayout.res) so the box tracks
+	// wherever the UPS meter actually is. Falls back to a fixed spot if the
+	// speedometer isn't available for some reason.
+	int boxGap = th1;	// vertical gap between the box and the speedometer top
+	int x, y;
+	if (g_pSpeedMeterPanel)
+	{
+		int sx, sy, sWide, sTall;
+		g_pSpeedMeterPanel->GetBounds(sx, sy, sWide, sTall);
+		x = sx + (sWide - w) / 2;	// centered on the speedometer
+		y = sy - boxGap - h;		// sitting just above it
+	}
+	else
+	{
+		x = (sw - w) / 2;
+		y = (int)(sh * 0.70f) - h / 2;
+	}
 	SetBounds(x, y, w, h);	// re-asserted every frame -> not moveable via res
 
 	// Translucent black box with a red outline.
