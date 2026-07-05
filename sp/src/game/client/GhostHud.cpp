@@ -56,6 +56,7 @@ public:
 	void MsgFunc_GhostHud_UpdateGhost(bf_read &msg);
 	void MsgFunc_GhostRaceStatus(bf_read &msg);
 	void MsgFunc_GhostForceMap(bf_read &msg);
+	void MsgFunc_GhostPlaySound(bf_read &msg);
 
 	virtual void Paint();
 
@@ -110,6 +111,7 @@ DECLARE_HUD_MESSAGE(GhostHud, GhostHud_RemoveGhost);
 DECLARE_HUD_MESSAGE(GhostHud, GhostHud_UpdateGhost);
 DECLARE_HUD_MESSAGE(GhostHud, GhostRaceStatus);
 DECLARE_HUD_MESSAGE(GhostHud, GhostForceMap);
+DECLARE_HUD_MESSAGE(GhostHud, GhostPlaySound);
 
 GhostHud::GhostHud(const char *pElementName) :
 	CHudElement(pElementName), Panel(NULL, "GhostHud")
@@ -124,6 +126,7 @@ void GhostHud::Init()
 	HOOK_HUD_MESSAGE(GhostHud, GhostHud_UpdateGhost);
 	HOOK_HUD_MESSAGE(GhostHud, GhostRaceStatus);
 	HOOK_HUD_MESSAGE(GhostHud, GhostForceMap);
+	HOOK_HUD_MESSAGE(GhostHud, GhostPlaySound);
 	initialTall = 48;
 }
 
@@ -157,6 +160,30 @@ void GhostHud::MsgFunc_GhostForceMap(bf_read &msg)
 	char cmd[96];
 	Q_snprintf(cmd, sizeof(cmd), "load %s\n", clean);
 	engine->ClientCmd_Unrestricted(cmd);
+}
+
+// Race: the host asks us to play a 2D sound (countdown three/two/one, race hint).
+// The path is relative to the sound/ folder. Sanitize to a safe filename path so
+// nothing weird can be piped through, then play it non-positionally.
+void GhostHud::MsgFunc_GhostPlaySound(bf_read &msg)
+{
+	char path[128];
+	msg.ReadString(path, sizeof(path));
+
+	char clean[128];
+	int w = 0;
+	for (int r = 0; path[r] && w < (int)sizeof(clean) - 1; r++)
+	{
+		char c = path[r];
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+			|| c == '_' || c == '/' || c == '.' || c == '-')
+			clean[w++] = c;
+	}
+	clean[w] = '\0';
+	if (!clean[0])
+		return;
+
+	surface()->PlaySound(clean);
 }
 
 // Race status for a player arrives by name (the table is keyed by run pointer).
@@ -295,17 +322,12 @@ void GetCurrentMap(T(&mapName)[nSize])
 void GhostHud::Paint(void) {
 	surface()->DrawSetTextFont(m_hTextFont);
 	surface()->DrawSetTextColor(GetFgColor());
-	float yPos = text_ypos;
 	int size = ghosts.Count();
 	if (size <= 0)
 		return;
 
 	if (!gh_hud_custom.GetBool())
-		if (size >= 3) {
-			SetTall(initialTall + (15 * (size - 2)));
-		} else {
-			SetTall(initialTall);
-		}
+		SetTall(size >= 3 ? initialTall + (15 * (size - 2)) : initialTall);
 
 	bool bRace = RaceActive();
 
@@ -318,11 +340,80 @@ void GhostHud::Paint(void) {
 		for (int i = 0; i < size; i++) order.AddToTail(i);
 	}
 
-	int nMaxNameLength = 10, nMaxMapLength = 15;
-	const int statusX = nMaxNameLength * 10 + 45 + 85;
+	// Columns: [name] [arrow + distance | map] [race status]. We MEASURE the widest
+	// entry in each column and space the next column past it (with padding), so the
+	// text never overlaps regardless of nick length, font size or resolution. The
+	// panel background is widened to fit.
+	const int nMaxNameLength = 12, nMaxMapLength = 16;
+	const int fontTall = surface()->GetFontTall(m_hTextFont);
+	const int pad = fontTall;			// gap between columns
+	const int smallGap = fontTall / 3;	// gap between the arrow and the distance
+	int arrowW = surface()->GetCharacterWidth(m_hTextFont, (int)L'→');
+	if (arrowW < 6) arrowW = fontTall;
 
-	for (int oi = 0; oi < order.Count(); oi++) {
+	struct RowPrep {
+		wchar_t name[48];
+		bool sameMap;
+		wchar_t arrow;
+		wchar_t mid[48];	// distance ("42m") when on the same map, else the map name
+		wchar_t status[24];
+	};
+	static RowPrep rows[64];
+	int nRows = order.Count();
+	if (nRows > 64) nRows = 64;
+
+	char szCurMap[128];
+	GetCurrentMap(szCurMap);
+
+	int nameMaxW = 0, midMaxW = 0, statusMaxW = 0, w, h;
+	for (int oi = 0; oi < nRows; oi++) {
 		int i = order[oi];
+		RowPrep& rp = rows[oi];
+
+		char el[256];
+		EllipsString(el, ghosts[i].name, nMaxNameLength, false);
+		g_pVGuiLocalize->ConvertANSIToUnicode(el, rp.name, sizeof(rp.name));
+
+		rp.sameMap = (Q_strcmp(szCurMap, ghosts[i].map) == 0);
+		rp.arrow = L'?';
+		rp.mid[0] = 0;
+		if (rp.sameMap) {
+			float flAdy = ghosts[i].flYawDelta;
+			if ((flAdy >= 0 && flAdy <= 50) || (flAdy <= 0 && flAdy >= -50))       rp.arrow = L'↑';
+			else if ((flAdy >= 130 && flAdy <= 180) || (flAdy <= -130 && flAdy >= -180)) rp.arrow = L'↓';
+			else if (flAdy < 0)                                                    rp.arrow = L'←';
+			else if (flAdy > 0)                                                    rp.arrow = L'→';
+			swprintf(rp.mid, L"%im", (int)(ghosts[i].flDistance * 0.019f));
+		} else {
+			char mapEl[256];
+			EllipsString(mapEl, ghosts[i].map, nMaxMapLength, true);
+			g_pVGuiLocalize->ConvertANSIToUnicode(mapEl, rp.mid, sizeof(rp.mid));
+		}
+
+		g_pVGuiLocalize->ConvertANSIToUnicode(RaceStatusText(ghosts[i].raceStatus), rp.status, sizeof(rp.status));
+
+		surface()->GetTextSize(m_hTextFont, rp.name, w, h);
+		if (w > nameMaxW) nameMaxW = w;
+		surface()->GetTextSize(m_hTextFont, rp.mid, w, h);
+		int mw = rp.sameMap ? (arrowW + smallGap + w) : w;
+		if (mw > midMaxW) midMaxW = mw;
+		if (rp.status[0]) {
+			surface()->GetTextSize(m_hTextFont, rp.status, w, h);
+			if (w > statusMaxW) statusMaxW = w;
+		}
+	}
+
+	const int col1 = (int)text_xpos;			// name
+	const int col2 = col1 + nameMaxW + pad;		// arrow + distance / map
+	const int col3 = col2 + midMaxW + pad;		// race status
+	int wantWide = (statusMaxW > 0 ? col3 + statusMaxW : col2 + midMaxW) + pad;
+	if (!gh_hud_custom.GetBool() && GetWide() != wantWide)
+		SetWide(wantWide);
+
+	float yPos = text_ypos;
+	for (int oi = 0; oi < nRows; oi++) {
+		int i = order[oi];
+		RowPrep& rp = rows[oi];
 
 		// Spectators are dimmed while a race is running; everyone else is opaque.
 		int alpha = (bRace && !ghosts[i].isRunner) ? 70 : 255;
@@ -331,67 +422,27 @@ void GhostHud::Paint(void) {
 		Color cDist(m_GhostDistColor.r(), m_GhostDistColor.g(), m_GhostDistColor.b(), (alpha * m_GhostDistColor.a()) / 255);
 		Color cMap (m_GhostMapColor.r(),  m_GhostMapColor.g(),  m_GhostMapColor.b(),  (alpha * m_GhostMapColor.a()) / 255);
 
-		wchar_t name[32U];
-		char nameEl[256];
-
-		EllipsString(nameEl, ghosts[i].name, nMaxNameLength, false);
-		g_pVGuiLocalize->ConvertANSIToUnicode(nameEl, name, sizeof(name));
-
-		surface()->DrawSetTextPos(text_xpos, yPos);
 		surface()->DrawSetTextColor(cName);
-		surface()->DrawPrintText(name, wcslen(name));
+		surface()->DrawSetTextPos(col1, (int)yPos);
+		surface()->DrawPrintText(rp.name, wcslen(rp.name));
 
-		char szCurMap[128];
-		GetCurrentMap(szCurMap);
-
-		if (!Q_strcmp(szCurMap, ghosts[i].map))
-		{
-			wchar_t wszChar = L'?';
-			float flAdy = ghosts[i].flYawDelta;
-
-			if ((flAdy >= 0 && flAdy <= 50) || (flAdy <= 0 && flAdy >= -50))
-				wszChar = L'↑';
-			else if ((flAdy >= 130 && flAdy <= 180) || (flAdy <= -130 && flAdy >= -180))
-				wszChar = L'↓';
-			else if (flAdy < 0)
-				wszChar = L'←';
-			else if (flAdy > 0)
-				wszChar = L'→';
-
-			surface()->DrawSetTextPos(nMaxNameLength * 10 + 25, yPos);
+		if (rp.sameMap) {
 			surface()->DrawSetTextColor(cDir);
-			surface()->DrawUnicodeChar(wszChar);	// arrow
-
-			surface()->DrawSetTextPos(nMaxNameLength * 10 + 45, yPos);
-
-			wchar_t wszDist[16];
-			swprintf(wszDist, L"%im", (int)(ghosts[i].flDistance * 0.019f));
-
+			surface()->DrawSetTextPos(col2, (int)yPos);
+			surface()->DrawUnicodeChar(rp.arrow);
 			surface()->DrawSetTextColor(cDist);
-			surface()->DrawUnicodeString(wszDist);	// distance in meters
-		}
-		else
-		{
-			wchar_t map[32U];
-			char mapEl[256];
-
-			EllipsString(mapEl, ghosts[i].map, nMaxMapLength, true);
-			g_pVGuiLocalize->ConvertANSIToUnicode(mapEl, map, sizeof(map));
-
-			surface()->DrawSetTextPos(nMaxNameLength * 10 + 45, yPos);
+			surface()->DrawSetTextPos(col2 + arrowW + smallGap, (int)yPos);
+			surface()->DrawUnicodeString(rp.mid);	// distance in meters
+		} else {
 			surface()->DrawSetTextColor(cMap);
-			surface()->DrawPrintText(map, wcslen(map));		// map name
+			surface()->DrawSetTextPos(col2, (int)yPos);
+			surface()->DrawPrintText(rp.mid, wcslen(rp.mid));	// map name
 		}
 
-		// Race status column on the far right (yellow, HUD-toned).
-		const char* statusStr = RaceStatusText(ghosts[i].raceStatus);
-		if (statusStr[0])
-		{
-			wchar_t wszStatus[24];
-			g_pVGuiLocalize->ConvertANSIToUnicode(statusStr, wszStatus, sizeof(wszStatus));
-			surface()->DrawSetTextPos(statusX, yPos);
+		if (rp.status[0]) {
 			surface()->DrawSetTextColor(Color(255, 220, 70, alpha));
-			surface()->DrawPrintText(wszStatus, wcslen(wszStatus));
+			surface()->DrawSetTextPos(col3, (int)yPos);
+			surface()->DrawPrintText(rp.status, wcslen(rp.status));
 		}
 
 		yPos += 15.0f;
