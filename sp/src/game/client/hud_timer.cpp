@@ -118,10 +118,12 @@ public:
 
 	//int getPos(const char*);
 
+	virtual void ApplySchemeSettings(vgui::IScheme* pScheme);
 	virtual void Paint();
 
 private:
 	int initialTall;
+	vgui::HFont m_hTimerFont;	// proportional -> same relative size on 1080p/1440p/4K
 	float m_flSecondsRecord;
 	float m_flSecondsTime;
 	float totalTicks;
@@ -172,7 +174,19 @@ void CHudTimer::Init()
 	HOOK_HUD_MESSAGE(CHudTimer, BlaTimer_Time);
 	HOOK_HUD_MESSAGE(CHudTimer, BlaTimer_StateChange);
 	initialTall = 48;
+	m_hTimerFont = 0;
 	//Reset();
+}
+
+// Use a PROPORTIONAL font so the timer keeps the same relative size across
+// resolutions. Non-proportional scheme fonts pick a fixed pixel tier, which is
+// why the timer looked fine on 1080p but tiny on 1440p/4K.
+void CHudTimer::ApplySchemeSettings(vgui::IScheme* pScheme)
+{
+	BaseClass::ApplySchemeSettings(pScheme);
+	m_hTimerFont = pScheme->GetFont("Default", true /*proportional*/);
+	if (!m_hTimerFont)
+		m_hTimerFont = m_hTextFont;
 }
 
 void CHudTimer::Reset()
@@ -207,9 +221,9 @@ void CHudTimer::Reset()
 void CHudTimer::MsgFunc_BlaTimer_TimeToBeat(bf_read& msg)
 {
 	m_flSecondsRecord = msg.ReadFloat();
-	DevMsg("CHudTimer: map record is %03d:%02d.%04d\n",
+	DevMsg("CHudTimer: map record is %03d:%02d.%03d\n",
 		(int)(m_flSecondsRecord / 60), ((int)m_flSecondsRecord) % 60,
-		(int)((m_flSecondsRecord - (int)m_flSecondsRecord) * 10000));
+		(int)((m_flSecondsRecord - (int)m_flSecondsRecord) * 1000));
 }
 
 void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
@@ -244,26 +258,27 @@ void CHudTimer::Paint(void)
 	int hours = (int)(m_flSecondsTime / 3600.0f);
 	int minutes = (int)(((m_flSecondsTime / 3600.0f) - hours) * 60.0f);
 	int seconds = (int)(((((m_flSecondsTime / 3600.0f) - hours) * 60.0f) - minutes) * 60.0f);
-	int millis = (int)(((((((m_flSecondsTime / 3600.0f) - hours) * 60.0f) - minutes) * 60.0f) - seconds) * 10000.0f);
+	// Milliseconds as a real 3-digit value (000-999), not the old 4-digit
+	// ten-thousandths. 7ms -> "007", 45ms -> "045", 123ms -> "123".
+	int millis = (int)(((((((m_flSecondsTime / 3600.0f) - hours) * 60.0f) - minutes) * 60.0f) - seconds) * 1000.0f);
+	if (millis > 999) millis = 999;
 
-	Q_snprintf(m_pszString, sizeof(m_pszString), "%02d:%02d:%02d.%04d",
+	Q_snprintf(m_pszString, sizeof(m_pszString), "%02d:%02d:%02d.%03d",
 		hours,//hours
 		minutes, //minutes
 		seconds,//seconds
 		millis);//millis
 
-	// msg.ReadString(m_pszString, sizeof(m_pszString));
 	g_pVGuiLocalize->ConvertANSIToUnicode(
 		m_pszString, m_pwCurrentTime, sizeof(m_pwCurrentTime));
 
-	// Draw the text label.
-	surface()->DrawSetTextFont(m_hTextFont);
+	// Draw the current time with the proportional timer font.
+	// (The old code passed GetFontTall(...) - an int - into DrawSetTextFont,
+	// which expects an HFont handle, so a bogus font got selected and its size
+	// varied wildly with resolution. That was the "tiny timer on 2K" bug.)
+	HFont font = m_hTimerFont ? m_hTimerFont : m_hTextFont;
+	surface()->DrawSetTextFont(font);
 	surface()->DrawSetTextColor(GetFgColor());
-	//current map can be found with:    g_pGameRules->MapName()
-
-	//surface()->DrawPrintText(L"TIME", wcslen(L"TIME"));
-	// Draw current time.
-	surface()->DrawSetTextFont(surface()->GetFontTall(m_hTextFont));
 	surface()->DrawSetTextPos(text_xpos, text_ypos);
 	surface()->DrawPrintText(m_pwCurrentTime, wcslen(m_pwCurrentTime));
 }

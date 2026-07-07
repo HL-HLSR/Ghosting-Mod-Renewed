@@ -49,7 +49,10 @@ public:
 	virtual void Init();
 	virtual bool ShouldDraw()
 	{
-		return gh_hud.GetBool() && CHudElement::ShouldDraw();
+		// Only show the panel (and its transparent background box) when there is
+		// actual content: a playing ghost (gh_play) or players on the online
+		// server. With an empty list the old code still drew the empty rectangle.
+		return gh_hud.GetBool() && ghosts.Count() > 0 && CHudElement::ShouldDraw();
 	}
 	void MsgFunc_GhostHud_AddGhost(bf_read &msg);
 	void MsgFunc_GhostHud_RemoveGhost(bf_read &msg);
