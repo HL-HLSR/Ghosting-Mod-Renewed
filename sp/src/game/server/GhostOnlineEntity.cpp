@@ -76,7 +76,11 @@ void GhostOnlineEntity::Think( void )
 		float dist = delta.Length();
 		if (dist > 0.05f) {
 			if (dist > 128.0f) {
-				SetAbsOrigin(target);	// too far to interpolate nicely - snap
+				// Too far to interpolate nicely - snap, and tell the client it's a
+				// teleport so it doesn't smear the model (and a first-person
+				// spectator's camera) across the gap for a frame.
+				IncrementInterpolationFrame();
+				SetAbsOrigin(target);
 			} else {
 				// Frame-rate independent ease-in toward the target.
 				float t = gpGlobals->frametime * 20.0f;
@@ -91,7 +95,8 @@ void GhostOnlineEntity::Think( void )
 		// with no packets means its connection dropped.
 		float flSinceUpdate = Plat_FloatTime() - m_flLastUpdateTime;
 		bool bTimedOut = (flSinceUpdate > 2.0f);
-		if (!IsEffectActive(EF_NODRAW)) {
+		// No floating name label while someone watches through this ghost's eyes.
+		if (!IsEffectActive(EF_NODRAW) && !GhostSpec_LocalPlayerInEyeOf(this)) {
 			const char* status = bTimedOut ? " [timed out]" : (currentStep.paused ? " [paused]" : "");
 			if (status[0]) {
 				char label[288];
@@ -147,6 +152,7 @@ void GhostOnlineEntity::HandleGhost() {
 		bool bHide = !sameMap || !GhostOnlineEngine::getEngine()->shouldDrawGhost(run);
 		if (bHide) {
 			if (!IsEffectActive(EF_NODRAW)) AddEffects(EF_NODRAW);
+			DropHeldProp();	// don't leave a mirror prop hovering behind
 			return;
 		}
 		if (IsEffectActive(EF_NODRAW)) RemoveEffects(EF_NODRAW);
@@ -171,6 +177,9 @@ void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	// map change), when we're a teleport away, or when the sender is paused (pin it
 	// exactly). Otherwise Think() eases the origin toward the target every frame.
 	if (!hadStep || !sameMap || flError > 128.0f || step.paused) {
+		// Teleport hint: don't let the client interpolate across the jump.
+		if (flError > 128.0f)
+			IncrementInterpolationFrame();
 		SetAbsOrigin(target);
 	}
 	// IMPORTANT: the ghost is moved ONLY by repositioning its origin (in Think),
@@ -181,6 +190,19 @@ void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	SetAbsVelocity(Vector(0, 0, 0));
 	// Face the ghost the way the player was looking (yaw only; pitching the body would tilt the model).
 	SetAbsAngles(QAngle(0, step.yaw, 0));
+	// View pitch goes to the client separately for the first-person spectator camera.
+	SetGhostEyePitch(step.pitch);
+	// Eye height (duck state) - the spectator camera crouches with the sender.
+	SetGhostEyeZ(step.eyeZ);
+	SetGhostWeapon(step.weapon);
+	SetGhostStats((int)step.hp, (int)step.armor, (int)step.clip, (int)step.ammo);
+	// 2D speed = the sender's UPS (shown over the spectator's bottom bar).
+	SetGhostSpeed(sqrtf(step.velX * step.velX + step.velY * step.velY));
+	// +use held prop mirror: follow while carried, fall+fade on release.
+	if (step.heldModel[0] && sameMap)
+		UpdateHeldProp(step.heldModel, Vector(step.heldX, step.heldY, step.heldZ), QAngle(step.heldPitch, step.heldYaw, step.heldRoll));
+	else
+		DropHeldProp();
 }
 
 void GhostOnlineEntity::StartRun() {

@@ -696,10 +696,11 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 //-----------------------------------------------------------------------------
 int ClientModeShared::HandleSpectatorKeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
 {
-	// we are in spectator mode, open spectator menu
+	// gh_spectate: no spectator menu in SP - Duck cycles the camera mode instead
+	// (first person / third person / free camera), like Jump does in CSS.
 	if ( down && pszCurrentBinding && Q_strcmp( pszCurrentBinding, "+duck" ) == 0 )
 	{
-		m_pViewport->ShowPanel( PANEL_SPECMENU, true );
+		engine->ClientCmd( "spec_mode" );
 		return 0; // we handled it, don't handle twice or send to server
 	}
 	else if ( down && pszCurrentBinding && Q_strcmp( pszCurrentBinding, "+attack" ) == 0 )

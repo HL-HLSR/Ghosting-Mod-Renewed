@@ -1,11 +1,12 @@
 #include "cbase.h"
 #include "runline.h"
 #include "GhostUtils.h"
+#include "GhostAnimating.h"
 
 #pragma once
-class GhostOnlineEntity : public CBaseAnimating
+class GhostOnlineEntity : public CGhostAnimating
 {
-	DECLARE_CLASS( GhostOnlineEntity, CBaseAnimating );
+	DECLARE_CLASS( GhostOnlineEntity, CGhostAnimating );
 	DECLARE_DATADESC();
 public:
 
@@ -26,6 +27,10 @@ public:
 	void CreateTrail();
 	void StartRun();
 	void HandleGhost();
+
+	// Map this ghost's player is currently on (from the last received line).
+	// Used by gh_spectate to follow the ghost across level changes.
+	const char* GetCurrentMap() { return currentStep.map; }
 
 
 

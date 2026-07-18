@@ -7,6 +7,7 @@
 //===========================================================================//
 #include "cbase.h"
 #include "c_baseplayer.h"
+#include "c_ghost_animating.h"
 #include "flashlighteffect.h"
 #include "weapon_selection.h"
 #include "history_resource.h"
@@ -1426,6 +1427,10 @@ Vector C_BasePlayer::GetChaseCamViewOffset( CBaseEntity *target )
 		}
 	}
 
+	// gh_spectate: orbit the chase camera around the ghost's head, not its feet.
+	if ( dynamic_cast<C_GhostAnimating*>( target ) )
+		return VEC_VIEW;
+
 	// assume it's the players ragdoll
 	return VEC_DEAD_VIEWHEIGHT;
 }
@@ -1728,6 +1733,13 @@ void C_BasePlayer::CalcInEyeCamView(Vector& eyeOrigin, QAngle& eyeAngles, float&
 #endif
 		eyeOrigin += offset; // hack hack
 	}
+
+	// gh_spectate: ghosts carry no view offset on the client, which put this
+	// camera at the ghost's feet. Take the eye position straight from the ghost
+	// (origin + standing eye height); EyeAngles() above already returned the
+	// recorded view pitch + model yaw, so the view turns where the ghost looks.
+	if ( dynamic_cast<C_GhostAnimating*>( target ) )
+		eyeOrigin = target->EyePosition();
 
 	engine->SetViewAngles( eyeAngles );
 }

@@ -5,6 +5,9 @@
 #include "iclientmode.h"
 #include "view.h"
 #include "filesystem.h"
+#include "c_baseplayer.h"
+#include "c_ghost_animating.h"
+#include "ghost_weapons.h"
 
 using namespace vgui;
 
@@ -60,6 +63,7 @@ public:
 	void MsgFunc_GhostRaceStatus(bf_read &msg);
 	void MsgFunc_GhostForceMap(bf_read &msg);
 	void MsgFunc_GhostPlaySound(bf_read &msg);
+	void MsgFunc_GhostSpectate(bf_read &msg);
 
 	virtual void Paint();
 
@@ -77,6 +81,7 @@ private:
 		float flDistance;
 		int raceStatus;   // RS_* code
 		bool isRunner;    // true = participating in the current race
+		char spectating[32];  // name of the ghost this player is spectating ("" = none)
 	};
 	CUtlVector<GhostData> ghosts;
 
@@ -115,6 +120,7 @@ DECLARE_HUD_MESSAGE(GhostHud, GhostHud_UpdateGhost);
 DECLARE_HUD_MESSAGE(GhostHud, GhostRaceStatus);
 DECLARE_HUD_MESSAGE(GhostHud, GhostForceMap);
 DECLARE_HUD_MESSAGE(GhostHud, GhostPlaySound);
+DECLARE_HUD_MESSAGE(GhostHud, GhostSpectate);
 
 GhostHud::GhostHud(const char *pElementName) :
 	CHudElement(pElementName), Panel(NULL, "GhostHud")
@@ -130,6 +136,7 @@ void GhostHud::Init()
 	HOOK_HUD_MESSAGE(GhostHud, GhostRaceStatus);
 	HOOK_HUD_MESSAGE(GhostHud, GhostForceMap);
 	HOOK_HUD_MESSAGE(GhostHud, GhostPlaySound);
+	HOOK_HUD_MESSAGE(GhostHud, GhostSpectate);
 	initialTall = 48;
 }
 
@@ -207,6 +214,25 @@ void GhostHud::MsgFunc_GhostRaceStatus(bf_read &msg)
 		{
 			ghosts[i].raceStatus = status;
 			ghosts[i].isRunner = isRunner;
+			break;
+		}
+	}
+}
+
+// A player's spectate status: name = the spectator, target = the ghost they
+// watch ("" clears it). Keyed by name like race status.
+void GhostHud::MsgFunc_GhostSpectate(bf_read &msg)
+{
+	char name[32], target[32];
+	msg.ReadString(name, sizeof(name));
+	msg.ReadString(target, sizeof(target));
+
+	int size = ghosts.Count();
+	for (int i = 0; i < size; i++)
+	{
+		if (Q_stristr(ghosts[i].name, name) != NULL)
+		{
+			Q_strncpy(ghosts[i].spectating, target, sizeof(ghosts[i].spectating));
 			break;
 		}
 	}
@@ -359,7 +385,7 @@ void GhostHud::Paint(void) {
 		bool sameMap;
 		wchar_t arrow;
 		wchar_t mid[48];	// distance ("42m") when on the same map, else the map name
-		wchar_t status[24];
+		wchar_t status[48];		// fits "SPECTATING <name>"
 	};
 	static RowPrep rows[64];
 	int nRows = order.Count();
@@ -393,7 +419,15 @@ void GhostHud::Paint(void) {
 			g_pVGuiLocalize->ConvertANSIToUnicode(mapEl, rp.mid, sizeof(rp.mid));
 		}
 
-		g_pVGuiLocalize->ConvertANSIToUnicode(RaceStatusText(ghosts[i].raceStatus), rp.status, sizeof(rp.status));
+		// Status column: race status, or "SPECTATING <name>" when this player is
+		// watching a ghost (spectate takes precedence - it's the current activity).
+		if (ghosts[i].spectating[0]) {
+			char spec[48];
+			Q_snprintf(spec, sizeof(spec), "SPECTATING %s", ghosts[i].spectating);
+			g_pVGuiLocalize->ConvertANSIToUnicode(spec, rp.status, sizeof(rp.status));
+		} else {
+			g_pVGuiLocalize->ConvertANSIToUnicode(RaceStatusText(ghosts[i].raceStatus), rp.status, sizeof(rp.status));
+		}
 
 		surface()->GetTextSize(m_hTextFont, rp.name, w, h);
 		if (w > nameMaxW) nameMaxW = w;
@@ -533,3 +567,196 @@ void CHudServerPause::Paint()
 	surface()->DrawSetTextColor(Color(255, 220, 70, 255));
 	surface()->DrawPrintText(label, wcslen(label));
 }
+
+//-----------------------------------------------------------------------------
+// CSS/HL2DM-style spectator letterbox (like CSpectatorGUI): full-width
+// translucent bars top and bottom, target name (+health) centered in the
+// bottom bar, camera mode + weapon in the top bar, controls hint floating
+// above the bottom bar - the classic "Press DUCK..." spot.
+// Driven by the GhostSpecHud usermessage: active byte + target name + mode byte
+// (1 = first person, 2 = third person, 3 = free camera).
+//-----------------------------------------------------------------------------
+class CHudGhostSpectate : public CHudElement, public Panel
+{
+	DECLARE_CLASS_SIMPLE(CHudGhostSpectate, Panel);
+
+public:
+	CHudGhostSpectate(const char *pElementName);
+	virtual void Init();
+	virtual void ApplySchemeSettings(IScheme *pScheme);
+	virtual bool ShouldDraw() { return m_bActive && CHudElement::ShouldDraw(); }
+	virtual void Paint();
+	// The client HUD survives map changes: without this, following a ghost
+	// across a level (or any transition) left stale bars on screen. The server
+	// re-sends the real state once the client is back in-game.
+	virtual void LevelShutdown() { m_bActive = false; }
+
+	void MsgFunc_GhostSpecHud(bf_read &msg);
+
+	// The stats element below keys off the same activation.
+	bool IsSpectateActive() const { return m_bActive; }
+
+private:
+	int  TextWidth(vgui::HFont font, const wchar_t* text);
+	void DrawText(vgui::HFont font, int x, int y, const Color& c, const wchar_t* text);
+
+	bool m_bActive;
+	char m_szName[64];
+	int  m_iMode;
+	vgui::HFont m_hFontBig;		// target name (proportional -> ok on any res)
+	vgui::HFont m_hFontSmall;	// labels, mode, hint
+};
+
+static CHudGhostSpectate* g_pGhostSpectateHud = NULL;
+
+DECLARE_HUDELEMENT(CHudGhostSpectate);
+DECLARE_HUD_MESSAGE(CHudGhostSpectate, GhostSpecHud);
+
+CHudGhostSpectate::CHudGhostSpectate(const char *pElementName)
+	: CHudElement(pElementName), Panel(NULL, "HudGhostSpectate")
+{
+	SetParent(g_pClientMode->GetViewport());
+	m_bActive = false;
+	m_szName[0] = 0;
+	m_iMode = 3;
+	m_hFontBig = 0;
+	m_hFontSmall = 0;
+	SetPaintBackgroundEnabled(false);
+	SetZPos(190);
+	g_pGhostSpectateHud = this;
+}
+
+void CHudGhostSpectate::Init()
+{
+	HOOK_HUD_MESSAGE(CHudGhostSpectate, GhostSpecHud);
+	m_bActive = false;
+}
+
+void CHudGhostSpectate::ApplySchemeSettings(IScheme *pScheme)
+{
+	BaseClass::ApplySchemeSettings(pScheme);
+	m_hFontBig = pScheme->GetFont("DefaultLarge", true /*proportional*/);
+	if (!m_hFontBig) m_hFontBig = pScheme->GetFont("Default", true);
+	m_hFontSmall = pScheme->GetFont("Default", true);
+	int w, h;
+	surface()->GetScreenSize(w, h);
+	SetBounds(0, 0, w, h);
+}
+
+void CHudGhostSpectate::MsgFunc_GhostSpecHud(bf_read &msg)
+{
+	m_bActive = (msg.ReadByte() != 0);
+	msg.ReadString(m_szName, sizeof(m_szName));
+	m_iMode = msg.ReadByte();
+	int sw, sh;
+	surface()->GetScreenSize(sw, sh);
+	SetBounds(0, 0, sw, sh);
+}
+
+int CHudGhostSpectate::TextWidth(vgui::HFont font, const wchar_t* text)
+{
+	int tw = 0, th = 0;
+	surface()->GetTextSize(font, text, tw, th);
+	return tw;
+}
+
+void CHudGhostSpectate::DrawText(vgui::HFont font, int x, int y, const Color& c, const wchar_t* text)
+{
+	surface()->DrawSetTextFont(font);
+	surface()->DrawSetTextColor(c);
+	surface()->DrawSetTextPos(x, y);
+	surface()->DrawPrintText(text, wcslen(text));
+}
+
+void CHudGhostSpectate::Paint()
+{
+	if (!m_bActive)
+		return;
+
+	int w, h;
+	GetSize(w, h);
+
+	int bigTall = surface()->GetFontTall(m_hFontBig);
+	int smallTall = surface()->GetFontTall(m_hFontSmall);
+	int topH = MAX((int)(h * 0.065f), smallTall + smallTall / 2);
+	int botH = MAX((int)(h * 0.085f), bigTall + bigTall / 2);
+	int margin = MAX(w / 60, 12);
+
+	// The letterbox bars.
+	surface()->DrawSetColor(Color(0, 0, 0, 196));
+	surface()->DrawFilledRect(0, 0, w, topH);
+	surface()->DrawFilledRect(0, h - botH, w, h);
+
+	Color gold(255, 220, 70, 255);
+	Color grey(200, 200, 200, 255);
+
+	const char* modeStr = (m_iMode == 1) ? "First Person"
+	                    : (m_iMode == 2) ? "Third Person"
+	                    :                  "Free Camera";
+
+	// Target stats + weapon straight off the observed ghost entity.
+	int hp = -1;
+	const char* weapStr = "";
+	if (C_BasePlayer* pl = C_BasePlayer::GetLocalPlayer())
+	{
+		if (C_GhostAnimating* gh = dynamic_cast<C_GhostAnimating*>(pl->GetObserverTarget()))
+		{
+			hp = gh->GetGhostHealth();
+			weapStr = GhostWeapon_DisplayName(gh->GetGhostWeapon());
+		}
+	}
+
+	wchar_t wbuf[160];
+	char abuf[160];
+
+	// --- Top bar: "SPECTATOR MODE" left, camera mode right ---
+	int topTextY = (topH - smallTall) / 2;
+	g_pVGuiLocalize->ConvertANSIToUnicode("SPECTATOR MODE", wbuf, sizeof(wbuf));
+	DrawText(m_hFontSmall, margin, topTextY, grey, wbuf);
+	g_pVGuiLocalize->ConvertANSIToUnicode(modeStr, wbuf, sizeof(wbuf));
+	DrawText(m_hFontSmall, w - margin - TextWidth(m_hFontSmall, wbuf), topTextY, gold, wbuf);
+
+	// --- Bottom bar: name (+hp) centered, weapon right ---
+	if (m_szName[0] && hp >= 0)
+		Q_snprintf(abuf, sizeof(abuf), "%s (%d)", m_szName, hp);
+	else if (m_szName[0])
+		Q_snprintf(abuf, sizeof(abuf), "%s", m_szName);
+	else
+		Q_snprintf(abuf, sizeof(abuf), "Free Camera");
+	g_pVGuiLocalize->ConvertANSIToUnicode(abuf, wbuf, sizeof(wbuf));
+	int nameY = h - botH + (botH - bigTall) / 2;
+	DrawText(m_hFontBig, (w - TextWidth(m_hFontBig, wbuf)) / 2, nameY, gold, wbuf);
+
+	if (weapStr[0] && m_szName[0])
+	{
+		g_pVGuiLocalize->ConvertANSIToUnicode(weapStr, wbuf, sizeof(wbuf));
+		DrawText(m_hFontSmall, w - margin - TextWidth(m_hFontSmall, wbuf),
+			h - botH + (botH - smallTall) / 2, grey, wbuf);
+	}
+
+	// --- Ghost UPS just above the name, first person only (it replaces the
+	// player's own speedometer, which is hidden while spectating) ---
+	if (m_iMode == 1 && m_szName[0])
+	{
+		float speed = 0.0f;
+		if (C_BasePlayer* pl = C_BasePlayer::GetLocalPlayer())
+		{
+			if (C_GhostAnimating* gh = dynamic_cast<C_GhostAnimating*>(pl->GetObserverTarget()))
+				speed = gh->GetGhostSpeed();
+		}
+		Q_snprintf(abuf, sizeof(abuf), "UPS: %d", (int)(speed + 0.5f));
+		g_pVGuiLocalize->ConvertANSIToUnicode(abuf, wbuf, sizeof(wbuf));
+		DrawText(m_hFontSmall, (w - TextWidth(m_hFontSmall, wbuf)) / 2,
+			h - botH - smallTall - smallTall / 4, Color(255, 255, 255, 220), wbuf);
+	}
+}
+
+// For other HUD elements (speedometer, run-complete box): true while the
+// spectator letterbox is up. Everything keyed off this comes back by itself
+// when spectate ends - including a plain `disconnect`, which clears m_bActive
+// through LevelShutdown().
+bool GhostSpec_ClientSpectating()
+{
+	return g_pGhostSpectateHud && g_pGhostSpectateHud->IsSpectateActive();
+}
+

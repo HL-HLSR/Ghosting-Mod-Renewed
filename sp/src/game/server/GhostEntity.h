@@ -1,11 +1,12 @@
 #include "cbase.h"
 #include "runline.h"
 #include "GhostUtils.h"
+#include "GhostAnimating.h"
 
 #pragma once
-class GhostEntity : public CBaseAnimating
+class GhostEntity : public CGhostAnimating
 {
-	DECLARE_CLASS( GhostEntity, CBaseAnimating );
+	DECLARE_CLASS( GhostEntity, CGhostAnimating );
 	DECLARE_DATADESC();
 public:
 

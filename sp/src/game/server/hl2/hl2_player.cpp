@@ -55,6 +55,12 @@
 #include "portal_player.h"
 #endif // PORTAL
 
+// gh_spectate: the ghost spectator keeps the player in observer mode; while it's
+// active we must NOT run the SP death->reload path (see PreThink below), the
+// attack buttons are stripped (PlayerRunCommand) and the CSS-style spectator
+// commands spec_next/spec_prev/spec_mode are routed to it (ClientCommand).
+#include "GhostEngine.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -726,7 +732,14 @@ void CHL2_Player::PreThink(void)
 
 	if (m_lifeState >= LIFE_DYING)
 	{
-		PlayerDeathThink();
+		// gh_spectate leaves the player in observer mode (LIFE_DEAD by Source
+		// convention). PlayerDeathThink() is the SP death->reload logic: with the
+		// player "dead", pressing any movement/attack key respawns, which in
+		// singleplayer reloads the last save. That's the WASD-loads-a-save bug.
+		// While ghost-spectating we skip it entirely - the observer camera is
+		// driven by the observer mode, not by this think.
+		if ( !GhostEngine::IsSpectating() )
+			PlayerDeathThink();
 		return;
 	}
 
@@ -1049,6 +1062,17 @@ bool CHL2_Player::HandleInteraction(int interactionType, void *data, CBaseCombat
 
 void CHL2_Player::PlayerRunCommand(CUserCmd *ucmd, IMoveHelper *moveHelper)
 {
+	// gh_spectate: spectator input is handled CSS-style on the client
+	// (clientmode_shared.cpp swallows +attack/+attack2/+jump/+duck and sends
+	// spec_next/spec_prev/spec_mode, routed in ClientCommand above). Strip the
+	// attack buttons here anyway so a nonstandard bind can never leak into
+	// weapon fire. WASD is left alone - it drives the free camera via the
+	// observer movetype, and the death->reload path is blocked in PreThink.
+	if ( GhostEngine::IsSpectating() )
+	{
+		ucmd->buttons &= ~( IN_ATTACK | IN_ATTACK2 );
+	}
+
 	// Handle FL_FROZEN.
 	if ( m_afPhysicsFlags & PFLAG_ONBARNACLE )
 	{
@@ -2756,6 +2780,29 @@ bool CHL2_Player::BumpWeapon( CBaseCombatWeapon *pWeapon )
 //-----------------------------------------------------------------------------
 bool CHL2_Player::ClientCommand( const CCommand &args )
 {
+	// gh_spectate: CSS-style spectator controls. The client intercepts +attack /
+	// +attack2 / +jump / +duck while in observer mode (clientmode_shared.cpp) and
+	// sends these commands; route them to the ghost spectator instead of the
+	// base player-only observer logic (which cycles players, not ghosts).
+	if ( GhostEngine::IsSpectating() )
+	{
+		if ( !Q_stricmp( args[0], "spec_next" ) )
+		{
+			GhostEngine::SpectateNext( false );
+			return true;
+		}
+		if ( !Q_stricmp( args[0], "spec_prev" ) )
+		{
+			GhostEngine::SpectateNext( true );
+			return true;
+		}
+		if ( !Q_stricmp( args[0], "spec_mode" ) )
+		{
+			GhostEngine::CycleSpectateCamera();
+			return true;
+		}
+	}
+
 #if	HL2_SINGLE_PRIMARY_WEAPON_MODE
 
 	//Drop primary weapon
@@ -3690,6 +3737,50 @@ void CHL2_Player::StopLoopingSounds( void )
 	}
 
 	BaseClass::StopLoopingSounds();
+}
+
+//-----------------------------------------------------------------------------
+// Ghost spectating (gh_spectate): accept ghost entities as observer targets.
+// The base implementation only tracks players, which would make
+// ValidateCurrentObserverTarget instantly drop a ghost target and break the
+// chase/in-eye cameras. Everything else still goes through the base checks.
+//-----------------------------------------------------------------------------
+bool CHL2_Player::IsValidObserverTarget( CBaseEntity *target )
+{
+	if ( target && ( FClassnameIs( target, "ghost_entity" ) || FClassnameIs( target, "ghost_online_entity" ) ) )
+		return true;
+
+	return BaseClass::IsValidObserverTarget( target );
+}
+
+//-----------------------------------------------------------------------------
+// Ghost spectating (gh_spectate_stop): pull a player back out of observer mode
+// into a normal, alive, controllable state. StartObserverMode() marks the player
+// dead/non-solid/EF_NODRAW; this reverses that. Lives here (not in GhostEngine)
+// because these members are only accessible from inside the player class.
+//-----------------------------------------------------------------------------
+void GhostSpectate_RestorePlayer( CBasePlayer *pl, const Vector &origin, const QAngle &ang, int health )
+{
+	if ( !pl )
+		return;
+	if ( pl->IsObserver() )
+		pl->StopObserverMode();
+
+	pl->RemoveEffects( EF_NODRAW );
+	pl->RemoveSolidFlags( FSOLID_NOT_SOLID );
+	pl->SetMoveType( MOVETYPE_WALK );
+	pl->m_lifeState = LIFE_ALIVE;
+	pl->pl.deadflag = false;
+	pl->m_takedamage = DAMAGE_YES;
+	pl->m_Local.m_iHideHUD = 0;
+	pl->SetViewOffset( Vector( 0, 0, 64 ) );
+	pl->SetHealth( health > 0 ? health : 100 );
+
+	Vector vZero( 0, 0, 0 );
+	pl->Teleport( &origin, &ang, &vZero );
+
+	if ( pl->GetActiveWeapon() )
+		pl->GetActiveWeapon()->Deploy();
 }
 
 //-----------------------------------------------------------------------------

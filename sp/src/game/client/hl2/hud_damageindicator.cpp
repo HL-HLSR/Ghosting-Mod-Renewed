@@ -27,6 +27,80 @@ using namespace vgui;
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+// The damage screen flashes used to run through HudAnimations.txt script
+// events (HudTakeDamage*). They are now driven directly in code, so each kind
+// can be toggled off:
+//   gh_hud_dmgflash 0 - no red/orange damage flashes (sides, fullscreen, burn,
+//                       drown, poison);
+//   gh_hud_radflash 0 - no white radiation/chemical fullscreen flash.
+static ConVar gh_hud_dmgflash("gh_hud_dmgflash", "1", FCVAR_ARCHIVE,
+	"Show the red screen flash when taking damage (0 = off).");
+static ConVar gh_hud_radflash("gh_hud_radflash", "1", FCVAR_ARCHIVE,
+	"Show the white radiation/chemical screen flash (0 = off).");
+
+// One scripted "Animate" command: starting at `start` (seconds into the
+// sequence), fade the channel from its previous value to `target` over `dur`.
+struct FlashCmd
+{
+	float start;
+	float dur;
+	Color target;
+	bool  deaccel;	// sqrt progress (vgui Deaccel), else linear
+};
+
+// A color channel (one of the Dmg* panel vars) playing a short command list.
+struct FlashChannel
+{
+	FlashCmd cmds[4];
+	int      count;
+	float    startTime;
+	bool     active;
+
+	FlashChannel() : count(0), startTime(0.0f), active(false) {}
+
+	void Begin( float now ) { startTime = now; active = (count > 0); }
+	void Clear( void ) { active = false; }
+
+	Color Eval( float now )
+	{
+		if ( !active || count == 0 )
+			return Color( 255, 0, 0, 0 );
+		// Before the first command the channel is invisible in the first
+		// command's color (so a fade-in ramps color and alpha together).
+		Color prev( cmds[0].target.r(), cmds[0].target.g(), cmds[0].target.b(), 0 );
+		Color out = prev;
+		float t = now - startTime;
+		bool bFinished = true;
+		for ( int i = 0; i < count; i++ )
+		{
+			const FlashCmd &c = cmds[i];
+			if ( t >= c.start + c.dur )
+			{
+				prev = c.target;
+				out = c.target;
+				continue;
+			}
+			if ( t >= c.start )
+			{
+				float frac = ( c.dur > 0.0f ) ? ( t - c.start ) / c.dur : 1.0f;
+				if ( frac < 0.0f ) frac = 0.0f;
+				if ( frac > 1.0f ) frac = 1.0f;
+				float f = c.deaccel ? sqrtf( frac ) : frac;
+				out = Color(
+					(int)( prev.r() + ( c.target.r() - prev.r() ) * f ),
+					(int)( prev.g() + ( c.target.g() - prev.g() ) * f ),
+					(int)( prev.b() + ( c.target.b() - prev.b() ) * f ),
+					(int)( prev.a() + ( c.target.a() - prev.a() ) * f ) );
+			}
+			// t is before this command's end - the rest hasn't played yet.
+			bFinished = false;
+			break;
+		}
+		if ( bFinished )
+			active = false;
+		return out;
+	}
+};
 
 //-----------------------------------------------------------------------------
 // Purpose: HDU Damage indication
@@ -47,6 +121,19 @@ public:
 private:
 	virtual void Paint();
 	virtual void ApplySchemeSettings(vgui::IScheme *pScheme);
+
+	// Code-driven replacements for the HudTakeDamage* script events.
+	void StartFlash( const char *pAnimName );
+	void StartSideLow( FlashChannel &ch );
+	void StartSideHigh( FlashChannel &ch );
+	void StartFullscreen( const Color &initial, float holdStart, float fadeDur );
+	void UpdateFlashes( void );
+
+	FlashChannel m_FlashLeft;		// -> m_DmgColorLeft
+	FlashChannel m_FlashRight;		// -> m_DmgColorRight
+	FlashChannel m_FlashHighLeft;	// -> m_DmgHighColorLeft
+	FlashChannel m_FlashHighRight;	// -> m_DmgHighColorRight
+	FlashChannel m_FlashFullscreen;	// -> m_DmgFullscreenColor
 
 private:
 	CPanelAnimationVarAliasType( float, m_flDmgX, "dmg_xpos", "10", "proportional_float" );
@@ -135,11 +222,123 @@ CHudDamageIndicator::CHudDamageIndicator( const char *pElementName ) : CHudEleme
 //-----------------------------------------------------------------------------
 void CHudDamageIndicator::Reset( void )
 {
+	m_FlashLeft.Clear();
+	m_FlashRight.Clear();
+	m_FlashHighLeft.Clear();
+	m_FlashHighRight.Clear();
+	m_FlashFullscreen.Clear();
 	m_DmgColorLeft[3] = 0;
 	m_DmgColorRight[3] = 0;
 	m_DmgHighColorLeft[3] = 0;
 	m_DmgHighColorRight[3] = 0;
 	m_DmgFullscreenColor[3] = 0;
+}
+
+//-----------------------------------------------------------------------------
+// Code-driven flash sequences. Timings/colors are the stock HudAnimations.txt
+// HudTakeDamage* events, moved here so the gh_hud_*flash cvars can gate them.
+//-----------------------------------------------------------------------------
+void CHudDamageIndicator::StartSideLow( FlashChannel &ch )
+{
+	ch.count = 3;
+	ch.cmds[0].start = 0.0f; ch.cmds[0].dur = 0.0f; ch.cmds[0].target = Color(255, 88, 0, 200); ch.cmds[0].deaccel = false;
+	ch.cmds[1].start = 0.0f; ch.cmds[1].dur = 0.3f; ch.cmds[1].target = Color(255, 0, 0, 200);  ch.cmds[1].deaccel = false;
+	ch.cmds[2].start = 0.3f; ch.cmds[2].dur = 0.5f; ch.cmds[2].target = Color(255, 0, 0, 0);    ch.cmds[2].deaccel = true;
+	ch.Begin( gpGlobals->curtime );
+}
+
+void CHudDamageIndicator::StartSideHigh( FlashChannel &ch )
+{
+	ch.count = 3;
+	ch.cmds[0].start = 0.0f; ch.cmds[0].dur = 0.0f; ch.cmds[0].target = Color(255, 88, 0, 255); ch.cmds[0].deaccel = false;
+	ch.cmds[1].start = 0.0f; ch.cmds[1].dur = 0.4f; ch.cmds[1].target = Color(255, 0, 0, 200);  ch.cmds[1].deaccel = false;
+	ch.cmds[2].start = 0.4f; ch.cmds[2].dur = 2.4f; ch.cmds[2].target = Color(255, 0, 0, 0);    ch.cmds[2].deaccel = true;
+	ch.Begin( gpGlobals->curtime );
+}
+
+// Instant `initial` color, hold until `holdStart`, then fade out over `fadeDur`.
+void CHudDamageIndicator::StartFullscreen( const Color &initial, float holdStart, float fadeDur )
+{
+	FlashChannel &ch = m_FlashFullscreen;
+	ch.count = 2;
+	ch.cmds[0].start = 0.0f; ch.cmds[0].dur = 0.0f; ch.cmds[0].target = initial; ch.cmds[0].deaccel = false;
+	ch.cmds[1].start = holdStart; ch.cmds[1].dur = fadeDur;
+	ch.cmds[1].target = Color( initial.r(), initial.g(), initial.b(), 0 );
+	ch.cmds[1].deaccel = true;
+	ch.Begin( gpGlobals->curtime );
+}
+
+void CHudDamageIndicator::StartFlash( const char *pAnimName )
+{
+	bool bRed = gh_hud_dmgflash.GetBool();
+	bool bRad = gh_hud_radflash.GetBool();
+
+	if ( !Q_stricmp( pAnimName, "HudTakeDamageLeft" ) )
+	{
+		if ( bRed ) StartSideLow( m_FlashLeft );
+	}
+	else if ( !Q_stricmp( pAnimName, "HudTakeDamageRight" ) )
+	{
+		if ( bRed ) StartSideLow( m_FlashRight );
+	}
+	else if ( !Q_stricmp( pAnimName, "HudTakeDamageBehind" ) || !Q_stricmp( pAnimName, "HudTakeDamageDrown" ) )
+	{
+		if ( bRed ) { StartSideLow( m_FlashLeft ); StartSideLow( m_FlashRight ); }
+	}
+	else if ( !Q_stricmp( pAnimName, "HudTakeDamageHighLeft" ) )
+	{
+		if ( bRed ) StartSideHigh( m_FlashHighLeft );
+	}
+	else if ( !Q_stricmp( pAnimName, "HudTakeDamageHighRight" ) )
+	{
+		if ( bRed ) StartSideHigh( m_FlashHighRight );
+	}
+	else if ( !Q_stricmp( pAnimName, "HudTakeDamageHigh" ) )
+	{
+		if ( bRed )
+		{
+			// Fullscreen orange->red, then the long deaccel fade.
+			FlashChannel &ch = m_FlashFullscreen;
+			ch.count = 3;
+			ch.cmds[0].start = 0.0f; ch.cmds[0].dur = 0.0f; ch.cmds[0].target = Color(255, 88, 0, 200); ch.cmds[0].deaccel = false;
+			ch.cmds[1].start = 0.0f; ch.cmds[1].dur = 0.4f; ch.cmds[1].target = Color(255, 0, 0, 200);  ch.cmds[1].deaccel = false;
+			ch.cmds[2].start = 0.4f; ch.cmds[2].dur = 2.4f; ch.cmds[2].target = Color(255, 0, 0, 0);    ch.cmds[2].deaccel = true;
+			ch.Begin( gpGlobals->curtime );
+		}
+	}
+	else if ( !Q_stricmp( pAnimName, "HudTakeDamagePoison" ) )
+	{
+		if ( bRed ) StartFullscreen( Color(255, 236, 128, 240), 0.4f, 0.8f );
+	}
+	else if ( !Q_stricmp( pAnimName, "HudTakeDamageBurn" ) )
+	{
+		if ( bRed ) StartFullscreen( Color(255, 0, 0, 200), 0.2f, 0.4f );
+	}
+	else if ( !Q_stricmp( pAnimName, "HudTakeDamageRadiation" ) )
+	{
+		// White fullscreen flash (the radiation part) + red behind flash
+		// (RunEvent HudTakeDamageBehind in the original event), gated separately.
+		if ( bRad )
+		{
+			FlashChannel &ch = m_FlashFullscreen;
+			ch.count = 2;
+			ch.cmds[0].start = 0.0f; ch.cmds[0].dur = 0.1f; ch.cmds[0].target = Color(255, 255, 255, 128); ch.cmds[0].deaccel = true;
+			ch.cmds[1].start = 0.1f; ch.cmds[1].dur = 0.4f; ch.cmds[1].target = Color(255, 255, 255, 0);   ch.cmds[1].deaccel = true;
+			ch.Begin( gpGlobals->curtime );
+		}
+		if ( bRed ) { StartSideLow( m_FlashLeft ); StartSideLow( m_FlashRight ); }
+	}
+	// "HudTakeDamageFront" is intentionally a no-op, matching the empty event.
+}
+
+void CHudDamageIndicator::UpdateFlashes( void )
+{
+	float now = gpGlobals->curtime;
+	m_DmgColorLeft = m_FlashLeft.Eval( now );
+	m_DmgColorRight = m_FlashRight.Eval( now );
+	m_DmgHighColorLeft = m_FlashHighLeft.Eval( now );
+	m_DmgHighColorRight = m_FlashHighRight.Eval( now );
+	m_DmgFullscreenColor = m_FlashFullscreen.Eval( now );
 }
 
 void CHudDamageIndicator::Init( void )
@@ -154,7 +353,10 @@ void CHudDamageIndicator::Init( void )
 //-----------------------------------------------------------------------------
 bool CHudDamageIndicator::ShouldDraw( void )
 {
-	bool bNeedsDraw = m_DmgColorLeft[3] || 
+	// Advance the code-driven flash sequences into the panel color vars.
+	UpdateFlashes();
+
+	bool bNeedsDraw = m_DmgColorLeft[3] ||
 						m_DmgColorRight[3] || 
 						m_DmgHighColorLeft[3] || 
 						m_DmgHighColorRight[3] ||
@@ -397,7 +599,9 @@ void CHudDamageIndicator::MsgFunc_Damage( bf_read &msg )
 
 		if ( dmgAnim->name )
 		{
-			g_pClientMode->GetViewportAnimationController()->StartAnimationSequence( dmgAnim->name );
+			// Code-driven flash (the script events are no longer used) - lets
+			// gh_hud_dmgflash / gh_hud_radflash turn each kind off.
+			StartFlash( dmgAnim->name );
 		}
 	}
 }

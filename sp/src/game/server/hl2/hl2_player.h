@@ -107,6 +107,11 @@ public:
 	virtual void		Splash( void );
 	virtual void 		ModifyOrAppendPlayerCriteria( AI_CriteriaSet& set );
 
+	// Ghost spectating (gh_spectate): the base implementation only accepts
+	// players as observer targets; allow ghost entities too so the observer
+	// plumbing (chase/in-eye cams, target validation) works on them.
+	virtual bool		IsValidObserverTarget( CBaseEntity *target );
+
 	void				DrawDebugGeometryOverlays(void);
 
 	virtual Vector		EyeDirection2D( void );

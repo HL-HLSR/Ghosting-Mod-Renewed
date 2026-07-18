@@ -277,6 +277,22 @@ void CHudTimer::Paint(void)
 	// which expects an HFont handle, so a bogus font got selected and its size
 	// varied wildly with resolution. That was the "tiny timer on 2K" bug.)
 	HFont font = m_hTimerFont ? m_hTimerFont : m_hTextFont;
+
+	// Translucent backing plate sized to the text (same style as the other
+	// mod HUD boxes), so the timer reads on any background.
+	int tw, th;
+	surface()->GetTextSize(font, m_pwCurrentTime, tw, th);
+	int padX = th / 2;
+	int padY = th / 4;
+	int x0 = (int)text_xpos - padX;
+	int y0 = (int)text_ypos - padY;
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	int x1 = (int)text_xpos + tw + padX;
+	int y1 = (int)text_ypos + th + padY;
+	surface()->DrawSetColor(Color(0, 0, 0, 170));
+	surface()->DrawFilledRect(x0, y0, x1, y1);
+
 	surface()->DrawSetTextFont(font);
 	surface()->DrawSetTextColor(GetFgColor());
 	surface()->DrawSetTextPos(text_xpos, text_ypos);

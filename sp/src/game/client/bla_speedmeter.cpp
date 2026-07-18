@@ -50,6 +50,12 @@ public:
 	}
 	virtual bool ShouldDraw()
 	{
+		// Hidden while ghost-spectating - the spectator bar shows the GHOST's
+		// UPS instead. Comes back on its own when spectate ends (any exit path,
+		// including a plain `disconnect`).
+		extern bool GhostSpec_ClientSpectating();
+		if (GhostSpec_ClientSpectating())
+			return false;
 		return gh_speedmeter.GetBool() && CHudElement::ShouldDraw();
 	}
 	virtual void OnThink();
