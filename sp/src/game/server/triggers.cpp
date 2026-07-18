@@ -33,6 +33,7 @@
 #include "ai_behavior_follow.h"
 #include "ai_behavior_lead.h"
 #include "gameinterface.h"
+#include "GhostEngine.h"
 
 #ifdef HL2_DLL
 #include "hl2_player.h"
@@ -1657,6 +1658,16 @@ void CChangeLevel::TouchChangeLevel( CBaseEntity *pOther )
 {
 	CBasePlayer *pPlayer = ToBasePlayer(pOther);
 	if ( !pPlayer )
+		return;
+
+	// gh_spectate: the spectating player must never trip a level transition -
+	// only the spectate code itself changes maps (following the ghost). After a
+	// followed landmark changelevel the engine restores the player as a normal
+	// (non-observer) body at the landmark-relative spot, which can be INSIDE
+	// this map's return trigger; that touch fired an endless A<->B changelevel
+	// ping-pong ("infinite loading loop"). Also covers free cam flying into a
+	// transition trigger.
+	if ( GhostEngine::IsSpectating() || GhostEngine::IsSpectatePending() )
 		return;
 
 	if( pPlayer->IsSinglePlayerGameEnding() )
