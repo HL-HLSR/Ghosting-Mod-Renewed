@@ -11,6 +11,7 @@
 #include "hud_macros.h"
 #include "c_basehlplayer.h"
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 #include <vgui_controls/AnimationController.h>
 #include <vgui/ISurface.h>
 #include <vgui/ILocalize.h>
@@ -165,7 +166,7 @@ void CHudSuitPower::Paint()
 	}
 
 	// draw the suit power bar
-	surface()->DrawSetColor( m_AuxPowerColor );
+	surface()->DrawSetColor( GH_GetHudColor( m_AuxPowerColor ) );
 	int xpos = m_flBarInsetX, ypos = m_flBarInsetY;
 	for (int i = 0; i < enabledChunks; i++)
 	{
@@ -173,7 +174,8 @@ void CHudSuitPower::Paint()
 		xpos += (m_flBarChunkWidth + m_flBarChunkGap);
 	}
 	// draw the exhausted portion of the bar.
-	surface()->DrawSetColor( Color( m_AuxPowerColor[0], m_AuxPowerColor[1], m_AuxPowerColor[2], m_iAuxPowerDisabledAlpha ) );
+	Color auxDisabled = GH_GetHudColor( m_AuxPowerColor );
+	surface()->DrawSetColor( Color( auxDisabled[0], auxDisabled[1], auxDisabled[2], m_iAuxPowerDisabledAlpha ) );
 	for (int i = enabledChunks; i < chunkCount; i++)
 	{
 		surface()->DrawFilledRect( xpos, ypos, xpos + m_flBarChunkWidth, ypos + m_flBarHeight );
@@ -182,7 +184,7 @@ void CHudSuitPower::Paint()
 
 	// draw our name
 	surface()->DrawSetTextFont(m_hTextFont);
-	surface()->DrawSetTextColor(m_AuxPowerColor);
+	surface()->DrawSetTextColor(GH_GetHudColor(m_AuxPowerColor));
 	surface()->DrawSetTextPos(text_xpos, text_ypos);
 
 	wchar_t *tempString = g_pVGuiLocalize->Find("#Valve_Hud_AUX_POWER");

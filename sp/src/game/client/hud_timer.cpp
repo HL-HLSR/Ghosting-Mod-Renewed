@@ -3,6 +3,7 @@
 #include "hud_numericdisplay.h"
 #include "hud_macros.h"
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 #include "view.h"
 
 using namespace vgui;
@@ -184,7 +185,11 @@ void CHudTimer::Init()
 void CHudTimer::ApplySchemeSettings(vgui::IScheme* pScheme)
 {
 	BaseClass::ApplySchemeSettings(pScheme);
-	m_hTimerFont = pScheme->GetFont("Default", true /*proportional*/);
+	// Dedicated bigger proportional timer font (ClientScheme.res). Falls back to
+	// the old Default font, then the layout's TextFont, if it isn't present.
+	m_hTimerFont = pScheme->GetFont("GhostTimerFont", true /*proportional*/);
+	if (!m_hTimerFont)
+		m_hTimerFont = pScheme->GetFont("Default", true /*proportional*/);
 	if (!m_hTimerFont)
 		m_hTimerFont = m_hTextFont;
 }
@@ -278,8 +283,11 @@ void CHudTimer::Paint(void)
 	// varied wildly with resolution. That was the "tiny timer on 2K" bug.)
 	HFont font = m_hTimerFont ? m_hTimerFont : m_hTextFont;
 
-	// Translucent backing plate sized to the text (same style as the other
-	// mod HUD boxes), so the timer reads on any background.
+	// Translucent black rounded box sized to the text, exactly like the
+	// gh_speedmeter plate. DrawBox is the same routine the speedometer's
+	// PaintBackgroundType 2 uses (rounded corner textures + fill), so the two
+	// HUD plates look identical. Corner textures are loaded for every Panel via
+	// ApplySchemeSettings, so this works without any HudLayout background.
 	int tw, th;
 	surface()->GetTextSize(font, m_pwCurrentTime, tw, th);
 	int padX = th / 2;
@@ -288,13 +296,12 @@ void CHudTimer::Paint(void)
 	int y0 = (int)text_ypos - padY;
 	if (x0 < 0) x0 = 0;
 	if (y0 < 0) y0 = 0;
-	int x1 = (int)text_xpos + tw + padX;
-	int y1 = (int)text_ypos + th + padY;
-	surface()->DrawSetColor(Color(0, 0, 0, 170));
-	surface()->DrawFilledRect(x0, y0, x1, y1);
+	int boxW = tw + padX * 2;
+	int boxH = th + padY * 2;
+	DrawBox(x0, y0, boxW, boxH, Color(0, 0, 0, 170), 1.0f);
 
 	surface()->DrawSetTextFont(font);
-	surface()->DrawSetTextColor(GetFgColor());
+	surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
 	surface()->DrawSetTextPos(text_xpos, text_ypos);
 	surface()->DrawPrintText(m_pwCurrentTime, wcslen(m_pwCurrentTime));
 }

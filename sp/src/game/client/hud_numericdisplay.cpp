@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "hud_numericdisplay.h"
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 
 #include <Color.h>
 #include <KeyValues.h>
@@ -151,7 +152,7 @@ void CHudNumericDisplay::PaintNumbers(HFont font, int xpos, int ypos, int value)
 void CHudNumericDisplay::PaintLabel( void )
 {
 	surface()->DrawSetTextFont(m_hTextFont);
-	surface()->DrawSetTextColor(GetFgColor());
+	surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
 	surface()->DrawSetTextPos(text_xpos, text_ypos);
 	surface()->DrawUnicodeString( m_LabelText );
 }
@@ -164,7 +165,7 @@ void CHudNumericDisplay::Paint()
 	if (m_bDisplayValue)
 	{
 		// draw our numbers
-		surface()->DrawSetTextColor(GetFgColor());
+		surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
 		PaintNumbers(m_hNumberFont, digit_xpos, digit_ypos, m_iValue);
 
 		// draw the overbright blur
@@ -177,7 +178,7 @@ void CHudNumericDisplay::Paint()
 			else
 			{
 				// draw a percentage of the last one
-				Color col = GetFgColor();
+				Color col = GH_GetHudColor(GetFgColor());
 				col[3] *= fl;
 				surface()->DrawSetTextColor(col);
 				PaintNumbers(m_hNumberGlowFont, digit_xpos, digit_ypos, m_iValue);
@@ -188,7 +189,7 @@ void CHudNumericDisplay::Paint()
 	// total ammo
 	if (m_bDisplaySecondaryValue)
 	{
-		surface()->DrawSetTextColor(GetFgColor());
+		surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
 		PaintNumbers(m_hSmallNumberFont, digit2_xpos, digit2_ypos, m_iSecondaryValue);
 	}
 

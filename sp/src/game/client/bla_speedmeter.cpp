@@ -19,7 +19,7 @@ static ConVar gh_speedmeter("gh_speedmeter", "1",
 	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"Turn the speedmeter on/off");
 
-static ConVar gh_speedmeter_hvel("gh_speedmeter_hvel", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE), "If set to 1, doesn't take the vertical velocity component into account.");
+static ConVar gh_speedmeter_hvel("gh_speedmeter_hvel", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE), "If set to 1, doesn't take the vertical velocity component into account.");
 
 // Set by CHudSpeedMeter's constructor so the hardcoded cheats-warning box can
 // anchor itself directly above the speedometer, wherever HudLayout.res puts it.

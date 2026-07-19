@@ -9,6 +9,7 @@
 #include "hud.h"
 #include "hud_crosshair.h"
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 #include "view.h"
 #include "vgui_controls/Controls.h"
 #include "vgui/ISurface.h"
@@ -83,6 +84,12 @@ bool CHudCrosshair::ShouldDraw( void )
 	bool bNeedsDraw;
 
 	if ( m_bHideCrosshair )
+		return false;
+
+	// gh_cross: the custom crosshair replaces the stock one when enabled
+	// (gh_cross 1 + gh_cross_hide_default 1). See hud_gh_crosshair.cpp.
+	extern bool GhCross_ReplacesDefaultCrosshair();
+	if ( GhCross_ReplacesDefaultCrosshair() )
 		return false;
 
 	C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
@@ -263,7 +270,7 @@ void CHudCrosshair::Paint( void )
 	Color clr( cl_crosshair_red.GetInt(), cl_crosshair_green.GetInt(), cl_crosshair_blue.GetInt(), 255 );
 	flPlayerScale = cl_crosshair_scale.GetFloat() / 32.0f;  // the player can change the scale in the options/multiplayer tab
 #else
-	Color clr = m_clrCrosshair;
+	Color clr = GH_GetHudColorForCrosshair( m_clrCrosshair );
 #endif
 	float flWidth = flWeaponScale * flPlayerScale * (float)iTextureW;
 	float flHeight = flWeaponScale * flPlayerScale * (float)iTextureH;

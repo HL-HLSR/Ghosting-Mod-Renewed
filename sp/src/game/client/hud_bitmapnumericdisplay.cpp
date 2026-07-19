@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "hud_bitmapnumericdisplay.h"
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 
 #include <Color.h>
 #include <KeyValues.h>
@@ -55,19 +56,19 @@ void CHudBitmapNumericDisplay::Paint()
 	{
 		// draw our numbers
 	//	surface()->DrawSetTextColor(GetFgColor());
-		PaintNumbers(digit_xpos, digit_ypos, m_iValue, GetFgColor());
+		PaintNumbers(digit_xpos, digit_ypos, m_iValue, GH_GetHudColor(GetFgColor()));
 
 		// draw the overbright blur
 		for (float fl = m_flBlur; fl > 0.0f; fl -= 1.0f)
 		{
 			if (fl >= 1.0f)
 			{
-				PaintNumbers(digit_xpos, digit_ypos, m_iValue, GetFgColor());
+				PaintNumbers(digit_xpos, digit_ypos, m_iValue, GH_GetHudColor(GetFgColor()));
 			}
 			else
 			{
 				// draw a percentage of the last one
-				Color col = GetFgColor();
+				Color col = GH_GetHudColor(GetFgColor());
 				col[3] *= fl;
 				PaintNumbers(digit_xpos, digit_ypos, m_iValue, col);
 			}

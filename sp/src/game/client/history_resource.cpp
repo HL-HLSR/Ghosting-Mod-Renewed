@@ -11,6 +11,7 @@
 #include <vgui/ILocalize.h>
 #include <vgui/ISurface.h>
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 #include "vgui_controls/AnimationController.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -321,7 +322,7 @@ void CHudHistoryResource::Paint( void )
 
 			float elapsed = m_PickupHistory[i].DisplayTime - gpGlobals->curtime;
 			float scale = elapsed * 80;
-			Color clr = gHUD.m_clrNormal;
+			Color clr = GH_GetHudColor( gHUD.m_clrNormal );
 			clr[3] = MIN( scale, 255 );
 
 			bool bUseAmmoFullMsg = false;

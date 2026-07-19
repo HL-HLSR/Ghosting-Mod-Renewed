@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "weapon_selection.h"
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 #include "history_resource.h"
 #include "input.h"
 #include "../hud_crosshair.h"
@@ -751,7 +752,7 @@ void CHudWeaponSelection::Paint()
 //-----------------------------------------------------------------------------
 void CHudWeaponSelection::DrawLargeWeaponBox( C_BaseCombatWeapon *pWeapon, bool bSelected, int xpos, int ypos, int boxWide, int boxTall, Color selectedColor, float alpha, int number )
 {
-	Color col = bSelected ? m_SelectedFgColor : GetFgColor();
+	Color col = GH_GetHudColor( bSelected ? m_SelectedFgColor : GetFgColor() );
 	
 	switch ( hud_fastswitch.GetInt() )
 	{
@@ -904,7 +905,7 @@ void CHudWeaponSelection::DrawLargeWeaponBox( C_BaseCombatWeapon *pWeapon, bool 
 	}
 
 	// draw text
-	col = m_TextColor;
+	col = GH_GetHudColor( m_TextColor );
 	const FileWeaponInfo_t &weaponInfo = pWeapon->GetWpnData();
 
 	if ( bSelected )
@@ -1007,7 +1008,7 @@ void CHudWeaponSelection::DrawBox(int x, int y, int wide, int tall, Color color,
 	// draw the number
 	if (number >= 0)
 	{
-		Color numberColor = m_NumberColor;
+		Color numberColor = GH_GetHudColor( m_NumberColor );
 		numberColor[3] *= normalizedAlpha / 255.0f;
 		surface()->DrawSetTextColor(numberColor);
 		surface()->DrawSetTextFont(m_hNumberFont);

@@ -21,6 +21,7 @@
 #include "hudelement.h"
 #include "clienteffectprecachesystem.h"
 #include "sourcevr/isourcevirtualreality.h"
+#include "gh_hud_color.h"
 
 using namespace vgui;
 
@@ -334,11 +335,13 @@ void CHudDamageIndicator::StartFlash( const char *pAnimName )
 void CHudDamageIndicator::UpdateFlashes( void )
 {
 	float now = gpGlobals->curtime;
-	m_DmgColorLeft = m_FlashLeft.Eval( now );
-	m_DmgColorRight = m_FlashRight.Eval( now );
-	m_DmgHighColorLeft = m_FlashHighLeft.Eval( now );
-	m_DmgHighColorRight = m_FlashHighRight.Eval( now );
-	m_DmgFullscreenColor = m_FlashFullscreen.Eval( now );
+	// GH_GetHudColorForDamage: no-op unless gh_hud_color_affects_damage 1 -
+	// damage flashes stay red/orange by default. Alpha (the fade) is preserved.
+	m_DmgColorLeft = GH_GetHudColorForDamage( m_FlashLeft.Eval( now ) );
+	m_DmgColorRight = GH_GetHudColorForDamage( m_FlashRight.Eval( now ) );
+	m_DmgHighColorLeft = GH_GetHudColorForDamage( m_FlashHighLeft.Eval( now ) );
+	m_DmgHighColorRight = GH_GetHudColorForDamage( m_FlashHighRight.Eval( now ) );
+	m_DmgFullscreenColor = GH_GetHudColorForDamage( m_FlashFullscreen.Eval( now ) );
 }
 
 void CHudDamageIndicator::Init( void )

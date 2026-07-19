@@ -9,6 +9,7 @@
 #include "hud.h"
 #include "hudelement.h"
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 #include "engine/IEngineSound.h"
 #include "vgui_controls/AnimationController.h"
 #include "vgui_controls/Controls.h"
@@ -312,7 +313,7 @@ void CHUDQuickInfo::Paint()
 		}
 	}
 
-	Color clrNormal = gHUD.m_clrNormal;
+	Color clrNormal = GH_GetHudColor( gHUD.m_clrNormal );
 	clrNormal[3] = 255 * scalar;
 	m_icon_c->DrawSelf( xCenter, yCenter, clrNormal );
 
@@ -338,7 +339,7 @@ void CHUDQuickInfo::Paint()
 		float healthPerc = (float) health / 100.0f;
 		healthPerc = clamp( healthPerc, 0.0f, 1.0f );
 
-		Color healthColor = m_warnHealth ? gHUD.m_clrCaution : gHUD.m_clrNormal;
+		Color healthColor = m_warnHealth ? gHUD.m_clrCaution : GH_GetHudColor( gHUD.m_clrNormal );
 		
 		if ( m_warnHealth )
 		{
@@ -371,7 +372,7 @@ void CHUDQuickInfo::Paint()
 			ammoPerc = clamp( ammoPerc, 0.0f, 1.0f );
 		}
 
-		Color ammoColor = m_warnAmmo ? gHUD.m_clrCaution : gHUD.m_clrNormal;
+		Color ammoColor = m_warnAmmo ? gHUD.m_clrCaution : GH_GetHudColor( gHUD.m_clrNormal );
 		
 		if ( m_warnAmmo )
 		{

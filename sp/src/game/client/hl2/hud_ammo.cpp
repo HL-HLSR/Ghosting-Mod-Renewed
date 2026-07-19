@@ -10,6 +10,7 @@
 #include "hud_macros.h"
 #include "hud_numericdisplay.h"
 #include "iclientmode.h"
+#include "gh_hud_color.h"
 #include "iclientvehicle.h"
 #include <vgui_controls/AnimationController.h>
 #include <vgui/ILocalize.h>
@@ -346,7 +347,7 @@ void CHudAmmo::Paint( void )
 		int x = text_xpos + ( nLabelWidth - m_iconPrimaryAmmo->Width() ) / 2;
 		int y = text_ypos - ( nLabelHeight + ( m_iconPrimaryAmmo->Height() / 2 ) );
 		
-		m_iconPrimaryAmmo->DrawSelf( x, y, GetFgColor() );
+		m_iconPrimaryAmmo->DrawSelf( x, y, GH_GetHudColor( GetFgColor() ) );
 	}
 #endif // HL2MP
 }
@@ -434,7 +435,7 @@ public:
 			int x = text_xpos + ( nLabelWidth - m_iconSecondaryAmmo->Width() ) / 2;
 			int y = text_ypos - ( nLabelHeight + ( m_iconSecondaryAmmo->Height() / 2 ) );
 
-			m_iconSecondaryAmmo->DrawSelf( x, y, GetFgColor() );
+			m_iconSecondaryAmmo->DrawSelf( x, y, GH_GetHudColor( GetFgColor() ) );
 		}
 #endif // HL2MP
 	}
