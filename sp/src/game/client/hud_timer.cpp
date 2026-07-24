@@ -128,6 +128,12 @@ private:
 	float m_flSecondsRecord;
 	float m_flSecondsTime;
 	float totalTicks;
+	// Paint-time extrapolation: the server composes BlaTimer_Time one server
+	// frame before it is drawn here, so the raw value lags "now" by ~10-20ms
+	// (visible next to LiveSplit in gh_timer_mirror mode). While the clock is
+	// advancing, Paint() adds the message age to land on the current value.
+	bool m_bTimeAdvancing;
+	double m_dTimeRecvStamp;
 	wchar_t m_pwCurrentTime[BUFSIZE];
 	char m_pszString[BUFSIZE];
 	CUtlMap<const char*, float> map;
@@ -176,6 +182,8 @@ void CHudTimer::Init()
 	HOOK_HUD_MESSAGE(CHudTimer, BlaTimer_StateChange);
 	initialTall = 48;
 	m_hTimerFont = 0;
+	m_bTimeAdvancing = false;
+	m_dTimeRecvStamp = 0.0;
 	//Reset();
 }
 
@@ -233,7 +241,10 @@ void CHudTimer::MsgFunc_BlaTimer_TimeToBeat(bf_read& msg)
 
 void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 {
-	totalTicks = msg.ReadFloat();
+	float newTicks = msg.ReadFloat();
+	m_bTimeAdvancing = (newTicks > totalTicks);
+	totalTicks = newTicks;
+	m_dTimeRecvStamp = Plat_FloatTime();
 }
 
 void CHudTimer::MsgFunc_BlaTimer_StateChange(bf_read& msg)
@@ -259,7 +270,15 @@ void CHudTimer::MsgFunc_BlaTimer_StateChange(bf_read& msg)
 
 void CHudTimer::Paint(void)
 {
-	m_flSecondsTime = totalTicks * 0.010;
+	// While advancing, add the message age so the drawn value matches "now"
+	// (kills the one-server-frame lag vs LiveSplit in mirror mode). Messages
+	// stop during loads - the age cap freezes the display instead of creeping.
+	float flExtrap = 0.0f;
+	double dAge = Plat_FloatTime() - m_dTimeRecvStamp;
+	if (m_bTimeAdvancing && dAge >= 0.0 && dAge < 0.25)
+		flExtrap = (float)dAge;
+
+	m_flSecondsTime = totalTicks * 0.010 + flExtrap;
 	int hours = (int)(m_flSecondsTime / 3600.0f);
 	int minutes = (int)(((m_flSecondsTime / 3600.0f) - hours) * 60.0f);
 	int seconds = (int)(((((m_flSecondsTime / 3600.0f) - hours) * 60.0f) - minutes) * 60.0f);
