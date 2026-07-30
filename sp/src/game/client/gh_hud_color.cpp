@@ -13,7 +13,7 @@
 // so the enabled-by-default override looks exactly like stock HL2.
 static ConVar gh_hud_color( "gh_hud_color", "255 220 0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"HUD color override as \"R G B\" (0-255 each). Used when gh_hud_color_enable is 1." );
-static ConVar gh_hud_color_enable( "gh_hud_color_enable", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+static ConVar gh_hud_color_enable( "gh_hud_color_enable", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"Enable the global HUD color override (0 = stock scheme colors)." );
 static ConVar gh_hud_color_alpha( "gh_hud_color_alpha", "-1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"HUD alpha override 0-255; -1 keeps each element's own alpha/fades." );

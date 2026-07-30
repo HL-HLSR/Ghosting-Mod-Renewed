@@ -1,9 +1,21 @@
 //=============================================================================
 // gh_cross - custom configurable crosshair for Ghosting Mod.
-// Inspired by the MIT-licensed BunnymodXT crosshair settings by YaLTeR
-// (see BunnymodXT cvars.hpp / hud_custom.cpp DrawCrosshair). Reimplemented
-// natively for the Source SDK 2013 client HUD - vgui::surface() drawing only,
-// no injection/hooking. Purely visual, no gameplay effect.
+//
+// ATTRIBUTION - Bunnymod XT (MIT License)
+//   Project: https://github.com/YaLTeR/BunnymodXT
+//   Source:  BunnymodXT/cvars.hpp, BunnymodXT/modules/HwDLL.cpp (DrawCrosshair)
+//   Commit:  eec19bf169f77b813724118c9c4b009fdecb4077 (2025-07-13)
+//   Full license text: THIRD_PARTY_NOTICES.txt in the mod root.
+//
+//   ADAPTED FROM: the console variable set below mirrors the bxt_cross*
+//   variables of Bunnymod XT one to one (name after the prefix, meaning and
+//   default), so a runner keeps the same knobs they already know.
+//
+//   NOT COPIED: the drawing code is an independent Source SDK 2013 client
+//   implementation on vgui::surface(), with no injection and no hooking.
+//   Bunnymod XT draws through GoldSrc; none of that code is reused here.
+//
+// Purely visual, no gameplay effect.
 //=============================================================================
 #include "cbase.h"
 #include "hud.h"

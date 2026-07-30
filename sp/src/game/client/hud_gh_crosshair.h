@@ -1,6 +1,9 @@
 //=============================================================================
 // gh_cross - custom configurable crosshair for Ghosting Mod.
-// Inspired by the MIT-licensed BunnymodXT crosshair settings by YaLTeR.
+// The gh_cross_* variables are adapted from the bxt_cross* set of Bunnymod XT
+// (MIT License, https://github.com/YaLTeR/BunnymodXT). Drawing is an
+// independent Source SDK implementation; see hud_gh_crosshair.cpp for the full
+// attribution and THIRD_PARTY_NOTICES.txt for the license text.
 // Purely visual: lines/gap/outline/circle/dot, all driven by gh_cross_* cvars.
 //=============================================================================
 #ifndef HUD_GH_CROSSHAIR_H

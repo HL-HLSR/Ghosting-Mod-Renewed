@@ -4,6 +4,7 @@
 #include "ghosthud.h"
 #include "GhostOnlineEngine.h"
 #include "GhostOnlineRun.h"
+#include "Sprite.h"		// SF_SPRITE_TEMPORARY
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -47,9 +48,20 @@ void GhostOnlineEntity::Spawn( void )
 }
 
 void GhostOnlineEntity::CreateTrail(){
-	trail = CreateEntityByName("env_spritetrail");
+	// One trail per ghost. Spawn runs again on a respawned entity, and a second
+	// trail would be an entity nobody owns.
+	if (m_hTrail.Get())
+		return;
+	CBaseEntity *trail = CreateEntityByName("env_spritetrail");
+	if (!trail)
+		return;
 	trail->SetAbsOrigin(GetAbsOrigin());
 	trail->SetParent(this);
+	// A sprite reports FCAP_DONT_SAVE only when it is flagged temporary. Without
+	// this the trail lands in the savegame, gets restored with a parent that no
+	// longer exists, and stays on the map as an orphan - one more leaked edict
+	// per save/load.
+	trail->AddSpawnFlags(SF_SPRITE_TEMPORARY);
 	trail->KeyValue("rendermode", "5");
 	trail->KeyValue("spritename", "materials/sprites/laser.vmt");
 	trail->KeyValue("lifetime", ghostData.trailLength);
@@ -58,6 +70,7 @@ void GhostOnlineEntity::CreateTrail(){
 	trail->KeyValue("startwidth", "9.5");
 	trail->KeyValue("endwidth", "1.05");
 	DispatchSpawn(trail);
+	m_hTrail = trail;
 }
 
 void GhostOnlineEntity::Think( void )
@@ -209,9 +222,30 @@ void GhostOnlineEntity::StartRun() {
 	SetNextThink(gpGlobals->curtime + 0.005f);
 }
 
+// Everything this ghost spawned for itself goes with it. Removing the ghost
+// alone would already mark its parented children for delete, but the held prop
+// detaches first and finishes its fall on its own - fine when a player quits
+// mid-game, wrong when we are clearing the map before rebuilding the lobby.
+void GhostOnlineEntity::RemoveOwnedEntities() {
+	if (CBaseEntity *pTrail = m_hTrail.Get())
+		UTIL_Remove(pTrail);
+	m_hTrail = NULL;
+	RemoveHeldPropNow();
+}
+
+void GhostOnlineEntity::UpdateOnRemove() {
+	// The base call already marks parented children for delete, but only while
+	// they are still parented - and it leaves our handle pointing at an entity
+	// that is on its way out. Do it here so every removal path is covered.
+	if (CBaseEntity *pTrail = m_hTrail.Get())
+		UTIL_Remove(pTrail);
+	m_hTrail = NULL;
+	BaseClass::UpdateOnRemove();
+}
+
 void GhostOnlineEntity::EndRun() {
 	SetNextThink(0.0f);
-	if (trail) trail->Remove();
+	RemoveOwnedEntities();
 	Remove();
 	isActive = false;
 }

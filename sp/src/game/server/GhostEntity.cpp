@@ -4,6 +4,7 @@
 #include "ghosthud.h"
 #include "ghost_weapons.h"
 #include "filesystem.h"
+#include "Sprite.h"		// SF_SPRITE_TEMPORARY
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -287,6 +288,13 @@ void CGhostAnimating::DropHeldProp() {
 	}
 }
 
+void CGhostAnimating::RemoveHeldPropNow() {
+	if (CBaseEntity* pProp = m_hHeldProp.Get())
+		UTIL_Remove(pProp);
+	m_hHeldProp = NULL;
+	m_szHeldModel[0] = 0;
+}
+
 void CGhostAnimating::UpdateOnRemove() {
 	// The ghost is going away (run ended / disconnect) - let the carried prop
 	// finish with the same fall + fade instead of popping out of existence.
@@ -417,8 +425,15 @@ void GhostEntity::StartRun() {
 
 void GhostEntity::CreateTrail(){
 	trail = CreateEntityByName("env_spritetrail");
+	if (!trail)
+		return;
 	trail->SetAbsOrigin(GetAbsOrigin());
 	trail->SetParent(this);
+	// The ghost itself is FCAP_DONT_SAVE, but a sprite only reports that when it
+	// is flagged temporary. Without the flag the trail was still written into
+	// savegames and came back with a parent that no longer existed - an orphan
+	// nobody could remove, one per save/load.
+	trail->AddSpawnFlags(SF_SPRITE_TEMPORARY);
 	trail->KeyValue("rendermode", "5");
 	trail->KeyValue("spritename", "materials/sprites/laser.vmt");
 	trail->KeyValue("lifetime", ghostData.trailLength);

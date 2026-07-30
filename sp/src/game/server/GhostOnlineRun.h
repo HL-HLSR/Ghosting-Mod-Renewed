@@ -26,7 +26,12 @@ public:
 	//ends the run for good
 	void EndRun();
 	void updateStep(OnlineRunLine);
-	GhostOnlineEntity* ent;
+	// Handle, not a raw pointer. The run object is the player's slot in the
+	// lobby and lives for the whole session, while its entity is destroyed on
+	// every level change and every save/load. A handle reads back NULL once the
+	// entity is gone; the raw pointer stayed non-NULL and was still followed by
+	// the HUD and gh_spectate.
+	CHandle<GhostOnlineEntity> ent;
 	bool IsStarted() {
 		return isStarted;
 	}

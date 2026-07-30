@@ -41,6 +41,11 @@ public:
 	// Released (or no held data this step): short fall + fade-out. A re-pickup
 	// of the same model during the fall cancels it (anti +use-spam, no stacking).
 	void DropHeldProp();
+	// Take the mirror away at once, no fall and no fade. For the paths where the
+	// ghost is being cleared administratively (disconnect, level-init cleanup):
+	// there the falling copy is not an effect anyone asked for, just another
+	// entity with no owner.
+	void RemoveHeldPropNow();
 
 	virtual void UpdateOnRemove();
 
