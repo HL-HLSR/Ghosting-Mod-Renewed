@@ -134,6 +134,14 @@ private:
 	// advancing, Paint() adds the message age to land on the current value.
 	bool m_bTimeAdvancing;
 	double m_dTimeRecvStamp;
+	// Источник последнего полученного значения. Сервер помечает каждое
+	// сообщение BlaTimer_Time: 1 — время пришло из LiveSplit, 0 — своё.
+	// По этому признаку рисуется подпись над таймером, поэтому она не может
+	// соврать: пропал LiveSplit — сервер шлёт 0, подпись исчезает сама.
+	bool m_bMirroringLiveSplit;
+	vgui::HFont m_hMirrorFont;
+	int m_nLabelReserve;	// высота полосы под подпись, резервируется всегда
+	int m_nLabelPadY;
 	wchar_t m_pwCurrentTime[BUFSIZE];
 	char m_pszString[BUFSIZE];
 	CUtlMap<const char*, float> map;
@@ -182,7 +190,11 @@ void CHudTimer::Init()
 	HOOK_HUD_MESSAGE(CHudTimer, BlaTimer_StateChange);
 	initialTall = 48;
 	m_hTimerFont = 0;
+	m_hMirrorFont = 0;
+	m_nLabelReserve = 0;
+	m_nLabelPadY = 0;
 	m_bTimeAdvancing = false;
+	m_bMirroringLiveSplit = false;
 	m_dTimeRecvStamp = 0.0;
 	//Reset();
 }
@@ -200,6 +212,36 @@ void CHudTimer::ApplySchemeSettings(vgui::IScheme* pScheme)
 		m_hTimerFont = pScheme->GetFont("Default", true /*proportional*/);
 	if (!m_hTimerFont)
 		m_hTimerFont = m_hTextFont;
+
+	// Мелкий шрифт для подписи над таймером. Пропорциональный — по той же
+	// причине, что и основной: иначе на 1440p и 4K подпись уезжает в пиксель.
+	m_hMirrorFont = pScheme->GetFont("DefaultVerySmall", true /*proportional*/);
+	if (!m_hMirrorFont)
+		m_hMirrorFont = pScheme->GetFont("DefaultSmall", true /*proportional*/);
+	if (!m_hMirrorFont)
+		m_hMirrorFont = pScheme->GetFont("Default", true /*proportional*/);
+	if (!m_hMirrorFont)
+		m_hMirrorFont = m_hTextFont;
+
+	// Место под подпись резервируется всегда, даже когда её не рисуют.
+	//
+	// Иначе таймер прыгал бы вверх-вниз каждый раз, когда LiveSplit
+	// подключается или отваливается. Резерв — высота строки плюс её отступы,
+	// это порядка десятка пикселей: таймер стоит чуть ниже прежнего, но
+	// стоит неподвижно.
+	int lw = 0, lh = 0;
+	surface()->GetTextSize(m_hMirrorFont, L"LiveSplit:", lw, lh);
+	m_nLabelPadY = lh / 6;
+	m_nLabelReserve = lh + m_nLabelPadY * 2 + 2;
+
+	// В HudLayout.res этой панели нет, поэтому границы у неё маленькие и всё,
+	// что выходит за них, обрезается — из-за этого подпись и не влезла.
+	// Задаём их явно, с запасом под подпись сверху и плашку таймера снизу.
+	int x = 0, y = 0, wide = 0, tall = 0;
+	GetBounds(x, y, wide, tall);
+	int need = m_nLabelReserve + (int)text_ypos + surface()->GetFontTall(m_hTimerFont) * 2;
+	if (tall < need || wide < 320)
+		SetBounds(x, y, wide < 320 ? 320 : wide, need);
 }
 
 void CHudTimer::Reset()
@@ -245,6 +287,12 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 	m_bTimeAdvancing = (newTicks > totalTicks);
 	totalTicks = newTicks;
 	m_dTimeRecvStamp = Plat_FloatTime();
+
+	// Признак источника дописан после float. Старый сервер его не шлёт, и
+	// тогда ReadByte() упрётся в конец сообщения — проверка IsOverflowed()
+	// оставляет прежнее поведение вместо мусора на экране.
+	int nSource = msg.ReadByte();
+	m_bMirroringLiveSplit = !msg.IsOverflowed() && nSource == 1;
 }
 
 void CHudTimer::MsgFunc_BlaTimer_StateChange(bf_read& msg)
@@ -311,16 +359,45 @@ void CHudTimer::Paint(void)
 	surface()->GetTextSize(font, m_pwCurrentTime, tw, th);
 	int padX = th / 2;
 	int padY = th / 4;
+
+	// Верх плашки таймера опущен на зарезервированную полосу: над ней живёт
+	// подпись источника. Резерв постоянный, поэтому таймер не двигается,
+	// когда LiveSplit подключается или отваливается.
 	int x0 = (int)text_xpos - padX;
-	int y0 = (int)text_ypos - padY;
+	int y0 = (int)text_ypos - padY + m_nLabelReserve;
 	if (x0 < 0) x0 = 0;
 	if (y0 < 0) y0 = 0;
 	int boxW = tw + padX * 2;
 	int boxH = th + padY * 2;
+
+	// Подпись источника. Рисуется только когда время действительно пришло из
+	// LiveSplit, то есть при gh_timer_mirror 1 и живом соединении. При
+	// gh_timer_mirror 0 сервер всегда шлёт 0, и подписи нет.
+	if (m_bMirroringLiveSplit)
+	{
+		static const wchar_t* const pwMirrorLabel = L"LiveSplit:";
+		HFont small = m_hMirrorFont ? m_hMirrorFont : font;
+
+		int lw = 0, lh = 0;
+		surface()->GetTextSize(small, pwMirrorLabel, lw, lh);
+
+		int labelPadX = padX;	// левый край совпадает с плашкой таймера
+		int labelBoxH = lh + m_nLabelPadY * 2;
+		int labelBoxY = y0 - labelBoxH - 2;
+		if (labelBoxY < 0) labelBoxY = 0;
+
+		DrawBox(x0, labelBoxY, lw + labelPadX * 2, labelBoxH, Color(0, 0, 0, 170), 1.0f);
+
+		surface()->DrawSetTextFont(small);
+		surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
+		surface()->DrawSetTextPos(x0 + labelPadX, labelBoxY + m_nLabelPadY);
+		surface()->DrawPrintText(pwMirrorLabel, wcslen(pwMirrorLabel));
+	}
+
 	DrawBox(x0, y0, boxW, boxH, Color(0, 0, 0, 170), 1.0f);
 
 	surface()->DrawSetTextFont(font);
 	surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
-	surface()->DrawSetTextPos(text_xpos, text_ypos);
+	surface()->DrawSetTextPos(text_xpos, y0 + padY);
 	surface()->DrawPrintText(m_pwCurrentTime, wcslen(m_pwCurrentTime));
 }
