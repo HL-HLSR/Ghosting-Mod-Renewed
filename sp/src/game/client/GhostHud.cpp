@@ -207,10 +207,10 @@ void GhostHud::MsgFunc_GhostRaceStatus(bf_read &msg)
 	int size = ghosts.Count();
 	for (int i = 0; i < size; i++)
 	{
-		// The online ghost name is stored with an "OL " prefix on the run side;
-		// match against the tail so the plain nick from the host lines up.
-		const char* stored = ghosts[i].name;
-		if (Q_stristr(stored, name) != NULL)
+		// Точное совпадение. Раньше имя хранилось с приставкой "OL " и
+		// сравнивалось по вхождению подстроки, а это совпадало и там, где не
+		// надо: игрок с ником "AL" забирал строку игрока "ALLAN".
+		if (Q_stricmp(ghosts[i].name, name) == 0)
 		{
 			ghosts[i].raceStatus = status;
 			ghosts[i].isRunner = isRunner;
@@ -230,7 +230,7 @@ void GhostHud::MsgFunc_GhostSpectate(bf_read &msg)
 	int size = ghosts.Count();
 	for (int i = 0; i < size; i++)
 	{
-		if (Q_stristr(ghosts[i].name, name) != NULL)
+		if (Q_stricmp(ghosts[i].name, name) == 0)
 		{
 			Q_strncpy(ghosts[i].spectating, target, sizeof(ghosts[i].spectating));
 			break;
@@ -337,6 +337,26 @@ void EllipsString(T(&newString)[nSize], char *pszString, int nMaxLen, bool bBack
 			memcpy_s(newString, nSize, pszNewString, sizeof(newString));
 }
 
+// Ники приходят в UTF-8, а обрезка выше считает БАЙТЫ, потому что байты
+// считают и буферы на той стороне. Обрезок, кончающийся посреди буквы,
+// ConvertANSIToUnicode превращает в знак вопроса в конце строки. Отходим назад
+// до начала символа: байты продолжения имеют вид 10xxxxxx, а последовательностей
+// длиннее четырёх байт в UTF-8 не бывает, поэтому шагов будет не больше трёх.
+static void TrimToCharBoundary(char* pszText)
+{
+	int nLen = Q_strlen(pszText);
+	int nSteps = 0;
+	while (nLen > 0 && nSteps < 3 && ((unsigned char)pszText[nLen - 1] & 0xC0) == 0x80)
+	{
+		nLen--;
+		nSteps++;
+	}
+	// Дошли до ведущего байта: если за ним не хватает продолжений, он лишний
+	if (nLen > 0 && ((unsigned char)pszText[nLen - 1] & 0xC0) == 0xC0)
+		nLen--;
+	pszText[nLen] = '\0';
+}
+
 template<class T, size_t nSize>
 void GetCurrentMap(T(&mapName)[nSize])
 {
@@ -401,6 +421,7 @@ void GhostHud::Paint(void) {
 
 		char el[256];
 		EllipsString(el, ghosts[i].name, nMaxNameLength, false);
+		TrimToCharBoundary(el);
 		g_pVGuiLocalize->ConvertANSIToUnicode(el, rp.name, sizeof(rp.name));
 
 		rp.sameMap = (Q_strcmp(szCurMap, ghosts[i].map) == 0);

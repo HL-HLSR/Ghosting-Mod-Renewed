@@ -61,11 +61,38 @@ protected:
 	void Precache( void );
 
 private:
+	// Сбрасывает интерполяцию на одну точку: оба снимка становятся текущим
+	// положением, и промежуточных кадров между ними нет. Телепорт, смена
+	// карты, первый пакет.
+	void ResetSnapshots(const Vector& pos, float yaw, float flNow);
+	// Новый снимок приходит на место текущего, текущий уезжает в предыдущий.
+	void PushSnapshot(const Vector& pos, float yaw, float flNow);
+
 	char  m_gModel[256];
 	char  m_gName[256];
 	OnlineRunLine currentStep;
 	float startTime;
 	float m_flLastUpdateTime;	// wall-clock time of the last received step (staleness/timeout detection)
+
+	// --- интерполяция позиции ---
+	//
+	// Призрак рисуется НЕ там, где пришёл последний пакет, а между двумя
+	// последними снимками, с отставанием ровно в один интервал пакетов. Это
+	// принципиально другой способ, чем прежнее «доводить до цели долей пути за
+	// кадр»: тот сходился к неподвижной точке и потому всегда отставал от
+	// равномерно бегущего игрока на переменную величину - на каждом пакете
+	// призрак дёргался вперёд, а между пакетами замедлялся. Отсюда и бралась
+	// рябь, которую видно и на призраках, и глазами наблюдателя.
+	//
+	// Ценой отставания на один интервал (20 мс) движение становится ровным:
+	// между снимками положение меняется линейно, а в момент прихода нового
+	// пакета точка отрисовки уже находится там, откуда линия продолжается.
+	Vector m_vPrevPos, m_vCurPos;
+	float m_flPrevYaw, m_flCurYaw;
+	float m_flPrevRecvTime, m_flCurRecvTime;
+	// Сглаженный интервал между пакетами - он же величина отставания.
+	float m_flInterpDelay;
+	bool m_bHaveSnapshots;
 	// Handle, not a raw pointer: the trail can be taken down before us (level
 	// change, a removal we asked for), and a stale raw pointer would then be
 	// dereferenced by EndRun.

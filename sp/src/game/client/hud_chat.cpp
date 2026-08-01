@@ -73,6 +73,18 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 	msg.ReadString( szName, sizeof( szName ) );
 	msg.ReadString( szText, sizeof( szText ) );
 
+	// Цвет ника - цвет призрака отправителя, его подобрал server.dll.
+	// Читается всегда: сообщение одно на оба вида, и системные строки тоже
+	// несут эти три байта, просто не используют их.
+	int r = msg.ReadByte();
+	int g = msg.ReadByte();
+	int b = msg.ReadByte();
+	if ( msg.IsOverflowed() )
+	{
+		// Сообщение от сборки без цвета - прежний жёлтый
+		r = 255; g = 220; b = 70;
+	}
+
 	// Defense in depth: never trust the relayed name/text to be free of color
 	// codes or escapes, even though the server sanitizes too.
 	StripControlChars( szName );
@@ -99,8 +111,11 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 	}
 	else
 	{
-		// HL2DM look: colorized player name, default color for the text.
-		ChatPrintf( 0, CHAT_FILTER_NONE, "%c%s%c: %s", COLOR_PLAYERNAME, szName, COLOR_NORMAL, szText );
+		// Ник в цвете призрака, текст обычным цветом: в лобби на десяток
+		// человек одинаково жёлтые ники не сопоставлялись с тем, кто где
+		// бежит, а цвет призрака игрок и так уже выбрал для себя сам.
+		SetCustomColor( Color( r, g, b, 255 ) );
+		ChatPrintf( 0, CHAT_FILTER_NONE, "%c%s%c: %s", COLOR_CUSTOM, szName, COLOR_NORMAL, szText );
 	}
 
 	// Same notification sound HL2DM plays for incoming chat.
@@ -151,7 +166,12 @@ void CHudChat::Send( void )
 	wchar_t szTextbuf[128];
 	m_pChatInput->GetMessageText( szTextbuf, sizeof( szTextbuf ) );
 
-	char ansi[128];
+	// ConvertUnicodeToANSI - это WideCharToMultiByte(CP_UTF8), то есть на выходе
+	// UTF-8. Русская буква занимает в нём два байта, поэтому строка из 127
+	// символов даёт 254 байта, и в прежний буфер на 128 она просто не влезала:
+	// преобразование возвращало ноль, и длинное сообщение уходило пустым.
+	// Четыре байта на символ - потолок UTF-8.
+	char ansi[ARRAYSIZE( szTextbuf ) * 4 + 1];
 	g_pVGuiLocalize->ConvertUnicodeToANSI( szTextbuf, ansi, sizeof( ansi ) );
 
 	// The text travels inside a quoted console command; anything that could
@@ -167,7 +187,7 @@ void CHudChat::Send( void )
 
 	if ( bHasText )
 	{
-		char szbuf[160];
+		char szbuf[ARRAYSIZE( ansi ) + 32];
 		Q_snprintf( szbuf, sizeof( szbuf ), "gh_say \"%s\"", ansi );
 		engine->ClientCmd_Unrestricted( szbuf );
 	}

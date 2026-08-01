@@ -45,6 +45,41 @@ void GhostOnlineEntity::Spawn( void )
 	// Seed with "now" so a freshly spawned ghost isn't instantly seen as stale.
 	m_flLastUpdateTime = Plat_FloatTime();
 	currentStep.paused = 0;
+
+	// До первого пакета интерполировать нечего
+	m_bHaveSnapshots = false;
+	m_vPrevPos = m_vCurPos = GetAbsOrigin();
+	m_flPrevYaw = m_flCurYaw = GetAbsAngles().y;
+	m_flPrevRecvTime = m_flCurRecvTime = m_flLastUpdateTime;
+	// Значение до того, как измерен реальный интервал: середина между 25 и 50
+	// пакетами в секунду, то есть заведомо не хуже любого из них.
+	m_flInterpDelay = 0.03f;
+}
+
+void GhostOnlineEntity::ResetSnapshots(const Vector& pos, float yaw, float flNow) {
+	m_vPrevPos = m_vCurPos = pos;
+	m_flPrevYaw = m_flCurYaw = yaw;
+	m_flPrevRecvTime = m_flCurRecvTime = flNow;
+	m_bHaveSnapshots = true;
+}
+
+void GhostOnlineEntity::PushSnapshot(const Vector& pos, float yaw, float flNow) {
+	// Интервал измеряется по факту, а не берётся из настройки: у отправителя
+	// может быть другая частота, другой пинг и своя потеря пакетов.
+	// Сглаживание нужно, чтобы одна задержавшаяся посылка не растянула
+	// отставание для всех последующих.
+	const float flGap = flNow - m_flCurRecvTime;
+	if (flGap > 0.001f && flGap < 0.5f)
+		m_flInterpDelay = m_bHaveSnapshots ? (m_flInterpDelay * 0.8f + flGap * 0.2f) : flGap;
+
+	m_vPrevPos = m_vCurPos;
+	m_flPrevYaw = m_flCurYaw;
+	m_flPrevRecvTime = m_flCurRecvTime;
+
+	m_vCurPos = pos;
+	m_flCurYaw = yaw;
+	m_flCurRecvTime = flNow;
+	m_bHaveSnapshots = true;
 }
 
 void GhostOnlineEntity::CreateTrail(){
@@ -79,27 +114,33 @@ void GhostOnlineEntity::Think( void )
 	if (Q_strlen(m_gName) > 0) {
 		HandleGhost();
 
-		// Ease the origin toward the last reported position instead of using engine
-		// velocity. This converges and then holds perfectly still once the target
-		// stops changing (no standing/paused jitter), and it can never coast off on
-		// stale momentum when packets stop (there is no velocity to carry it away).
-		Vector target(currentStep.locX, currentStep.locY, currentStep.locZ);
-		Vector cur = GetAbsOrigin();
-		Vector delta = target - cur;
-		float dist = delta.Length();
-		if (dist > 0.05f) {
-			if (dist > 128.0f) {
-				// Too far to interpolate nicely - snap, and tell the client it's a
-				// teleport so it doesn't smear the model (and a first-person
-				// spectator's camera) across the gap for a frame.
-				IncrementInterpolationFrame();
-				SetAbsOrigin(target);
-			} else {
-				// Frame-rate independent ease-in toward the target.
-				float t = gpGlobals->frametime * 20.0f;
-				if (t > 1.0f) t = 1.0f;
-				SetAbsOrigin(cur + delta * t);
-			}
+		// Положение между двумя последними снимками, с отставанием ровно в один
+		// интервал пакетов. Скорость движка не используется вовсе: ненулевая
+		// скорость заставляет клиент экстраполировать призрак вбок, и когда
+		// бегущий игрок останавливается, устаревшая скорость успевает утащить
+		// призрак на кадр вперёд, а следующий пакет дёргает его назад.
+		if (m_bHaveSnapshots) {
+			const float flSpan = m_flCurRecvTime - m_flPrevRecvTime;
+
+			// Отставание не может быть больше самого промежутка: иначе точка
+			// отрисовки уехала бы раньше предыдущего снимка, то есть назад по
+			// уже показанному пути. Так же это само собой обрабатывает пакет,
+			// пришедший раньше обычного.
+			float flDelay = m_flInterpDelay;
+			if (flDelay > flSpan) flDelay = flSpan;
+
+			float t = 1.0f;
+			if (flSpan > 0.0001f)
+				t = (Plat_FloatTime() - flDelay - m_flPrevRecvTime) / flSpan;
+			if (t < 0.0f) t = 0.0f;
+			// Пакеты кончились - стоим на последнем известном месте, а не
+			// улетаем по инерции в предсказание.
+			if (t > 1.0f) t = 1.0f;
+
+			SetAbsOrigin(m_vPrevPos + (m_vCurPos - m_vPrevPos) * t);
+			// Поворот - по кратчайшей дуге, иначе на переходе через 180
+			// градусов призрак крутанулся бы в другую сторону на пол-оборота.
+			SetAbsAngles(QAngle(0, AngleNormalize(m_flPrevYaw + AngleNormalize(m_flCurYaw - m_flPrevYaw) * t), 0));
 		}
 		SetAbsVelocity(Vector(0, 0, 0));
 
@@ -185,15 +226,23 @@ void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	// locZ is the player's absolute origin (feet), so aim the model there directly.
 	Vector target(step.locX, step.locY, step.locZ);
 	float flError = (target - GetAbsOrigin()).Length();
+	const float flNow = m_flLastUpdateTime;
 
 	// Snap straight to the target when there's nothing to ease from (first packet,
 	// map change), when we're a teleport away, or when the sender is paused (pin it
-	// exactly). Otherwise Think() eases the origin toward the target every frame.
+	// exactly). Otherwise Think() walks the origin between the two snapshots.
 	if (!hadStep || !sameMap || flError > 128.0f || step.paused) {
 		// Teleport hint: don't let the client interpolate across the jump.
 		if (flError > 128.0f)
 			IncrementInterpolationFrame();
+		// Интерполировать через прыжок нечего: обе точки становятся новой.
+		ResetSnapshots(target, step.yaw, flNow);
 		SetAbsOrigin(target);
+		// Face the ghost the way the player was looking (yaw only; pitching the
+		// body would tilt the model).
+		SetAbsAngles(QAngle(0, step.yaw, 0));
+	} else {
+		PushSnapshot(target, step.yaw, flNow);
 	}
 	// IMPORTANT: the ghost is moved ONLY by repositioning its origin (in Think),
 	// never by engine velocity. A non-zero velocity makes the client extrapolate
@@ -201,8 +250,6 @@ void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	// the ghost off for a frame before the next packet yanks it back = jitter.
 	// Keeping velocity at zero removes that entirely.
 	SetAbsVelocity(Vector(0, 0, 0));
-	// Face the ghost the way the player was looking (yaw only; pitching the body would tilt the model).
-	SetAbsAngles(QAngle(0, step.yaw, 0));
 	// View pitch goes to the client separately for the first-person spectator camera.
 	SetGhostEyePitch(step.pitch);
 	// Eye height (duck state) - the spectator camera crouches with the sender.

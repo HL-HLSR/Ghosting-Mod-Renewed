@@ -38,7 +38,6 @@ public:
 
 	//The name of the ghost for the other person. The engine will search for this.
 	//this will never change.
-	char ghostNameHud[512];
 	char ghostName[512];
 
 	GhostUtils::GhostData ghostData;
@@ -46,6 +45,11 @@ public:
 	// Race state for this player (driven by the host's race status packets).
 	unsigned char raceStatus;   // 0 none, 1 READY, 2 LOADING, 3 IN RACE, 4 DONE
 	bool isRaceRunner;          // true = participating in the current race
+
+	// Имя призрака, за которым этот игрок наблюдает; пусто, когда не
+	// наблюдает. Приходит из пакета 13 и рассылается всем, поэтому каждый
+	// клиент знает, кто сейчас смотрит чужими глазами.
+	char spectating[32];
 
 private:
 	bool isStarted;

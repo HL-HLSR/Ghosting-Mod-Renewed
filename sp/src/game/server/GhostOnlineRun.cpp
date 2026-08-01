@@ -16,10 +16,14 @@ GhostOnlineRun::GhostOnlineRun(const char* name, GhostUtils::GhostData data) {
 	raceStatus = 0;
 	isRaceRunner = false;
 	Q_strcpy(ghostName, name);//reset the name
-	//TODO keep two names here, name for the hud and the name for comparison
-	Q_strcpy(ghostNameHud, "OL ");
-	Q_strcat(ghostNameHud, ghostName, 512);
-	GhostHud::hud()->AddGhost((size_t)this, ghostNameHud, "Unknown");
+	spectating[0] = 0;
+	// Имя уходит в HUD как есть. Раньше к нему приклеивался префикс "OL ",
+	// который игроку ничего не говорит, а сравнение с ним приходилось делать
+	// по вхождению подстроки - и это было отдельной ошибкой: строка сначала
+	// обрезалась до 32 байт вместе с префиксом, поэтому ник длиннее 28
+	// символов переставал совпадать сам с собой, и у такого игрока пропадали
+	// и колонка статуса гонки, и подпись наблюдения.
+	GhostHud::hud()->AddGhost((size_t)this, ghostName, "Unknown");
 	isStarted = false;
 	ent = NULL;
 }
