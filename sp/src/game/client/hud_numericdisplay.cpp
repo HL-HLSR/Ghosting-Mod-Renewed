@@ -11,6 +11,7 @@
 
 #include <Color.h>
 #include <KeyValues.h>
+#include <vgui/IScheme.h>
 #include <vgui/ISurface.h>
 #include <vgui/ISystem.h>
 #include <vgui/IVGui.h>
@@ -19,6 +20,16 @@
 #include "tier0/memdbgon.h"
 
 using namespace vgui;
+
+// Шрифт подписей HUD: ЖИЗНЬ, КОСТЮМ, ПАТР.
+//
+// Имя задаётся здесь, а не только строкой "TextFont" в HudLayout.res. Путь
+// через .res молча откатывается на Default, если блок панели не совпал по
+// имени поля или по платформенному условию, и снаружи это никак не видно:
+// подпись просто рисуется обычным начертанием вместо жирного.
+//
+// Сам шрифт описан в resource/ClientScheme.res.
+static const char* const GH_HUD_LABEL_FONT = "HudLabelBold";
 
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
@@ -43,6 +54,23 @@ CHudNumericDisplay::CHudNumericDisplay(vgui::Panel *parent, const char *name) : 
 void CHudNumericDisplay::Reset()
 {
 	m_flBlur = 0.0f;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Заставляет подпись рисоваться выбранным шрифтом схемы.
+//
+// Порядок важен: базовый класс сначала раскладывает значения из HudLayout.res,
+// и только после этого имеет смысл перекрывать шрифт. Если имени нет в
+// ClientScheme.res, GetFont вернёт INVALID_FONT — тогда ничего не трогаем и
+// остаёмся на том, что дал .res, вместо пустой подписи.
+//-----------------------------------------------------------------------------
+void CHudNumericDisplay::ApplySchemeSettings(vgui::IScheme *pScheme)
+{
+	BaseClass::ApplySchemeSettings(pScheme);
+
+	vgui::HFont hFont = pScheme->GetFont(GH_HUD_LABEL_FONT, IsProportional());
+	if (hFont != vgui::INVALID_FONT)
+		m_hTextFont = hFont;
 }
 
 //-----------------------------------------------------------------------------

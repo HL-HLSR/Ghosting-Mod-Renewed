@@ -38,6 +38,7 @@ public:
 
 protected:
 	// vgui overrides
+	virtual void ApplySchemeSettings( vgui::IScheme *pScheme );
 	virtual void Paint();
 	virtual void PaintLabel();
 
