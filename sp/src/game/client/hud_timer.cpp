@@ -26,66 +26,6 @@ static ConVar bla_timer("gh_timer", "1",
 static ConVar timer_mode("gh_timer_mode", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE | FCVAR_REPLICATED,
 	"Set what type of timer you want.\n0 = Generic Timer (no splits)\n1 = Splits by Chapter\n2 = Splits by Level");
 
-// Позиция таймера, как в BunnymodXT: якорь долей экрана плюс смещение в
-// пикселях. Якорь 0 0 — левый верх, 1 1 — правый низ, 0.5 0 — центр сверху.
-// Плашка при этом прижимается к краю, а не уезжает за него: доля считается от
-// свободного места (ширина экрана минус ширина плашки).
-//
-// Значение по умолчанию "-1 -1" означает «якорь выключен, позиция берётся из
-// HudLayout.res». Так у тех, кто эти команды не трогал, ничего не сдвинется.
-static ConVar timer_anchor("gh_timer_anchor", "-1 -1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
-	"Timer position as a fraction of the screen: \"x y\".\n"
-	"0 0 = top left, 1 1 = bottom right, 0.5 0 = top center.\n"
-	"\"-1 -1\" keeps the position from HudLayout.res.");
-
-static ConVar timer_offset("gh_timer_offset", "0 0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
-	"Pixel offset from gh_timer_anchor: \"x y\". Ignored while the anchor is \"-1 -1\".");
-
-// Сброс позиции одной командой.
-//
-// Revert() возвращает конвару его собственное значение по умолчанию, поэтому
-// умолчания не продублированы здесь строками: поменяется объявление выше —
-// команда поедет за ним сама.
-CON_COMMAND(gh_timer_pos_reset, "Reset gh_timer_anchor and gh_timer_offset back to the position from HudLayout.res.")
-{
-	timer_anchor.Revert();
-	timer_offset.Revert();
-
-	Msg("gh_timer: position reset (gh_timer_anchor \"%s\", gh_timer_offset \"%s\")\n",
-		timer_anchor.GetString(), timer_offset.GetString());
-}
-
-// Разбор пары чисел из строки конвара: "0.5 1", "0.5,1", "  0.5   1  ".
-//
-// Свой разбор, а не sscanf: он у MSVC тянет за собой предупреждение о
-// небезопасной функции, а sscanf_s ломает сборку не-Windows конфигураций.
-// Возвращает false на мусоре, и тогда вызывающий просто ничего не двигает.
-static bool GhParseTwoFloats(const char* pszValue, float& x, float& y)
-{
-	if (!pszValue)
-		return false;
-
-	const char* p = pszValue;
-	while (*p == ' ' || *p == '\t')
-		++p;
-
-	char* pEnd = NULL;
-	x = (float)strtod(p, &pEnd);
-	if (pEnd == p)
-		return false;
-
-	p = pEnd;
-	while (*p == ' ' || *p == '\t' || *p == ',')
-		++p;
-
-	const char* pSecond = p;
-	y = (float)strtod(p, &pEnd);
-	if (pEnd == pSecond)
-		return false;
-
-	return true;
-}
-
 class CHudTimer : public CHudElement, public Panel
 {
 	DECLARE_CLASS_SIMPLE(CHudTimer, Panel);
@@ -183,13 +123,6 @@ public:
 	virtual void Paint();
 
 private:
-	// Двигает панель по gh_timer_anchor и gh_timer_offset.
-	//
-	// Координаты content* — панельные: содержимое рисуется со сдвигом внутри
-	// панели, а якорь должен приводить в заданную точку экрана именно видимую
-	// плашку, а не невидимый угол панели.
-	void ApplyPositionConVars(int contentX, int contentY, int contentW, int contentH);
-
 	int initialTall;
 	vgui::HFont m_hTimerFont;	// proportional -> same relative size on 1080p/1440p/4K
 	float m_flSecondsRecord;
@@ -209,11 +142,6 @@ private:
 	vgui::HFont m_hMirrorFont;
 	int m_nLabelReserve;	// высота полосы под подпись, резервируется всегда
 	int m_nLabelPadY;
-	// Позиция, которую дал HudLayout.res. Запоминается на каждом применении
-	// схемы, до того как якорь успел что-либо сдвинуть, и по ней таймер
-	// возвращается на место, когда якорь выключают.
-	int m_nLayoutPosX;
-	int m_nLayoutPosY;
 	wchar_t m_pwCurrentTime[BUFSIZE];
 	char m_pszString[BUFSIZE];
 	CUtlMap<const char*, float> map;
@@ -268,8 +196,6 @@ void CHudTimer::Init()
 	m_bTimeAdvancing = false;
 	m_bMirroringLiveSplit = false;
 	m_dTimeRecvStamp = 0.0;
-	m_nLayoutPosX = 0;
-	m_nLayoutPosY = 0;
 	//Reset();
 }
 
@@ -316,12 +242,6 @@ void CHudTimer::ApplySchemeSettings(vgui::IScheme* pScheme)
 	int need = m_nLabelReserve + (int)text_ypos + surface()->GetFontTall(m_hTimerFont) * 2;
 	if (tall < need || wide < 320)
 		SetBounds(x, y, wide < 320 ? 320 : wide, need);
-
-	// Сюда мы попадаем сразу после того, как базовый класс разложил xpos/ypos
-	// из HudLayout.res, и до первого кадра, в котором якорь может подвинуть
-	// панель. Значит здесь и только здесь позиция ещё «родная».
-	m_nLayoutPosX = x;
-	m_nLayoutPosY = y;
 }
 
 void CHudTimer::Reset()
@@ -450,13 +370,6 @@ void CHudTimer::Paint(void)
 	int boxW = tw + padX * 2;
 	int boxH = th + padY * 2;
 
-	// Габариты видимой части. От них считается gh_timer_anchor: якорь обязан
-	// приводить к краю экрана саму плашку, а не панель, которая заметно шире.
-	int contentX = x0;
-	int contentY = y0;
-	int contentW = boxW;
-	int contentH = boxH;
-
 	// Подпись источника. Рисуется только когда время действительно пришло из
 	// LiveSplit, то есть при gh_timer_mirror 1 и живом соединении. При
 	// gh_timer_mirror 0 сервер всегда шлёт 0, и подписи нет.
@@ -472,21 +385,13 @@ void CHudTimer::Paint(void)
 		int labelBoxH = lh + m_nLabelPadY * 2;
 		int labelBoxY = y0 - labelBoxH - 2;
 		if (labelBoxY < 0) labelBoxY = 0;
-		int labelBoxW = lw + labelPadX * 2;
 
-		DrawBox(x0, labelBoxY, labelBoxW, labelBoxH, Color(0, 0, 0, 170), 1.0f);
+		DrawBox(x0, labelBoxY, lw + labelPadX * 2, labelBoxH, Color(0, 0, 0, 170), 1.0f);
 
 		surface()->DrawSetTextFont(small);
 		surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
 		surface()->DrawSetTextPos(x0 + labelPadX, labelBoxY + m_nLabelPadY);
 		surface()->DrawPrintText(pwMirrorLabel, wcslen(pwMirrorLabel));
-
-		// Подпись стоит над плашкой, значит видимый прямоугольник начинается
-		// с неё и захватывает промежуток между ними.
-		contentY = labelBoxY;
-		contentH = (y0 + boxH) - labelBoxY;
-		if (labelBoxW > contentW)
-			contentW = labelBoxW;
 	}
 
 	DrawBox(x0, y0, boxW, boxH, Color(0, 0, 0, 170), 1.0f);
@@ -495,46 +400,4 @@ void CHudTimer::Paint(void)
 	surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
 	surface()->DrawSetTextPos(text_xpos, y0 + padY);
 	surface()->DrawPrintText(m_pwCurrentTime, wcslen(m_pwCurrentTime));
-
-	// Позиция применяется здесь, а не в ApplySchemeSettings: размер плашки
-	// зависит от текста и от того, показана ли подпись LiveSplit, а знать это
-	// заранее нельзя. Новая позиция вступает в силу со следующего кадра, на
-	// глаз это незаметно.
-	ApplyPositionConVars(contentX, contentY, contentW, contentH);
-}
-
-void CHudTimer::ApplyPositionConVars(int contentX, int contentY, int contentW, int contentH)
-{
-	// Якорь выключен или в конваре мусор: возвращаем панель туда, где её
-	// поставил HudLayout.res. Именно это делает gh_timer_pos_reset рабочей
-	// командой: без возврата таймер так и остался бы там, куда его увёл
-	// последний якорь.
-	float ax = -1.0f, ay = -1.0f;
-	if (!GhParseTwoFloats(timer_anchor.GetString(), ax, ay) || ax < 0.0f || ay < 0.0f)
-	{
-		SetPos(m_nLayoutPosX, m_nLayoutPosY);
-		return;
-	}
-
-	ax = clamp(ax, 0.0f, 1.0f);
-	ay = clamp(ay, 0.0f, 1.0f);
-
-	float ox = 0.0f, oy = 0.0f;
-	if (!GhParseTwoFloats(timer_offset.GetString(), ox, oy))
-	{
-		ox = 0.0f;
-		oy = 0.0f;
-	}
-
-	const int screenW = ScreenWidth();
-	const int screenH = ScreenHeight();
-
-	// Доля считается от свободного места, а не от всего экрана: поэтому при
-	// якоре 1 1 правый нижний угол плашки садится на угол экрана, а не за него.
-	int wantX = (int)(ax * (float)(screenW - contentW) + ox);
-	int wantY = (int)(ay * (float)(screenH - contentH) + oy);
-
-	// contentX и contentY — это сдвиг содержимого внутри панели, поэтому саму
-	// панель надо поставить на столько же левее и выше.
-	SetPos(wantX - contentX, wantY - contentY);
 }
