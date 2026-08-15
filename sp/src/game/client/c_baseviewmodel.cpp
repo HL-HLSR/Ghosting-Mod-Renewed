@@ -32,8 +32,16 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#ifdef CSTRIKE_DLL
-	ConVar cl_righthand( "cl_righthand", "1", FCVAR_ARCHIVE, "Use right-handed view models." );
+#if defined( CSTRIKE_DLL ) || defined( HL2_CLIENT_DLL )
+	// gh: opened up to HL2. Everything the flip needs was already here and
+	// already unconditional - the matrix mirror in ApplyBoneMatrixTransform and
+	// the winding-order flip in InternalDrawModel. Only the cvar and the test
+	// below sat behind the Counter-Strike define, so the mod is not adding a
+	// feature so much as removing an #ifdef.
+	//
+	// The name is Valve's own, deliberately: a line copied out of any CS guide
+	// works here unchanged, the same reasoning as viewmodel_offset_x/y/z.
+	ConVar cl_righthand( "cl_righthand", "1", FCVAR_ARCHIVE, "Use right-handed view models. 0 puts the weapon in the left hand." );
 #endif
 
 #ifdef TF_CLIENT_DLL
@@ -202,6 +210,16 @@ inline bool C_BaseViewModel::ShouldFlipViewModel()
 		const FileWeaponInfo_t *pInfo = &pWeapon->GetWpnData();
 		return pInfo->m_bAllowFlipping && pInfo->m_bBuiltRightHanded != cl_righthand.GetBool();
 	}
+#elif defined( HL2_CLIENT_DLL )
+	// No per-weapon data to consult, and none needed: every Half-Life 2 view
+	// model is built right-handed, so the answer is the cvar itself. Counter-
+	// Strike carries m_bBuiltRightHanded and m_bAllowFlipping because its
+	// weapons disagree with each other - HL2's do not.
+	//
+	// Not gated on a weapon pointer either. Between two weapons m_hWeapon is
+	// briefly empty, and returning false there would un-mirror the model for
+	// those frames, which reads as the gun jumping across the screen.
+	return !cl_righthand.GetBool();
 #endif
 
 #ifdef TF_CLIENT_DLL
