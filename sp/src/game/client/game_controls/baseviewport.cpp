@@ -294,8 +294,8 @@ IViewPortPanel* CBaseViewport::CreatePanelByName(const char *szPanelName)
 	{
 		newpanel = new CCommentaryModelViewer( this );
 	}
-	
-	return newpanel; 
+
+	return newpanel;
 }
 
 

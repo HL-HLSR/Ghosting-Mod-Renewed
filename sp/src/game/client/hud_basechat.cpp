@@ -7,6 +7,7 @@
 
 #include "cbase.h"
 #include "hud_basechat.h"
+#include "gh_emotes.h"
 
 #include <vgui/IScheme.h>
 #include <vgui/IVGui.h>
@@ -24,6 +25,7 @@
 #include "vgui/IInput.h"
 #include "vgui/ILocalize.h"
 #include "multiplay_gamerules.h"
+#include "tier1/utlstring.h"
 
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -46,6 +48,9 @@ Color g_ColorDarkGreen( 64, 255, 64, 255 );
 Color g_ColorYellow( 255, 178, 0, 255 );
 Color g_ColorGrey( 204, 204, 204, 255 );
 
+// gh: определено ниже, рядом со своими переменными; объявлено здесь, потому что
+// звонят из мест, стоящих раньше них.
+static void GhChat_PlayMessageSound( int nSource );
 
 // removes all color markup characters, so Msg can deal with the string properly
 // returns a pointer to str
@@ -208,6 +213,13 @@ CBaseHudChatLine::CBaseHudChatLine( vgui::Panel *parent, const char *panelName )
 	m_flStartTime = 0.0f;
 	m_iNameLength	= 0;
 	m_text = NULL;
+	m_nGhFadeAlpha = 255;
+	// Взводится безусловно перед каждой отрисовкой, но обнуляется и здесь: ровно
+	// тот же довод, что и у TextRange::nCode - мусор из стека, прочитанный как
+	// номер значка, поставил бы картинку на чужую строку.
+	m_nLineBadge[0] = 0;
+	m_nLineBadge[1] = 0;
+	m_nLineSource = GH_CHAT_SOURCE_LOCAL;
 
 	SetPaintBackgroundEnabled( true );
 	
@@ -247,6 +259,9 @@ void CBaseHudChatLine::ApplySchemeSettings(vgui::IScheme *pScheme)
 }
 
 
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
 void CBaseHudChatLine::PerformFadeout( void )
 {
 	// Flash + Extra bright when new
@@ -594,6 +609,15 @@ void CHudChatHistory::ApplySchemeSettings( vgui::IScheme *pScheme )
 
 	SetFont( pScheme->GetFont( "ChatFont" ) );
 	SetAlpha( 255 );
+
+	// gh: новое приходит снизу, старое уползает вверх - как в любом чате.
+	// Стандартный RichText кладёт первую строку наверх, и открытый чат выглядел
+	// листом бумаги с одной строчкой в углу и пустотой под ней.
+	SetBottomAligned( true );
+
+	// gh: колесо крутит историю и тогда, когда полоса прокрутки спрятана -
+	// минимальный вид её не показывает, но листать назад всё равно нужно.
+	SetScrollWithoutBar( true );
 }
 
 int CBaseHudChat::m_nLineCounter = 1;
@@ -612,6 +636,11 @@ CBaseHudChat::CBaseHudChat( const char *pElementName )
 	g_pVGuiLocalize->AddFile( "resource/chat_%language%.txt" );
 
 	m_nMessageMode = 0;
+	m_bLineSound = false;
+	m_nLineBadge[0] = 0;
+	m_nLineBadge[1] = 0;
+	m_nLineSource = GH_CHAT_SOURCE_LOCAL;
+	m_bMinimalMode = false;
 
 	vgui::ivgui()->AddTickSignal( GetVPanel() );
 
@@ -778,8 +807,8 @@ void CBaseHudChat::MsgFunc_SayText( bf_read &msg )
 		Printf( CHAT_FILTER_NONE, "%s", hudtextmessage->LookupString( szString ) );
 	}
 
-	CLocalPlayerFilter filter;
-	C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "HudChat.Message" );
+	// Строка самого движка: источник для звука - игра.
+	GhChat_PlayMessageSound( GH_CHAT_SOURCE_LOCAL );
 
 	Msg( "%s", szString );
 }
@@ -836,8 +865,7 @@ void CBaseHudChat::MsgFunc_SayText2( bf_read &msg )
 
 		Msg( "%s\n", RemoveColorMarkup(ansiString) );
 
-		CLocalPlayerFilter filter;
-		C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "HudChat.Message" );
+		GhChat_PlayMessageSound( GH_CHAT_SOURCE_LOCAL );
 	}
 	else
 	{
@@ -1046,6 +1074,10 @@ int CBaseHudChat::GetChatInputOffset( void )
 void CBaseHudChat::OnTick( void )
 {
 #ifndef _XBOX
+	// The hold queue pump. Without it the last line of a burst would hang until
+	// somebody else happened to type something.
+	GhPumpHeldChat( false );
+
 	m_nVisibleHeight = 0;
 
 	CBaseHudChatLine *line = m_ChatLine;
@@ -1156,10 +1188,47 @@ void CBaseHudChat::Printf( int iFilter, const char *fmt, ... )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+// Минималистичный вид: при наборе видна только строка ввода.
+//
+// Архивная намеренно, и это не противоречит правилу про архивные переменные:
+// то правило про ПОУМОЛЧАНИЮ, которые потом меняются в коде и не доезжают до
+// старых игроков. Здесь хранится собственный выбор человека, и он обязан
+// пережить перезапуск.
+ConVar gh_chat_minimal( "gh_chat_minimal", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Open the chat as a single input line: no frame, no filters button. 0 is the old full-panel chat." );
+
+// Звук входящего сообщения (server/talk.wav через HudChat.Message).
+//
+// Две переменные, а не одна, и разделение не косметическое: сообщение в игре -
+// это событие забега, его хочется слышать, а людный канал Twitch звенит по
+// нескольку раз в секунду, и бежать под это невозможно. Общая громкость тут не
+// помощник: глушить весь звук игры ради чужого чата - не размен.
+ConVar gh_chat_sound( "gh_chat_sound", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Play a sound for chat from the game itself - players and the ghost server. 0 is silent." );
+
+ConVar gh_chat_sound_stream( "gh_chat_sound_stream", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Play a sound for chat relayed from Twitch and YouTube. 0 is silent, and 0 is the default: a busy channel would ring several times a second." );
+
+// Один вход для всех мест, где чат звенел: иначе следующая правка починит
+// часть из них и оставит остальные звенеть.
+static void GhChat_PlayMessageSound( int nSource )
+{
+	const bool bStream = ( nSource == GH_CHAT_SOURCE_TWITCH || nSource == GH_CHAT_SOURCE_YOUTUBE );
+	if ( !( bStream ? gh_chat_sound_stream.GetBool() : gh_chat_sound.GetBool() ) )
+		return;
+
+	CLocalPlayerFilter filter;
+	C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "HudChat.Message" );
+}
+
 void CBaseHudChat::StartMessageMode( int iMessageModeType )
 {
 #ifndef _XBOX
 	m_nMessageMode = iMessageModeType;
+
+	// Решается ОДИН раз, на открытии, и запоминается: переключение переменной
+	// посреди набора не должно наполовину разобрать открытую панель.
+	m_bMinimalMode = gh_chat_minimal.GetBool();
 
 	m_pChatInput->ClearEntry();
 
@@ -1180,7 +1249,7 @@ void CBaseHudChat::StartMessageMode( int iMessageModeType )
 		}
 	}
 	
-	if ( GetChatHistory() )
+	if ( GetChatHistory() && !m_bMinimalMode )
 	{
 		GetChatHistory()->SetMouseInputEnabled( true );
 		GetChatHistory()->SetKeyBoardInputEnabled( false );
@@ -1189,6 +1258,29 @@ void CBaseHudChat::StartMessageMode( int iMessageModeType )
 		GetChatHistory()->SetPaintBorderEnabled( true );
 		GetChatHistory()->SetVisible( true );
 	}
+	else if ( GetChatHistory() )
+	{
+		// Минимальный вид: панель НЕ прячется. Она же и есть лента сообщений
+		// над игрой - при закрытом чате видно именно её, просто с угасанием и
+		// без рамки. Спрятать её значит убрать весь чат целиком.
+		//
+		// Что включается: мышь, чтобы до истории доходило колесо, и снятие
+		// угасания, чтобы пролистанное назад было видно - иначе прокрутка
+		// показывала бы пустоту там, где строки уже погасли.
+		//
+		// Что НЕ включается: полоса прокрутки, рамка и фон. Крутить это не
+		// мешает - см. SetScrollWithoutBar.
+		GetChatHistory()->SetMouseInputEnabled( true );
+		GetChatHistory()->SetKeyBoardInputEnabled( false );
+		GetChatHistory()->ResetAllFades( true );
+		GetChatHistory()->SetVisible( true );
+	}
+
+	// Рамка и кнопка фильтров - часть большой панели, а не строки ввода.
+	if ( m_pFiltersButton )
+		m_pFiltersButton->SetVisible( !m_bMinimalMode );
+	SetPaintBackgroundEnabled( !m_bMinimalMode );
+	SetPaintBorderEnabled( !m_bMinimalMode );
 
 	vgui::SETUP_PANEL( this );
 	SetKeyBoardInputEnabled( true );
@@ -1200,8 +1292,13 @@ void CBaseHudChat::StartMessageMode( int iMessageModeType )
 	m_pChatInput->SetMouseInputEnabled( true );
 
 	//Place the mouse cursor near the text so people notice it.
+	// В минимальном виде - у строки ввода: середина невидимой истории увела бы
+	// курсор в пустоту посреди экрана.
 	int x, y, w, h;
-	GetChatHistory()->GetBounds( x, y, w, h );
+	if ( m_bMinimalMode )
+		m_pChatInput->GetBounds( x, y, w, h );
+	else
+		GetChatHistory()->GetBounds( x, y, w, h );
 	vgui::input()->SetCursorPos( x + ( w/2), y + (h/2) );
 
 	m_flHistoryFadeTime = gpGlobals->curtime + CHAT_HISTORY_FADE_TIME;
@@ -1237,6 +1334,14 @@ void CBaseHudChat::StopMessageMode( void )
 
 	//Clear the entry since we wont need it anymore.
 	m_pChatInput->ClearEntry();
+
+	// Рамка и кнопка ЗДЕСЬ НЕ ВОЗВРАЩАЮТСЯ, и это не забывчивость.
+	//
+	// Панель после закрытия ещё секунду угасает, и включённая обратно рамка
+	// была видна всё это время - при отправке на Enter старый интерфейс
+	// мелькал поверх игры. Вид задаётся на ОТКРЫТИИ, по обе стороны, так что
+	// выключение переменной подхватится следующим открытием и ничего не
+	// остаётся разобранным.
 
 	//hide filter panel
 	m_pFilterPanel->SetVisible( false );
@@ -1415,6 +1520,7 @@ void CBaseHudChatLine::InsertAndColorizeText( wchar_t *buf, int clientIndex )
 					range.start = nBytesIn + 1;
 					range.color = pChat->GetTextColorForClient( (TextColor)(*txt), clientIndex );
 					range.end = lineLen;
+					range.nCode = *txt;		// gh: what opened this range
 					bFoundColorCode = true;
 				}
 				++txt;
@@ -1427,6 +1533,7 @@ void CBaseHudChatLine::InsertAndColorizeText( wchar_t *buf, int clientIndex )
 					range.start = nBytesIn + nCodeBytes + 1;
 					range.end = lineLen;
 					range.preserveAlpha = bReadAlpha;
+					range.nCode = *txt;		// gh: what opened this range
 					++txt;
 
 					if ( range.end > range.start )
@@ -1517,10 +1624,59 @@ void CBaseHudChatLine::InsertAndColorizeText( wchar_t *buf, int clientIndex )
 }
 
 //-----------------------------------------------------------------------------
+// gh: the role badge picture, drawn immediately before the nick.
+//
+// Height scale 1.0, explicitly: the badge belongs at text size, and following
+// gh_chat_emote_scale instead would make it twice the height of the name it
+// labels - and, worse, would raise every row in the whole control, including
+// for a player who has emotes switched off entirely.
+//
+// A failure here inserts NOTHING - not the picture, and not the space after it.
+// GhBadges_Get can legitimately start failing between the moment the line was
+// armed and the moment it is drawn, and a lone space or an orphaned image
+// marker would be a visible artefact with no explanation.
+//-----------------------------------------------------------------------------
+void CBaseHudChatLine::GhInsertLineBadge( vgui::RichText *panel )
+{
+	if ( !panel )
+		return;
+
+	// Left to right, in the order the arming side put them: rank first, then
+	// standing. A slot that is empty, or whose picture has not arrived, is
+	// skipped whole - including its trailing space - so a missing badge costs
+	// nothing visible rather than leaving a gap.
+	for ( int i = 0; i < GH_CHAT_LINE_BADGES_MAX; i++ )
+	{
+		if ( !m_nLineBadge[i] )
+			continue;
+
+		int nTex = 0, nW = 0, nT = 0;
+		float flMaxS = 1.0f, flMaxT = 1.0f;
+		if ( !GhBadges_Get( m_nLineBadge[i], &nTex, &nW, &nT, &flMaxS, &flMaxT ) )
+		{
+			// One line of console instead of a day of static tracing. A badge
+			// armed but with no picture behind it is INDISTINGUISHABLE from a
+			// badge that was never armed, and that is exactly how a dropped
+			// slot managed to look like a broken chat platform.
+			if ( gh_emote_debug.GetBool() )
+				DevMsg( "gh: badge slot %d armed but has no picture.\n", m_nLineBadge[i] );
+			continue;
+		}
+
+		panel->InsertImage( nTex, nW, nT, flMaxS, flMaxT, 1 /*frames*/, 0 /*frameMs*/, 1.0f /*height scale*/ );
+		panel->InsertString( L" " );
+	}
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Inserts colored text into the RichText control at the given alpha
 //-----------------------------------------------------------------------------
 void CBaseHudChatLine::Colorize( int alpha )
 {
+	// gh: captured for our own Paint - see hud_basechat.h. The RichText buffer
+	// built below still carries it for the stock path and for the history.
+	m_nGhFadeAlpha = alpha;
+
 	// clear out text
 	SetText( "" );
 
@@ -1529,6 +1685,56 @@ void CBaseHudChatLine::Colorize( int alpha )
 	if ( pChat && pChat->GetChatHistory() )
 	{	
 		pChat->GetChatHistory()->InsertString( "\n" );
+	}
+
+	// gh: emote names must never be looked for in the speaker's name. A chatter
+	// called "Ghost" collides with the emote "Ghost", and the nickname silently
+	// turns into a picture. Everything up to the first ": " is the name - the one
+	// separator every chat line here is built with, whatever the colour markup.
+	// Located once for the whole line, because a range may straddle it.
+	const wchar_t *pwColon = m_text ? wcsstr( m_text, L": " ) : NULL;
+	const int nBodyStart = pwColon ? (int)( pwColon - m_text ) + 2 : 0;
+
+	// gh: where the role badge goes - immediately in front of the nick, the way
+	// Twitch itself places it.
+	//
+	// The anchor is FOUND rather than assumed: the first range opened by
+	// COLOR_CUSTOM that starts before the body. The "before the body" test is
+	// what keeps the nickname rule above mechanically true instead of true by
+	// construction - no line, however malformed, can put the picture inside the
+	// region the emote pass reads.
+	//
+	// Note what is NOT touched: nBodyStart, the nSkip clamp below, and
+	// GhChat_EmoteBody all stay exactly as they were. A badge is not a word and
+	// never enters the text, so the two enforcement points still agree - and the
+	// pre-name region is provably out of the tokenizer's reach anyway, since
+	// nSkip clamps every range lying before the body to len-1 and that character
+	// was already NUL'd.
+	//
+	// The obvious alternative - putting the badge AFTER "nick: ", which needs no
+	// engine work at all - was rejected on placement alone. It is recorded here
+	// so it is not rediscovered as an oversight.
+	int nBadgeRange = -1;
+	if ( m_nLineBadge[0] || m_nLineBadge[1] )
+	{
+		for ( int i = 0; i < m_textRanges.Count(); i++ )
+		{
+			// COLOR_PLAYERNAME as well as COLOR_CUSTOM: a YouTube line colours
+			// its nick with the former, and without this its badges would find
+			// no anchor and be dropped.
+			if ( ( m_textRanges[i].nCode == COLOR_CUSTOM || m_textRanges[i].nCode == COLOR_PLAYERNAME ) &&
+				 m_textRanges[i].start < nBodyStart )
+			{
+				nBadgeRange = i;
+				break;
+			}
+		}
+		if ( nBadgeRange < 0 )
+		{
+			// Armed but unanchorable: the line was built some other way. Drop the
+			// badge rather than guess at an offset.
+			DevWarning( "gh: badge armed but no COLOR_CUSTOM/COLOR_PLAYERNAME range before the body.\n" );
+		}
 	}
 
 	wchar_t wText[4096];
@@ -1547,15 +1753,47 @@ void CBaseHudChatLine::Colorize( int alpha )
 				color[3] = alpha;
 			}
 
+			// How much of THIS range still belongs to the name. Usually all or
+			// nothing, because the name is its own colour range - but a line with
+			// no markup arrives as a single range covering everything, and then
+			// the split has to happen here or emotes would be dead for the whole
+			// line.
+			int nSkip = nBodyStart - m_textRanges[i].start;
+			if ( nSkip < 0 )
+				nSkip = 0;
+			if ( nSkip > len - 1 )
+				nSkip = len - 1;
+
+			const wchar_t wSaved = wText[nSkip];
+
 			InsertColorChange( color );
-			InsertString( wText );
+			if ( i == nBadgeRange )
+				GhInsertLineBadge( this );
+			if ( nSkip > 0 )
+			{
+				wText[nSkip] = 0;
+				InsertString( wText );
+				wText[nSkip] = wSaved;
+			}
+			// gh: registered names become inline images. This overlay line is never
+			// made visible in this mod and carries a different font, so it must not
+			// be the one that asks the launcher for artwork - see gh_emotes.h.
+			GhEmotes_InsertText( this, wText + nSkip, m_nLineSource, false );
 
 			CBaseHudChat *pChat = dynamic_cast<CBaseHudChat*>(GetParent() );
 
 			if ( pChat && pChat->GetChatHistory() )
-			{	
+			{
 				pChat->GetChatHistory()->InsertColorChange( color );
-				pChat->GetChatHistory()->InsertString( wText );
+				if ( i == nBadgeRange )
+					GhInsertLineBadge( pChat->GetChatHistory() );
+				if ( nSkip > 0 )
+				{
+					wText[nSkip] = 0;
+					pChat->GetChatHistory()->InsertString( wText );
+					wText[nSkip] = wSaved;
+				}
+				GhEmotes_InsertText( pChat->GetChatHistory(), wText + nSkip, m_nLineSource );	// gh: same, for the visible history
 				pChat->GetChatHistory()->InsertFade( hud_saytext_time.GetFloat(), CHAT_HISTORY_IDLE_FADE_TIME );
 
 				if ( i == m_textRanges.Count()-1 )
@@ -1566,6 +1804,11 @@ void CBaseHudChatLine::Colorize( int alpha )
 
 		}
 	}
+
+	// One Colorize per line is the normal case, but the fade re-runs it. Cleared
+	// so a second pass cannot insert the pictures twice.
+	m_nLineBadge[0] = 0;
+	m_nLineBadge[1] = 0;
 
 	InvalidateLayout( true );
 }
@@ -1690,6 +1933,9 @@ void CBaseHudChat::LevelInit( const char *newmap )
 
 void CBaseHudChat::LevelShutdown( void )
 {
+	// Nothing may outlive the level it belongs to: a held line released after a
+	// map change would land with a fade deadline from the previous one.
+	GhPumpHeldChat( true );
 	Clear();
 }
 
@@ -1698,57 +1944,66 @@ void CBaseHudChat::LevelShutdown( void )
 // Input  : *fmt - 
 //			... - 
 //-----------------------------------------------------------------------------
-void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, ... )
+//-----------------------------------------------------------------------------
+// gh: the hold queue.
+//
+// A word only becomes a picture once the launcher has answered for it, and that
+// answer used to be asked for from inside Colorize - while the line was being
+// DRAWN - so it could only ever arrive too late for the line that triggered it.
+// The line is held here instead: the words go out first, the line waits briefly,
+// and only then is it drawn.
+//
+// EVERY line enters this queue, held or not, and it releases from the HEAD only.
+// That is the whole no-reorder guarantee. A line with nothing outstanding and an
+// empty queue in front of it is released inside the same ChatPrintf call, so the
+// ordinary case is timed exactly as it is today.
+//
+// The deadline is Plat_FloatTime and never gpGlobals->curtime: curtime freezes
+// while the game is paused - this mod pauses the server itself - and jumps when
+// a save is loaded, and either one turns "bounded" into "the chat was eaten".
+//-----------------------------------------------------------------------------
+#define GH_CHAT_HOLD_MAX 32
+
+struct GhHeldLine_t
 {
-	va_list marker;
-	char msg[4096];
+	CUtlString	sText;			// already formatted, already filtered
+	CUtlString	sBody;			// the same line with markup and speaker name gone
+	int			nPlayerIndex;
+	Color		colCustom;		// m_ColorCustom is resolved late, at Colorize time
+	bool		bSound;
+	int			nBadge[GH_CHAT_LINE_BADGES_MAX];	// GH_CHAT_BADGE_*, decided when the line arrived
+	int			nSource;		// GH_CHAT_SOURCE_*: какой словарь эмоутов действует
+	bool		bHeld;
+	double		dDeadline;		// Plat_FloatTime, never curtime
+};
 
-	va_start(marker, fmt);
-	Q_vsnprintf(msg, sizeof( msg), fmt, marker);
-	va_end(marker);
+static CUtlVector< GhHeldLine_t > s_GhHeld;
 
-	// Strip any trailing '\n'
-	if ( strlen( msg ) > 0 && msg[ strlen( msg )-1 ] == '\n' )
-	{
-		msg[ strlen( msg ) - 1 ] = 0;
-	}
+//-----------------------------------------------------------------------------
+// The words of a line as the emote pass will see them. Colour markup is not part
+// of any word, and everything up to the first ": " is the speaker name, which
+// Colorize deliberately keeps out of the emote lookup - a chatter called "Ghost"
+// must not turn into the emote "Ghost".
+//-----------------------------------------------------------------------------
+static const char *GhChat_EmoteBody( const char *pmsg, char *pScratch, int nScratchSize )
+{
+	Q_strncpy( pScratch, pmsg, nScratchSize );
+	RemoveColorMarkup( pScratch );
 
-	// Strip leading \n characters ( or notify/color signifiers ) for empty string check
-	char *pmsg = msg;
-	while ( *pmsg && ( *pmsg == '\n' || ( *pmsg > 0 && *pmsg < COLOR_MAX ) ) )
-	{
-		pmsg++;
-	}
+	const char *pColon = Q_strstr( pScratch, ": " );
+	return pColon ? ( pColon + 2 ) : pScratch;
+}
 
-	if ( !*pmsg )
-		return;
-
-	// Now strip just newlines, since we want the color info for printing
-	pmsg = msg;
-	while ( *pmsg && ( *pmsg == '\n' ) )
-	{
-		pmsg++;
-	}
-
-	if ( !*pmsg )
-		return;
-
+//-----------------------------------------------------------------------------
+// Everything the old ChatPrintf did from its first side effect onwards. Split
+// out unchanged so the queue can run it later without re-formatting the line,
+// and so the notification ping lands WITH the text instead of ahead of it.
+//-----------------------------------------------------------------------------
+void CBaseHudChat::GhEmitChatLine( const char *pmsg, int iPlayerIndex, bool bSound, int nBadge1, int nBadge2, int nSource )
+{
 	CBaseHudChatLine *line = (CBaseHudChatLine *)FindUnusedChatLine();
 	if ( !line )
-	{
-		line = (CBaseHudChatLine *)FindUnusedChatLine();
-	}
-
-	if ( !line )
-	{
 		return;
-	}
-
-	if ( iFilter != CHAT_FILTER_NONE )
-	{
-		if ( !(iFilter & GetFilterFlags() ) )
-			return;
-	}
 
 	if ( *pmsg < 32 )
 	{
@@ -1768,12 +2023,12 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	if ( iPlayerIndex == 0 )
 	{
 		Q_memset( &sPlayerInfo, 0, sizeof(player_info_t) );
-		Q_strncpy( sPlayerInfo.name, "Console", sizeof(sPlayerInfo.name)  );	
+		Q_strncpy( sPlayerInfo.name, "Console", sizeof(sPlayerInfo.name)  );
 	}
 	else
 	{
 		engine->GetPlayerInfo( iPlayerIndex, &sPlayerInfo );
-	}	
+	}
 
 	int bufSize = (strlen( pmsg ) + 1 ) * sizeof(wchar_t);
 	wchar_t *wbuf = static_cast<wchar_t *>( _alloca( bufSize ) );
@@ -1806,13 +2061,167 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 		line->SetNameStart( iNameStart );
 		line->SetNameLength( iNameLength );
 		line->SetNameColor( clrNameColor );
+		// Unconditionally, zero included: FindUnusedChatLine hands back recycled
+		// lines, and a line that kept the previous occupant's badge would show a
+		// moderator's sword in front of a stranger.
+		line->SetLineBadge( nBadge1, nBadge2 );
+		line->SetLineSource( nSource );
 
 		line->InsertAndColorizeText( wbuf, iPlayerIndex );
 	}
+
+	// gh: the ping belongs to the line, not to the moment it arrived - a held
+	// line that chimed on arrival would be a sound half a second before its text.
+	if ( bSound )
+		GhChat_PlayMessageSound( nSource );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
+void CBaseHudChat::GhDropEmoteImages()
+{
+	// Order matters and is the whole point: every panel that could still be
+	// holding a texture id lets go BEFORE the ids are deleted. Both panels, not
+	// just the visible one - the hidden overlay line is fed the same images.
+	if ( GetChatHistory() )
+		GetChatHistory()->ClearInlineImages();
+	if ( m_ChatLine )
+		m_ChatLine->ClearInlineImages();
+
+	GhEmotes_FreeTextures();
+}
+
+void CBaseHudChat::GhDropChannelEmotes()
+{
+	// Same order and the same reason as above: nothing may still be holding a
+	// texture id when it is deleted. Both panels, not just the visible one.
+	if ( GetChatHistory() )
+		GetChatHistory()->ClearInlineImages();
+	if ( m_ChatLine )
+		m_ChatLine->ClearInlineImages();
+
+	GhEmotes_FreeChannelTextures();
+}
+
+void CBaseHudChat::GhPumpHeldChat( bool bForceAll )
+{
+	const double dNow = Plat_FloatTime();
+
+	while ( s_GhHeld.Count() > 0 )
+	{
+		// The head, and only the head. A line behind a held line stays behind it
+		// whatever it does or does not contain.
+		if ( !bForceAll &&
+			 s_GhHeld[0].bHeld &&
+			 dNow < s_GhHeld[0].dDeadline &&
+			 GhEmotes_LineIsWaiting( s_GhHeld[0].sBody.Get(), s_GhHeld[0].nSource ) )
+			break;
+
+		// Copied out before Remove: the reference dies with the element.
+		const GhHeldLine_t held = s_GhHeld[0];
+		s_GhHeld.Remove( 0 );
+
+		// m_ColorCustom is not a parameter - it is set by the caller just before
+		// the call and read much later, in GetTextColorForClient. Without this,
+		// two held lines from two differently coloured ghosts would both render
+		// in the second colour.
+		SetCustomColor( held.colCustom );
+		GhEmitChatLine( held.sText.Get(), held.nPlayerIndex, held.bSound, held.nBadge[0], held.nBadge[1], held.nSource );
+	}
+}
+
+void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, ... )
+{
+	va_list marker;
+	char msg[4096];
+
+	va_start(marker, fmt);
+	Q_vsnprintf(msg, sizeof( msg), fmt, marker);
+	va_end(marker);
+
+	// Consumed before any early-out, so a line that is dropped below cannot
+	// leave the ping armed for whatever prints next. The badge rides the same
+	// rule for the same reason: a filtered or empty line must not hand its
+	// picture to the next one to print.
+	const bool bSound = m_bLineSound;
+	m_bLineSound = false;
+	const int nBadge1 = m_nLineBadge[0];
+	const int nBadge2 = m_nLineBadge[1];
+	m_nLineBadge[0] = 0;
+	m_nLineBadge[1] = 0;
+	const int nSource = m_nLineSource;
+	m_nLineSource = GH_CHAT_SOURCE_LOCAL;
+
+	// Strip any trailing '\n'
+	if ( strlen( msg ) > 0 && msg[ strlen( msg )-1 ] == '\n' )
+	{
+		msg[ strlen( msg ) - 1 ] = 0;
+	}
+
+	// Strip leading \n characters ( or notify/color signifiers ) for empty string check
+	char *pmsg = msg;
+	while ( *pmsg && ( *pmsg == '\n' || ( *pmsg > 0 && *pmsg < COLOR_MAX ) ) )
+	{
+		pmsg++;
+	}
+
+	if ( !*pmsg )
+		return;
+
+	// Now strip just newlines, since we want the color info for printing
+	pmsg = msg;
+	while ( *pmsg && ( *pmsg == '\n' ) )
+	{
+		pmsg++;
+	}
+
+	if ( !*pmsg )
+		return;
+
+	// Evaluated at ARRIVAL, not at release. GetFilterFlags() is rewritten by the
+	// filter checkboxes at any moment, and a line that arrived before a filter
+	// was switched on must not be dropped by it half a second later.
+	if ( iFilter != CHAT_FILTER_NONE )
+	{
+		if ( !(iFilter & GetFilterFlags() ) )
+			return;
+	}
+
+	// Ask about this line's words BEFORE it is drawn - and hold it only if
+	// something is genuinely outstanding. GhEmotes_AskLine answers false at once
+	// when emotes are off, when the hold is off, and when the request could not
+	// even be queued because there is no launcher or no channel.
+	char szScratch[4096];
+	const char *pszBody = GhChat_EmoteBody( pmsg, szScratch, sizeof( szScratch ) );
+
+	bool bHeld = false;
+	if ( GetChatHistory() )
+	{
+		// The visible history, never the hidden overlay line: artwork is asked
+		// for at the height it will be drawn at, and the two panels carry
+		// different fonts. See gh_emotes.h.
+		bHeld = GhEmotes_AskLine( GetChatHistory(), pszBody, nSource );
+	}
+
+	// A full queue means the head has waited long enough. It is released rather
+	// than the new line being dropped: nothing is lost and nothing reorders.
+	if ( s_GhHeld.Count() >= GH_CHAT_HOLD_MAX )
+		GhPumpHeldChat( true );
+
+	const int nAt = s_GhHeld.AddToTail();
+	GhHeldLine_t &held = s_GhHeld[nAt];
+	held.sText = pmsg;
+	held.sBody = pszBody;
+	held.nPlayerIndex = iPlayerIndex;
+	held.colCustom = m_ColorCustom;
+	held.bSound = bSound;
+	held.nBadge[0] = nBadge1;
+	held.nBadge[1] = nBadge2;
+	held.nSource = nSource;
+	held.bHeld = bHeld;
+	held.dDeadline = Plat_FloatTime() + (double)GhEmotes_HoldSeconds();
+
+	GhPumpHeldChat( false );
+}
+
 //-----------------------------------------------------------------------------
 void CBaseHudChat::FireGameEvent( IGameEvent *event )
 {

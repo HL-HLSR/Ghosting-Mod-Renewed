@@ -1003,7 +1003,37 @@ void CHudWeaponSelection::DrawLargeWeaponBox( C_BaseCombatWeapon *pWeapon, bool 
 //-----------------------------------------------------------------------------
 void CHudWeaponSelection::DrawBox(int x, int y, int wide, int tall, Color color, float normalizedAlpha, int number)
 {
-	BaseClass::DrawBox( x, y, wide, tall, color, normalizedAlpha / 255.0f );
+	// Every weapon-selection box funnels through here, so this is the one place
+	// the plate colour has to be recoloured. Only the text/icon colours went
+	// through GH_GetHudColor before, which is why switching weapons under a
+	// non-yellow gh_hud_color left the stock yellow "SelectionBoxBg" plate
+	// sitting behind recoloured icons.
+	// Перекрашивается только тёплая ВСПЫШКА, но не спокойная подложка.
+	//
+	// HudAnimations.txt на WeaponHighlight разгоняет SelectedBoxColor до
+	// "250 220 0 80" - вот этот жёлтый и был причиной, по которой перекраску сюда
+	// добавили. А спокойный SelectionBoxBg это "0 0 0 80", то есть чёрный, и
+	// прогонять его через GH_GetHudColor значит залить каждую ячейку сплошным
+	// цветом: рисунок оружия того же цвета поверх такой заливки не читается.
+	//
+	// Тот же признак «тёплого» цвета, что и в CHudNumericDisplay::PaintBackground.
+	const int nBright = Max( Max( (int)color.r(), (int)color.g() ), (int)color.b() );
+	const bool bWarmFlash = ( nBright > 8 && (int)color.g() * 2 > (int)color.r() );
+
+	Color plate = color;
+	if ( GH_IsHudColorEnabled() && bWarmFlash )
+	{
+		int r, g, b;
+		GH_ParseHudColor( r, g, b );
+
+		const float flScale = nBright / 255.0f;
+		// Прозрачность сохраняется намеренно: gh_hud_color_alpha не должен делать
+		// эти подложки плотными, иначе шесть ячеек подряд превращаются в сплошную
+		// стену поверх рисунков оружия.
+		plate = Color( (int)( r * flScale ), (int)( g * flScale ), (int)( b * flScale ), color.a() );
+	}
+
+	BaseClass::DrawBox( x, y, wide, tall, plate, normalizedAlpha / 255.0f );
 
 	// draw the number
 	if (number >= 0)

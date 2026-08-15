@@ -20,6 +20,7 @@
 
 
 extern CServerGameDLL g_ServerGameDLL;
+extern ConVar gh_autosave;	// gh: gates logic_autosave / logic_active_autosave
 
 
 //-----------------------------------------------------------------------------
@@ -2292,6 +2293,11 @@ END_DATADESC()
 //-----------------------------------------------------------------------------
 void CLogicAutosave::InputSave( inputdata_t &inputdata )
 {
+	// gh: see gh_autosave in gameinterface.cpp. logic_active_autosave reaches
+	// the save through this same input, so gating here covers it too.
+	if ( !gh_autosave.GetBool() )
+		return;
+
 	if ( m_bForceNewLevelUnit )
 	{
 		engine->ClearSaveDir();
@@ -2305,6 +2311,10 @@ void CLogicAutosave::InputSave( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 void CLogicAutosave::InputSaveDangerous( inputdata_t &inputdata )
 {
+	// gh: see gh_autosave in gameinterface.cpp.
+	if ( !gh_autosave.GetBool() )
+		return;
+
 	CBasePlayer *pPlayer = UTIL_PlayerByIndex( 1 );
 
 	if ( g_ServerGameDLL.m_fAutoSaveDangerousTime != 0.0f && g_ServerGameDLL.m_fAutoSaveDangerousTime >= gpGlobals->curtime )

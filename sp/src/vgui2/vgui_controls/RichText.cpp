@@ -203,6 +203,14 @@ RichText::RichText(Panel *parent, const char *panelName) : BaseClass(parent, pan
 	m_bResetFades = false;
 	m_bInteractive = true;
 	m_bUnusedScrollbarInvis = false;
+	m_flInlineImageScale = 1.0f;	// default == today's behaviour, exactly
+	m_nAnimMinFrameMs = 0;			// nothing animates until something says so
+	m_dAnimTick = -1.0;
+	m_flMaxFixedScale = 0.0f;
+	m_nFollowScaleImages = 0;
+	m_bInlineAggregatesDirty = false;	// an empty list is already accurate
+	m_bBottomAligned = false;			// off unless a panel asks for it
+	m_bScrollWithoutBar = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -443,6 +451,9 @@ void RichText::SetText(const wchar_t *text)
 
 	// set the new text stream
 	m_TextStream.RemoveAll();
+	m_InlineImages.RemoveAll();	// gh: indices refer into the stream just dropped
+	m_nAnimMinFrameMs = 0;		// gh: and with them every reason to repaint
+	m_bInlineAggregatesDirty = true;
 	if ( text && *text )
 	{
 		int textLen = wcslen(text) + 1;
@@ -499,7 +510,7 @@ void RichText::CursorToPixelSpace(int cursorPos, int &cx, int &cy)
 		}
 		
 		// add to the current position
-		x += surface()->GetCharacterWidth(_font, ch);
+		x += CharWidthAt(_font, ch, i);	// gh: an image here is wider than its marker glyph
 	}
 	
 	cx = x;
@@ -513,8 +524,8 @@ int RichText::PixelToCursorSpace(int cx, int cy)
 {
 	int fontTall = GetLineHeight();
 	
-	// where to start reading
-	int yStart = _drawOffsetY;
+	// where to start reading - the same origin the paint uses, offset included
+	int yStart = _drawOffsetY + BottomAlignOffset();
 	int x = _drawOffsetX, y = yStart;
 	_pixelsIndent = 0;
 	int lineBreakIndexIndex = 0;
@@ -563,7 +574,7 @@ int RichText::PixelToCursorSpace(int cx, int cy)
 			onRightLine = true;
 		}
 		
-		int wide = surface()->GetCharacterWidth(_font, ch);
+		int wide = CharWidthAt(_font, ch, i);	// gh: as above
 		
 		// if we've found the position, break
 		if (onRightLine)
@@ -613,6 +624,25 @@ int RichText::DrawString(int iFirst, int iLast, TRenderState &renderState, HFont
 
 	// Calculate the render size
 	int fontTall = surface()->GetFontTall(font);
+
+	// gh: a scaled inline image makes the ROW taller than the glyphs, so text and
+	// image are each centred inside it. This is the only function here whose
+	// vertical arithmetic does not already go through GetLineHeight(). With no
+	// image in this control nLineTall == fontTall, both offsets are zero, and
+	// every draw below is the pre-emote expression character for character.
+	const bool bHasInlineImages = ( m_InlineImages.Count() > 0 );
+	const int nLineTall = bHasInlineImages ? GetLineHeight() : fontTall;
+	const int nTextY = renderState.y + ( nLineTall - fontTall ) / 2;
+	// The image height is NOT hoisted: images in one run may now be different
+	// heights - a badge at text size next to a double-height emote - so it is
+	// computed per image, where the image is known.
+
+	// gh: ONE clock read per run rather than one per image, so two emotes on the
+	// same line can never land on different frames. Same call CalculateFade
+	// already makes inside this Paint - no new clock and nothing new to plumb.
+	// Not read at all unless an animated image was inserted into this control.
+	const double dNowMs = ( m_nAnimMinFrameMs > 0 ) ? ( system()->GetCurrentTime() * 1000.0 ) : 0.0;
+
 	// BUGBUG John: This won't exactly match the rendered size
 	int charWide = 0;
 	for ( int i = iFirst; i <= iLast; i++ )
@@ -625,13 +655,21 @@ int RichText::DrawString(int iFirst, int iLast, TRenderState &renderState, HFont
 			chBefore = m_TextStream[i-1];
 		if ( i < iLast )
 			chAfter = m_TextStream[i+1];
+		if ( ch == IMAGE_CHAR )
+		{
+			// gh: an image has no kerning - measure it the one shared way.
+			charWide += CharWidthAt(font, ch, i);
+		}
+		else
+		{
 		float flWide = 0.0f, flabcA = 0.0f;
 		surface()->GetKernedCharWidth(font, ch, chBefore, chAfter, flWide, flabcA);
 		if ( ch == L' ' )
 			flWide = ceil( flWide );
 		charWide += floor( flWide + 0.6 );
+		}
 #else
-		charWide += surface()->GetCharacterWidth(font, ch);
+		charWide += CharWidthAt(font, ch, i);
 #endif
 	}
 
@@ -643,7 +681,7 @@ int RichText::DrawString(int iFirst, int iLast, TRenderState &renderState, HFont
 	{
 		// draw background selection color
 		surface()->DrawSetColor(_selectionColor);
-		surface()->DrawFilledRect(renderState.x, renderState.y, renderState.x + charWide, renderState.y + 1 + fontTall);
+		surface()->DrawFilledRect(renderState.x, renderState.y, renderState.x + charWide, renderState.y + 1 + nLineTall);
 		
 		// reset text color
 		surface()->DrawSetTextColor(_selectionTextColor);
@@ -657,8 +695,86 @@ int RichText::DrawString(int iFirst, int iLast, TRenderState &renderState, HFont
 	if ( renderState.textColor.a() != 0 )
 	{
 		m_bAllTextAlphaIsZero = false;
-		surface()->DrawSetTextPos(renderState.x, renderState.y);
-		surface()->DrawPrintText(&m_TextStream[iFirst], iLast - iFirst + 1);
+
+		// gh: the run can carry image markers. Print the text between them and put
+		// each image where its marker sits - handing the marker to DrawPrintText
+		// would render it as a missing-glyph box.
+		int nDrawX = renderState.x;
+		int nRunStart = iFirst;
+
+		for ( int i = iFirst; i <= iLast; i++ )
+		{
+			if ( m_TextStream[i] != IMAGE_CHAR )
+				continue;
+
+			if ( i > nRunStart )
+			{
+				surface()->DrawSetTextPos( nDrawX, nTextY );
+				surface()->DrawPrintText( &m_TextStream[nRunStart], i - nRunStart );
+				for ( int j = nRunStart; j < i; j++ )
+					nDrawX += CharWidthAt( font, m_TextStream[j], j );
+			}
+
+			const TInlineImage *pImg = FindInlineImage( i );
+			if ( pImg )
+			{
+				// Width computed from the image we already have, rather than
+				// through CharWidthAt, which would look the very same entry up a
+				// second time. Same formula, half the lookups.
+				// It must stay the SAME formula CharWidthAt uses: nImgTall is
+				// its InlineImageHeight for this same font and this same image,
+				// so the two produce the identical integer and the pen never
+				// drifts from the caret.
+				const int nImgTall = InlineImageHeight( font, pImg );
+				const int nImgY = renderState.y + ( nLineTall - nImgTall ) / 2;
+				const int nImgWide = ( pImg->tall > 0 )
+					? ( pImg->wide * nImgTall ) / pImg->tall
+					: nImgTall;
+#ifdef _DEBUG
+				// The invariant the comment above asserts, now actually checked:
+				// a divergence here is drifting selection, which is miserable to
+				// diagnose from a screenshot.
+				Assert( nImgWide == CharWidthAt( font, IMAGE_CHAR, i ) );
+#endif
+				// Alpha follows the text, so an image fades out with its line.
+				surface()->DrawSetColor( Color( 255, 255, 255, renderState.textColor.a() ) );
+				surface()->DrawSetTexture( pImg->textureId );
+				// gh: the frames of an animated emote sit side by side in one
+				// texture, so choosing the current one is choosing an s-range and
+				// nothing else - the drawn rectangle, the advance width and the
+				// line height are all frame-invariant, which is exactly why an
+				// animated emote never rewraps the chat.
+				// maxS is ONE frame's width, so s0 is an exact multiple of it:
+				// both are integers over a power of two, exact in IEEE float, and
+				// the window cannot creep a texel into the neighbouring frame.
+				// fmod, not an integer divide: this clock's epoch is decided
+				// engine-side and (int)( epochMs / frameMs ) would overflow.
+				int nFrame = 0;
+				if ( pImg->frames > 1 && pImg->frameMs > 0 )
+				{
+					nFrame = (int)fmod( dNowMs / (double)pImg->frameMs, (double)pImg->frames );
+					if ( nFrame < 0 )						// a clock that stepped back
+						nFrame = 0;
+					else if ( nFrame >= pImg->frames )
+						nFrame = pImg->frames - 1;
+				}
+				const float flS0 = nFrame * pImg->maxS;
+
+				// SubRect, not Rect: the picture may only occupy a corner of its
+				// texture (see InsertImage). At frame 0 of a single-frame image
+				// this is the same draw as before, over the whole picture.
+				surface()->DrawTexturedSubRect( nDrawX, nImgY, nDrawX + nImgWide, nImgY + nImgTall,
+												flS0, 0.0f, flS0 + pImg->maxS, pImg->maxT );
+				nDrawX += nImgWide;
+			}
+			nRunStart = i + 1;
+		}
+
+		if ( nRunStart <= iLast )
+		{
+			surface()->DrawSetTextPos( nDrawX, nTextY );
+			surface()->DrawPrintText( &m_TextStream[nRunStart], iLast - nRunStart + 1 );
+		}
 	}
 			
 	return charWide;
@@ -764,6 +880,8 @@ void RichText::Paint()
 	// where to start drawing
 	renderState.x = _drawOffsetX + _pixelsIndent;
 	renderState.y = _drawOffsetY;
+
+	renderState.y += BottomAlignOffset();
 	
 	// draw the text
 	int selection0 = -1, selection1 = -1;
@@ -1018,6 +1136,23 @@ void RichText::OnThink()
 		if (_invalidateVerticalScrollbarSlider)
 		{
 			LayoutVerticalScrollBarSlider();
+		}
+	}
+
+	// gh: an animated image changes what Paint would draw without anything
+	// touching this control, so the frame index is the only thing that can ask
+	// for the redraw. Two properties keep it cheap: m_nAnimMinFrameMs is 0
+	// unless an animated image was inserted here, so every other RichText in the
+	// game pays one integer compare and never reads the clock; and the tick
+	// fires on a frame CHANGE, so a 100ms emote costs ten repaints a second
+	// rather than one per rendered frame.
+	if ( m_nAnimMinFrameMs > 0 )
+	{
+		const double dTick = floor( system()->GetCurrentTime() * 1000.0 / (double)m_nAnimMinFrameMs );
+		if ( dTick != m_dAnimTick )
+		{
+			m_dAnimTick = dTick;
+			Repaint();
 		}
 	}
 }
@@ -1354,7 +1489,16 @@ void RichText::RecalculateLineBreaks()
 			wchAfter = m_TextStream[i+1];
 
 		float flabcA;
-		surface()->GetKernedCharWidth( font, ch, wchBefore, wchAfter, w, flabcA );
+		if ( ch == IMAGE_CHAR )
+		{
+			// gh: wrapping must measure an image the same way drawing does,
+			// or a line of emotes wraps in the wrong place.
+			w = (float)CharWidthAt( font, ch, i );
+		}
+		else
+		{
+			surface()->GetKernedCharWidth( font, ch, wchBefore, wchAfter, w, flabcA );
+		}
 		flLineWidthSoFar += w;
 	
 		// See if we've exceeded the width we have available, with 
@@ -1857,7 +2001,14 @@ void RichText::MoveScrollBar(int delta)
 //-----------------------------------------------------------------------------
 void RichText::MoveScrollBarDirect(int delta)
 {
-	if (_vertScrollBar->IsVisible())
+	// gh: обычно прокрутка требует ВИДИМОЙ полосы - она и есть носитель
+	// значения. Чату это не подходит: полосу он прячет ради вида, но крутить
+	// историю колесом всё равно надо.
+	//
+	// Отдельным переключателем, а не общим послаблением: этим же классом
+	// рисуются консоль и описания в меню, и там спрятанная полоса означает
+	// «прокрутки нет», а не «прокрутка без полосы».
+	if (_vertScrollBar->IsVisible() || m_bScrollWithoutBar)
 	{
 		int val = _vertScrollBar->GetValue();
 		val -= delta;
@@ -2004,6 +2155,38 @@ void RichText::TruncateTextStream()
 		m_FormatStream[i].textStreamIndex -= cullPos;
 	}
 
+	// gh: inline images index into the same stream, so the cull applies to them
+	// as well. Without this every image marker in the buffer points at the wrong
+	// character the moment the chat has run long enough to truncate, and since
+	// CharWidthAt returns 0 for a marker it cannot resolve, the emotes silently
+	// collapse to zero width for the rest of the session. m_InlineImages is
+	// appended in text order, so it is already sorted by textStreamIndex.
+	{
+		int nDropped = 0;
+		while (nDropped < m_InlineImages.Count() && m_InlineImages[nDropped].textStreamIndex < cullPos)
+			nDropped++;
+
+		if (nDropped > 0)
+			m_InlineImages.RemoveMultiple(0, nDropped);
+
+		// gh: the pass that fixes up the indices recomputes the repaint gate for
+		// free. Without it a history whose last animated emote has scrolled off
+		// the top would keep asking for repaints forever.
+		m_nAnimMinFrameMs = 0;
+		for (int i = 0; i < m_InlineImages.Count(); i++)
+		{
+			m_InlineImages[i].textStreamIndex -= cullPos;
+			if ( m_InlineImages[i].frames > 1 && m_InlineImages[i].frameMs > 0 &&
+				 ( m_nAnimMinFrameMs == 0 || m_InlineImages[i].frameMs < m_nAnimMinFrameMs ) )
+				m_nAnimMinFrameMs = m_InlineImages[i].frameMs;
+		}
+
+		// Dropping images off the top can change which scales survive, and with
+		// them the row height. Left lazy rather than folded into the loop above:
+		// this runs on a cull, GetLineHeight runs per row per frame.
+		m_bInlineAggregatesDirty = true;
+	}
+
 	// mark everything to be recalculated
 	InvalidateLineBreakStream();
 	InvalidateLayout();
@@ -2013,6 +2196,216 @@ void RichText::TruncateTextStream()
 //-----------------------------------------------------------------------------
 // Purpose: Insert a character into the text buffer
 //-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+// gh: inline images. See RichText.h for why an image is one real character.
+//-----------------------------------------------------------------------------
+const RichText::TInlineImage *RichText::FindInlineImage( int textStreamIndex ) const
+{
+	// Binary search, not a scan. The list only ever grows at the tail with a
+	// strictly increasing index, and TruncateTextStream shifts it order-preserving,
+	// so it is always sorted. That matters more than it looks: BaseChat.res sets
+	// maxchars to -1, so this history is never truncated and the list keeps
+	// growing for the whole session. A linear lookup here runs several times per
+	// visible emote per frame, and on a busy Twitch channel that is tens of
+	// thousands of comparisons a frame by the end of a long stream.
+	int lo = 0, hi = m_InlineImages.Count() - 1;
+	while ( lo <= hi )
+	{
+		const int mid = lo + ( hi - lo ) / 2;
+		const int at = m_InlineImages[mid].textStreamIndex;
+		if ( at == textStreamIndex )
+			return &m_InlineImages[mid];
+		if ( at < textStreamIndex )
+			lo = mid + 1;
+		else
+			hi = mid - 1;
+	}
+	return NULL;
+}
+
+int RichText::CharWidthAt( HFont font, wchar_t ch, int textStreamIndex ) const
+{
+	if ( ch == IMAGE_CHAR )
+	{
+		const TInlineImage *pImg = FindInlineImage( textStreamIndex );
+		if ( pImg )
+		{
+			// Aspect ratio is taken against the height the image is DRAWN at,
+			// not the font height, or a double-height emote comes out squashed.
+			// Uses the font passed in rather than _font, so this stays identical
+			// to the height DrawString computes for the same run.
+			const int nTall = InlineImageHeight( font, pImg );
+			return ( pImg->tall > 0 ) ? ( pImg->wide * nTall ) / pImg->tall : nTall;
+		}
+		// An orphaned marker (its image was dropped) takes no space at all
+		// rather than leaving a stray glyph behind.
+		return 0;
+	}
+	return surface()->GetCharacterWidth( font, ch );
+}
+
+int RichText::InlineImageHeight( HFont font ) const
+{
+	return InlineImageHeight( font, NULL );
+}
+
+int RichText::InlineImageHeight( HFont font, const TInlineImage *pImg ) const
+{
+	// One definition, shared by the measurer and the painter. At scale 1.0 this
+	// is (int)( N * 1.0f ) for a small integer N, which is exact in IEEE float -
+	// it returns GetFontTall( font ) unchanged.
+	const float flScale = ( pImg && pImg->heightScale > 0.0f ) ? pImg->heightScale : m_flInlineImageScale;
+	return (int)( surface()->GetFontTall( font ) * flScale );
+}
+
+// What the row height is derived from. Walked once per dirty flag rather than
+// once per query: the chat's image list is unbounded (maxchars -1, so the
+// history never truncates) and GetLineHeight is asked once per visible row per
+// frame.
+void RichText::RecomputeInlineImageAggregates()
+{
+	m_flMaxFixedScale = 0.0f;
+	m_nFollowScaleImages = 0;
+
+	for ( int i = 0; i < m_InlineImages.Count(); i++ )
+	{
+		const float flScale = m_InlineImages[i].heightScale;
+		if ( flScale > 0.0f )
+		{
+			if ( flScale > m_flMaxFixedScale )
+				m_flMaxFixedScale = flScale;
+		}
+		else
+		{
+			m_nFollowScaleImages++;
+		}
+	}
+
+	m_bInlineAggregatesDirty = false;
+}
+
+// Насколько сдвинуть весь текст вниз.
+//
+// Одно определение на отрисовку и на попадание курсора: если они разойдутся,
+// выделение мышью будет цепляться не за ту строку, а это ровно та поломка,
+// которую труднее всего связать с причиной.
+//
+// Работает, только пока строк меньше, чем помещается: как только текст перестал
+// помещаться, панель уже прокручена в конец и последняя строка стоит у нижнего
+// края сама - смещение увело бы её за границу.
+int RichText::BottomAlignOffset()
+{
+	if ( !m_bBottomAligned )
+		return 0;
+
+	// Шаг ровно тот же, каким его считает AddAnotherLine, иначе текст уехал бы
+	// на долю строки и подрезался снизу.
+	const int nStep = GetLineHeight() + _drawOffsetY;
+	if ( nStep <= 0 )
+		return 0;
+
+	int wide, tall;
+	GetSize( wide, tall );
+
+	const int nContentTall = m_LineBreaks.Count() * nStep;
+	return ( nContentTall < tall ) ? ( tall - nContentTall ) : 0;
+}
+
+void RichText::SetBottomAligned( bool bBottom )
+{
+	if ( m_bBottomAligned == bBottom )
+		return;
+
+	m_bBottomAligned = bBottom;
+	InvalidateLayout();
+	Repaint();
+}
+
+void RichText::ClearInlineImages()
+{
+	if ( m_InlineImages.Count() == 0 )
+		return;
+
+	m_InlineImages.RemoveAll();
+	m_nAnimMinFrameMs = 0;		// and with it every reason to repaint
+	m_bInlineAggregatesDirty = true;
+	InvalidateLineBreakStream();
+	InvalidateLayout();
+	Repaint();
+}
+
+int RichText::GetInlineImagePixelHeight() const
+{
+	return InlineImageHeight( _font );
+}
+
+void RichText::SetInlineImageScale( float flScale )
+{
+	// No clamp() here on purpose - this file includes neither convar.h nor
+	// mathlib, and two comparisons need no headers.
+	if ( flScale < 1.0f )
+		flScale = 1.0f;
+	if ( flScale > 4.0f )
+		flScale = 4.0f;
+
+	// The early-out is load bearing, not an optimisation: this is called once per
+	// coloured range of every chat line, and InvalidateLineBreakStream is a full
+	// rewrap of a history that is never truncated.
+	if ( flScale == m_flInlineImageScale )
+		return;
+
+	m_flInlineImageScale = flScale;
+
+	// The scale moves image WIDTH, so wrap points shift, and line HEIGHT, so the
+	// scrollbar's visible-line window shifts. Both streams are now stale.
+	InvalidateLineBreakStream();
+	InvalidateLayout();
+	_invalidateVerticalScrollbarSlider = true;
+	Repaint();
+}
+
+void RichText::InsertImage( int nTextureId, int nWide, int nTall, float flMaxS, float flMaxT,
+							int nFrames, int nFrameMs, float flHeightScale )
+{
+	if ( nTextureId <= 0 || nWide <= 0 || nTall <= 0 )
+		return;
+
+	TInlineImage img;
+	img.textStreamIndex = m_TextStream.Count();	// the char InsertChar is about to add
+	img.textureId = nTextureId;
+	img.wide = nWide;
+	img.tall = nTall;
+	img.maxS = ( flMaxS > 0.0f && flMaxS <= 1.0f ) ? flMaxS : 1.0f;
+	img.maxT = ( flMaxT > 0.0f && flMaxT <= 1.0f ) ? flMaxT : 1.0f;
+	// Clamped HERE, at the one entry point, rather than at the draw: a zero
+	// frame count or a zero cadence arriving from another process would
+	// otherwise be a divide by zero inside Paint - a crash on the very frame the
+	// emote first appears. An image with no cadence is simply a still one.
+	img.frames = ( nFrames > 1 && nFrameMs > 0 ) ? nFrames : 1;
+	img.frameMs = ( img.frames > 1 ) ? nFrameMs : 0;
+	// Same reasoning as the frame clamp: anything outside the sane band means
+	// "follow the control", never a row four hundred pixels tall.
+	img.heightScale = ( flHeightScale > 0.0f && flHeightScale <= 4.0f ) ? flHeightScale : 0.0f;
+	m_InlineImages.AddToTail( img );
+	m_bInlineAggregatesDirty = true;
+
+	// The repaint gate: raised only by an image that really animates, and always
+	// to the fastest cadence present, so one slow emote cannot hold back a fast
+	// one sharing the control.
+	if ( img.frames > 1 && ( m_nAnimMinFrameMs == 0 || img.frameMs < m_nAnimMinFrameMs ) )
+		m_nAnimMinFrameMs = img.frameMs;
+
+	InsertChar( IMAGE_CHAR );
+
+	// The 0 -> 1 image transition changes GetLineHeight() for the whole control,
+	// and with it the scrollbar's visible-line window. InsertChar only sets
+	// _recalculateBreaksIndex and repaints, so mirror what InsertString does.
+	// InvalidateLayout, not InvalidateLineBreakStream: the recalc stays
+	// incremental instead of rewrapping the whole history per emote.
+	InvalidateLayout();
+	m_bRecalcLineBreaks = true;
+}
+
 void RichText::InsertChar(wchar_t wch)
 {
 	// throw away redundant linefeed characters
@@ -2718,7 +3111,56 @@ bool RichText::HasText() const
 //-----------------------------------------------------------------------------
 int RichText::GetLineHeight()
 {
-	return surface()->GetFontTall( _font );
+	const int nFontTall = surface()->GetFontTall( _font );
+
+	// gh: no image anywhere in this control - return the old value untouched, so
+	// a chat without emotes keeps its spacing exactly. Once an image is present
+	// the row grows to hold it, uniformly for every line: AddAnotherLine adds one
+	// scalar per row and PixelToCursorSpace hoists this value once before its
+	// loop, so a per-line height would silently break both.
+	if ( m_InlineImages.Count() == 0 )
+		return nFontTall;
+
+	// The row is as tall as the tallest picture actually present, not as tall as
+	// the control scale allows. The difference is the whole point: a chat badge
+	// asks for text size, so a channel with badges and no emotes keeps exactly
+	// today's spacing, and a player who set gh_chat_emotes 0 does not get a
+	// double-height history because one badge went by.
+	if ( m_bInlineAggregatesDirty )
+		RecomputeInlineImageAggregates();
+
+	float flMax = m_flMaxFixedScale;
+	if ( m_nFollowScaleImages > 0 && m_flInlineImageScale > flMax )
+		flMax = m_flInlineImageScale;
+
+#ifdef _DEBUG
+	{
+		// A missed dirty flag would show up as permanently wrong row heights,
+		// which reads as a layout quirk rather than a bug. Fail loudly instead.
+		float flCheckFixed = 0.0f;
+		int nCheckFollow = 0;
+		for ( int i = 0; i < m_InlineImages.Count(); i++ )
+		{
+			if ( m_InlineImages[i].heightScale > 0.0f )
+			{
+				if ( m_InlineImages[i].heightScale > flCheckFixed )
+					flCheckFixed = m_InlineImages[i].heightScale;
+			}
+			else
+			{
+				nCheckFollow++;
+			}
+		}
+		Assert( flCheckFixed == m_flMaxFixedScale && nCheckFollow == m_nFollowScaleImages );
+	}
+#endif
+
+	// SetInlineImageScale clamps the control scale to >= 1.0, so this can only
+	// ever be reached by an image that asked for less than text height.
+	if ( flMax <= 1.0f )
+		return nFontTall;
+
+	return MAX( nFontTall, (int)( nFontTall * flMax ) );
 }
 
 

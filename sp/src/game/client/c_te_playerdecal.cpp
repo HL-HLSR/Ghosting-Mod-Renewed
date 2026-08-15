@@ -18,6 +18,7 @@
 #include "materialsystem/imaterialvar.h"
 #include "clienteffectprecachesystem.h"
 #include "tier0/vprof.h"
+#include "gh_spray.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -209,46 +210,79 @@ void TE_PlayerDecal( IRecipientFilter& filter, float delay,
 	if ( !ent )
 		return;
 
-	// Find player logo for shooter
-	player_info_t info;
-	engine->GetPlayerInfo( player, &info );
+	// gh: the mod's own spray comes first.
+	//
+	// The stock path below cannot work in this branch. It keys off
+	// player_info_t::customFiles[0], a CRC filled in only by the engine's
+	// client file-upload system, and a singleplayer mod has no such system -
+	// CreateTempMaterialForPlayerLogo returns NULL on its very first line and
+	// no spray ever appears. gh_spray.cpp builds its material from a picture
+	// on the player's own disk instead, which is how CS:S actually worked.
+	//
+	// The original code is left intact underneath: if a build ever does run
+	// somewhere the engine populates customFiles, it still behaves as Valve
+	// wrote it.
+	IMaterial *logo = GhSpray_GetMaterialForPlayer( player );
 
-	// Make sure we've got the material for this player's logo
-	char texname[ 512 ];
-	IMaterial *logo = CreateTempMaterialForPlayerLogo( player, &info, texname, 512 );
+	// The engine treats PlayerDecalShoot's userdata as an identity and removes
+	// any decal already carrying it, which is why the stock call below - which
+	// passes the player index and nothing else - gives a player exactly one
+	// spray that moves rather than several that accumulate. Cycling the key
+	// gives gh_spray_max of them instead.
+	void *pDecalKey = (void *)player;
+	if ( logo )
+		pDecalKey = GhSpray_NextDecalKey( player );
+
 	if ( !logo )
-		return;
-
-	ITexture *texture = materials->FindTexture( texname, TEXTURE_GROUP_DECAL );
-	if ( IsErrorTexture( texture ) ) 
 	{
-		return; // not found 
-	}
+		// Find player logo for shooter
+		player_info_t info;
+		engine->GetPlayerInfo( player, &info );
 
-	// Update the texture used by the material if need be.
-	bool bFound = false;
-	IMaterialVar *pMatVar = logo->FindVar( "$basetexture", &bFound );
-	if ( bFound && pMatVar )
-	{
-		if ( pMatVar->GetTextureValue() != texture )
+		// Make sure we've got the material for this player's logo
+		char texname[ 512 ];
+		logo = CreateTempMaterialForPlayerLogo( player, &info, texname, 512 );
+		if ( !logo )
+			return;
+
+		ITexture *texture = materials->FindTexture( texname, TEXTURE_GROUP_DECAL );
+		if ( IsErrorTexture( texture ) )
 		{
-			pMatVar->SetTextureValue( texture );
-			logo->RefreshPreservingMaterialVars();
+			return; // not found
+		}
+
+		// Update the texture used by the material if need be.
+		bool bFound = false;
+		IMaterialVar *pMatVar = logo->FindVar( "$basetexture", &bFound );
+		if ( bFound && pMatVar )
+		{
+			if ( pMatVar->GetTextureValue() != texture )
+			{
+				pMatVar->SetTextureValue( texture );
+				logo->RefreshPreservingMaterialVars();
+			}
 		}
 	}
 
 	color32 rgbaColor = { 255, 255, 255, 255 };
-	effects->PlayerDecalShoot( 
-		logo, 
-		(void *)player,
-		entity, 
-		ent->GetModel(), 
-		ent->GetAbsOrigin(), 
-		ent->GetAbsAngles(), 
-		*pos, 
-		0, 
+	effects->PlayerDecalShoot(
+		logo,
+		pDecalKey,
+		entity,
+		ent->GetModel(),
+		ent->GetAbsOrigin(),
+		ent->GetAbsAngles(),
+		*pos,
+		0,
 		0,
 		rgbaColor );
+
+	// gh: remember where it landed, and with what. The engine marks player
+	// decals permanent, so r_cleardecals will not touch them and nothing in
+	// IVEfx removes a decal outright - gh_spray_wipe and gh_sprays 0 take one
+	// down by stamping a blank over the same key, and gh_sprays 1 puts it back
+	// by stamping its own material again. All three need this.
+	GhSpray_RememberStamp( pDecalKey, entity, *pos, logo );
 }
 
 //-----------------------------------------------------------------------------

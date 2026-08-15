@@ -13,6 +13,8 @@
 #include "hud_basechat.h"
 #include "iclientmode.h"
 #include "engine/IEngineSound.h"
+#include "gh_chatsource.h"
+#include "gh_emotes.h"		// GhBadges_Have: picture or coloured letter
 #include <vgui/ILocalize.h>
 
 
@@ -85,6 +87,65 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		r = 255; g = 220; b = 70;
 	}
 
+	// Откуда строка: 0 - эта игра, 1 - Twitch, 2 - YouTube. Байт добавлен
+	// последним, поэтому сборка без него просто переполнит чтение, и источник
+	// останется локальным - ровно прежнее поведение.
+	int nSource = GH_CHAT_SOURCE_LOCAL;
+	if ( !msg.IsOverflowed() )
+	{
+		const int nRead = msg.ReadByte();
+		if ( !msg.IsOverflowed() )
+			nSource = nRead;
+	}
+
+	// Роль говорящего, тем же способом и следом за источником: сборка без неё
+	// просто переполнит чтение и покажет строку без значка.
+	int nBadge = GH_CHAT_BADGE_NONE;
+	if ( !msg.IsOverflowed() )
+	{
+		const int nRead = msg.ReadByte();
+		if ( !msg.IsOverflowed() )
+			nBadge = nRead;
+	}
+
+	// Первое сообщение этого человека в канале - ещё один байт следом, читается
+	// так же осторожно.
+	bool bFirstMsg = false;
+	if ( !msg.IsOverflowed() )
+	{
+		const int nRead = msg.ReadByte();
+		if ( !msg.IsOverflowed() )
+			bFirstMsg = ( nRead != 0 );
+	}
+
+	// Пришедший по сети байт становится индексом в массиве значков, поэтому он
+	// проверяется здесь, а не там: до этой правки он попадал только в switch и
+	// мусор в нём был безвреден.
+	// Именно TWITCH_LAST, а не LAST: этот байт приходит по сети от server.dll, и
+	// игровой сервер не имеет права заявлять роль YouTube. Написано именем, а не
+	// SUBSCRIBER, чтобы следующая площадка не наступила на то же самое - на этом
+	// уже потерян день.
+	if ( nBadge < GH_CHAT_BADGE_NONE || nBadge > GH_CHAT_BADGE_TWITCH_LAST )
+		nBadge = GH_CHAT_BADGE_NONE;
+
+	// Цветная метка перед ником. Код цвета ставится тут, а не приезжает в
+	// имени: StripControlChars ниже вырезал бы его вместе с любой другой
+	// управляющей последовательностью.
+	// Рисовать ли маркер - решается ЗДЕСЬ. Источник строки при этом остаётся
+	// собой: по нему выбирается звук (gh_chat_sound против
+	// gh_chat_sound_stream) и словарь эмоутов. Раньше выключенный маркер
+	// приезжал с сервера как «строка из игры», и вместе с меткой пропадала
+	// тишина: gh_chat_sound_stream 0 переставал глушить Twitch.
+	// Конвар живёт в server.dll, читается по ссылке - нет его, значит показываем.
+	static ConVarRef s_ChatPrefix( "gh_chat_prefix" );
+	const bool bMark = !s_ChatPrefix.IsValid() || s_ChatPrefix.GetBool();
+
+	char szMark[48] = "";
+	if ( bMark && nSource == GH_CHAT_SOURCE_TWITCH )
+		Q_snprintf( szMark, sizeof( szMark ), "%c%s[T] ", COLOR_HEXCODE, GH_CHAT_HEX_TWITCH );
+	else if ( bMark && nSource == GH_CHAT_SOURCE_YOUTUBE )
+		Q_snprintf( szMark, sizeof( szMark ), "%c%s[Y] ", COLOR_HEXCODE, GH_CHAT_HEX_YOUTUBE );
+
 	// Defense in depth: never trust the relayed name/text to be free of color
 	// codes or escapes, even though the server sanitizes too.
 	StripControlChars( szName );
@@ -93,21 +154,83 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 	if ( kind == 1 )
 	{
 		// System line: single colored message, no "name:" prefix, no sound.
+		// Значка тут нет и быть не может: у системной строки нет ни ника, ни
+		// двоеточия, к которым его можно было бы привязать.
 		if ( !szText[0] )
 			return;
-		ChatPrintf( 0, CHAT_FILTER_NONE, "%c%s", COLOR_PLAYERNAME, szText );
+		ChatPrintf( 0, CHAT_FILTER_NONE, "%s%c%s", szMark, COLOR_PLAYERNAME, szText );
 		return;
 	}
 
 	if ( !szName[0] || !szText[0] )
 		return;
 
+	// Картинка или буква - решается ОДИН раз и здесь, пока ответ ещё дёшев и
+	// синхронен. Позже нельзя: строка может пролежать в очереди ожидания до двух
+	// секунд, и решение, принятое при отрисовке, разошлось бы с тем, под что
+	// строка уже сверстана. Отсюда же следует, что переключение gh_chat_badges
+	// внутри этого окна стоит ровно одного значка - буквы для него уже не будет.
+	// gh_chat_badges 0 означает «значка нет вовсе», а не «вместо картинки
+	// буква»: буква - это запасной вид для картинки, которая ещё не пришла, а не
+	// способ попросить убрать значок. Раньше такого способа не было: значки
+	// снимались только вместе с маркером источника через gh_chat_prefix.
+	if ( !GhBadges_Enabled() )
+		nBadge = GH_CHAT_BADGE_NONE;
+
+	const bool bBadgePicture = ( nBadge != GH_CHAT_BADGE_NONE && GhBadges_Have( nBadge ) );
+
+	if ( nBadge != GH_CHAT_BADGE_NONE && !bBadgePicture )
+	{
+		// Запасной вид: буква в настоящем цвете значка. Для staff цвет наш -
+		// у него он почти чёрный и в чате был бы дырой.
+		const char *pszBadgeHex = NULL;
+		const char *pszBadgeText = NULL;
+		switch ( nBadge )
+		{
+		case GH_CHAT_BADGE_BROADCASTER:	pszBadgeHex = GH_CHAT_HEX_BROADCASTER;	pszBadgeText = "[B]"; break;
+		case GH_CHAT_BADGE_STAFF:		pszBadgeHex = GH_CHAT_HEX_STAFF;		pszBadgeText = "[A]"; break;
+		case GH_CHAT_BADGE_MODERATOR:	pszBadgeHex = GH_CHAT_HEX_MODERATOR;	pszBadgeText = "[M]"; break;
+		case GH_CHAT_BADGE_VIP:			pszBadgeHex = GH_CHAT_HEX_VIP;			pszBadgeText = "[V]"; break;
+		case GH_CHAT_BADGE_PARTNER:		pszBadgeHex = GH_CHAT_HEX_PARTNER;		pszBadgeText = "[P]"; break;
+		case GH_CHAT_BADGE_SUBSCRIBER:	pszBadgeHex = GH_CHAT_HEX_SUBSCRIBER;	pszBadgeText = "[S]"; break;
+		}
+
+		if ( pszBadgeHex )
+		{
+			char szBadge[16];
+			Q_snprintf( szBadge, sizeof( szBadge ), "%c%s%s ", COLOR_HEXCODE, pszBadgeHex, pszBadgeText );
+			Q_strncat( szMark, szBadge, sizeof( szMark ), COPY_ALL_CHARACTERS );
+		}
+	}
+
+	// Первое сообщение помечается словом, а не подсветкой всей строки: чат
+	// рисуется поверх игры, и залитая цветом строка читалась бы хуже соседних,
+	// а не лучше. Метка идёт последней в ряду, вплотную к нику.
+	if ( bFirstMsg )
+	{
+		char szFirst[24];
+		Q_snprintf( szFirst, sizeof( szFirst ), "%c%s* ", COLOR_HEXCODE, GH_CHAT_HEX_FIRSTMSG );
+		Q_strncat( szMark, szFirst, sizeof( szMark ), COPY_ALL_CHARACTERS );
+	}
+
+	// Взводится всегда, включая ноль: строки переиспользуются, и без этого
+	// следующая унаследовала бы чужой значок.
+	SetLineBadge( bBadgePicture ? nBadge : GH_CHAT_BADGE_NONE );
+
+	// Какой словарь эмоутов действует на этой строке. Локальная игровая строка
+	// и строка из Twitch пользуются одним и тем же набором канала - это и было
+	// смыслом общего пака; строки YouTube сюда не попадают вовсе.
+	SetLineSource( nSource );
+
 	if ( Q_stricmp( szName, "SERVER" ) == 0 )
 	{
 		// Host/broadcast messages: red "SERVER" so they're unmistakably the server,
 		// not a player. (The nickname "SERVER" is reserved server-side.)
 		SetCustomColor( g_ColorRed );
-		ChatPrintf( 0, CHAT_FILTER_NONE, "%c%s%c: %s", COLOR_CUSTOM, szName, COLOR_NORMAL, szText );
+		// gh: the notification sound is armed rather than played, so it lands
+		// with the line even when the line is held for its emotes.
+		SetLineSound( true );
+		ChatPrintf( 0, CHAT_FILTER_NONE, "%s%c%s%c: %s", szMark, COLOR_CUSTOM, szName, COLOR_NORMAL, szText );
 	}
 	else
 	{
@@ -115,12 +238,12 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		// человек одинаково жёлтые ники не сопоставлялись с тем, кто где
 		// бежит, а цвет призрака игрок и так уже выбрал для себя сам.
 		SetCustomColor( Color( r, g, b, 255 ) );
-		ChatPrintf( 0, CHAT_FILTER_NONE, "%c%s%c: %s", COLOR_CUSTOM, szName, COLOR_NORMAL, szText );
+		// gh: the notification sound is armed rather than played, so it lands
+		// with the line even when the line is held for its emotes.
+		SetLineSound( true );
+		ChatPrintf( 0, CHAT_FILTER_NONE, "%s%c%s%c: %s", szMark, COLOR_CUSTOM, szName, COLOR_NORMAL, szText );
 	}
 
-	// Same notification sound HL2DM plays for incoming chat.
-	CLocalPlayerFilter filter;
-	C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "HudChat.Message" );
 }
 
 //-----------------------------------------------------------------------------
@@ -131,27 +254,19 @@ void CHudChat::MsgFunc_GhostOnlineState( bf_read &msg )
 {
 	bool bOnline = ( msg.ReadByte() != 0 );
 
-	// If we get disconnected/kicked while typing, close the input line.
-	if ( m_bGhostOnline && !bOnline && GetMessageMode() != MM_NONE )
-	{
-		StopMessageMode();
-	}
-
+	// Losing the connection no longer closes the input line: chat keeps working
+	// offline (gh_say echoes locally), so yanking the box out from under someone
+	// mid-sentence would just lose what they had typed.
 	m_bGhostOnline = bOnline;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Open the chat window - only while connected to a ghost server.
-//          In solo (not connected) the bind/command does nothing but notify.
+// Purpose: Open the chat window. Works in solo as well as online - offline the
+//          message is echoed back locally by gh_say, so the box is useful for
+//          notes to yourself and for practising binds without a server.
 //-----------------------------------------------------------------------------
 void CHudChat::StartMessageMode( int iMessageModeType )
 {
-	if ( !m_bGhostOnline )
-	{
-		Printf( CHAT_FILTER_NONE, "You must be connected to a ghost server to chat (gh_online_connect)." );
-		return;
-	}
-
 	// Ghost chat has no teams; every message goes to the global chat.
 	BaseClass::StartMessageMode( MM_SAY );
 }
@@ -206,9 +321,27 @@ Color CHudChat::GetClientColor( int clientIndex )
 //-----------------------------------------------------------------------------
 // Purpose: HL2DM parity - don't cancel/wipe chat at level change or respawn.
 //          Ghosting runs switch maps constantly; history should survive that.
+//
+//          Deliberately does NOT call BaseClass::Reset(), which would Clear()
+//          the history. What must not survive, though, is the fade DEADLINE.
+//          m_flHistoryFadeTime is an absolute gpGlobals->curtime stamp, and
+//          curtime jumps when a save is loaded - a deadline written before the
+//          load lands in the future, so the chat believes it is still fading in
+//          and paints itself. That is the box that flashes up when you load a
+//          save and hit pause immediately: pausing freezes curtime, so the
+//          stale deadline never expires and the flash stays long enough to see.
 //-----------------------------------------------------------------------------
 void CHudChat::Reset( void )
 {
+	// Order matters - StopMessageMode writes a fresh curtime-based deadline,
+	// so it has to run before the deadline is cleared.
+	if ( GetMessageMode() != MM_NONE )
+		StopMessageMode();
+
+	m_flHistoryFadeTime = 0.0f;
+
+	if ( GetChatHistory() )
+		GetChatHistory()->ResetAllFades( false, true, 0.0f );
 }
 
 //-----------------------------------------------------------------------------

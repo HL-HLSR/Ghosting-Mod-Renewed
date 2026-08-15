@@ -19,6 +19,7 @@
 #include <vgui_controls/RichText.h>
 #include <vgui_controls/Button.h>
 #include <vgui_controls/CheckButton.h>
+#include "gh_chatsource.h"		// gh: GH_CHAT_LINE_BADGES_MAX, GH_CHAT_BADGE_NONE
 
 class CBaseHudChatInputLine;
 class CBaseHudChatEntry;
@@ -85,11 +86,17 @@ enum TextColor
 //--------------------------------------------------------------------------------------------------------------
 struct TextRange
 {
-	TextRange() { preserveAlpha = false; }
+	TextRange() { preserveAlpha = false; nCode = 0; }
 	int start;
 	int end;
 	Color color;
 	bool preserveAlpha;
+	// gh: which colour code opened this range, so the badge can be anchored to
+	// the nick without guessing at offsets. Initialised HERE and not only in
+	// InsertAndColorizeText: the fallback builders never go through the switch,
+	// and stack garbage reading as a badge anchor would put a picture on a
+	// perfectly ordinary line.
+	int nCode;
 };
 
 void StripEndNewlineFromString( char *str );
@@ -147,10 +154,20 @@ public:
 	virtual void	InsertAndColorizeText( wchar_t *buf, int clientIndex );
 	virtual			void Colorize( int alpha = 255 );								///< Re-inserts the text in the appropriate colors at the given alpha
 
-
 	void			SetNameStart( int iStart ) { m_iNameStart = iStart;	}
 
+	// gh: up to GH_CHAT_LINE_BADGES_MAX badges, drawn left to right. Stamped on
+	// the line when it is emitted and consumed by Colorize.
+	void			SetLineBadge( int nFirst, int nSecond = GH_CHAT_BADGE_NONE )
+					{ m_nLineBadge[0] = nFirst; m_nLineBadge[1] = nSecond; }
+	void			GhInsertLineBadge( vgui::RichText *panel );
+
+	// gh: какой словарь эмоутов действует на этой строке - см. gh_emotes.h.
+	void			SetLineSource( int nSource ) { m_nLineSource = nSource; }
+
 protected:
+	int				m_nLineBadge[GH_CHAT_LINE_BADGES_MAX];
+	int				m_nLineSource;
 	int				m_iNameLength;
 	vgui::HFont		m_hFont;
 
@@ -161,6 +178,10 @@ protected:
 
 	CUtlVector< TextRange > m_textRanges;
 	wchar_t					*m_text;
+
+	// gh: the alpha the fade last asked Colorize for. Drawing ourselves bypasses
+	// the RichText buffer that used to carry it, so it is captured on the way past.
+	int						m_nGhFadeAlpha;
 
 	int				m_iNameStart;
 	
@@ -242,7 +263,35 @@ public:
 	
 	virtual void	Printf( int iFilter, PRINTF_FORMAT_STRING const char *fmt, ... );
 	virtual void	ChatPrintf( int iPlayerIndex, int iFilter, PRINTF_FORMAT_STRING const char *fmt, ... );
-	
+
+	// gh: the hold queue - see the block above ChatPrintf in hud_basechat.cpp.
+	// bForceAll releases everything still waiting, whatever it is waiting for.
+	void			GhPumpHeldChat( bool bForceAll );
+
+	// gh: releases every emote texture, in the only safe order - the panels let go
+	// of the ids first, then the textures are deleted. Pictures already on screen
+	// vanish; the words around them are untouched.
+	void			GhDropEmoteImages();
+	// gh: то же, но только для картинок канала Twitch. Эмодзи YouTube остаются:
+	// они принадлежат ролику, а не каналу, и лаунчер их второй раз не пришлёт.
+	void			GhDropChannelEmotes();
+
+	// gh: whether the NEXT ChatPrintf plays the notification ping. Set by the
+	// caller immediately before the call, exactly like SetCustomColor, because
+	// ChatPrintf is variadic and cannot take another parameter. Consumed and
+	// cleared by ChatPrintf, so it can never leak onto a later line.
+	void			SetLineSound( bool bPlay ) { m_bLineSound = bPlay; }
+
+	// gh: the same rail for the role badges. GH_CHAT_BADGE_*, or 0 for none -
+	// and 0 is set explicitly rather than left over, because the previous line's
+	// value would otherwise still be sitting here.
+	void			SetLineBadge( int nFirst, int nSecond = GH_CHAT_BADGE_NONE )
+					{ m_nLineBadge[0] = nFirst; m_nLineBadge[1] = nSecond; }
+
+	// gh: тот же рельс для источника строки. Решает, какой словарь эмоутов на
+	// ней действует, и потому взводится ВСЕГДА, включая обычные игровые строки.
+	void			SetLineSource( int nSource ) { m_nLineSource = nSource; }
+
 	virtual void	StartMessageMode( int iMessageModeType );
 	virtual void	StopMessageMode( void );
 	virtual void	Send( void );
@@ -305,6 +354,11 @@ protected:
 
 	CBaseHudChatInputLine	*m_pChatInput;
 	CBaseHudChatLine		*m_ChatLine;
+
+	// gh: the second half of the old ChatPrintf - everything from the first side
+	// effect onwards, run either immediately or when the hold expires.
+	void					GhEmitChatLine( const char *pmsg, int iPlayerIndex, bool bSound,
+											int nBadge1, int nBadge2, int nSource );
 	int					m_iFontHeight;
 
 	CHudChatHistory			*m_pChatHistory;
@@ -327,6 +381,10 @@ private:
 
 	int				m_iFilterFlags;
 	bool			m_bEnteringVoice;
+	bool			m_bLineSound;		// gh: armed by SetLineSound, consumed by ChatPrintf
+	int				m_nLineBadge[GH_CHAT_LINE_BADGES_MAX];	// gh: likewise, armed by SetLineBadge
+	int				m_nLineSource;		// gh: и он же для источника строки
+	bool			m_bMinimalMode;		// gh: снято с gh_chat_minimal на открытии
 
 };
 

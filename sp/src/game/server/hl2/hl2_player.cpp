@@ -60,6 +60,7 @@
 // attack buttons are stripped (PlayerRunCommand) and the CSS-style spectator
 // commands spec_next/spec_prev/spec_mode are routed to it (ClientCommand).
 #include "GhostEngine.h"
+#include "ghost_keys.h"	// GhostKeys_NoteSlotCommand: the number row
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -2780,6 +2781,12 @@ bool CHL2_Player::BumpWeapon( CBaseCombatWeapon *pWeapon )
 //-----------------------------------------------------------------------------
 bool CHL2_Player::ClientCommand( const CCommand &args )
 {
+	// The number row, for the recorded key mask. slot1..slot8 never become
+	// buttons, so this is the only place a run can learn that a weapon key was
+	// pressed. Noted, never swallowed - the command carries on to its real
+	// handler below.
+	GhostKeys_NoteSlotCommand( args[0] );
+
 	// gh_spectate: CSS-style spectator controls. The client intercepts +attack /
 	// +attack2 / +jump / +duck while in observer mode (clientmode_shared.cpp) and
 	// sends these commands; route them to the ghost spectator instead of the

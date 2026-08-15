@@ -40,6 +40,7 @@ protected:
 	// vgui overrides
 	virtual void ApplySchemeSettings( vgui::IScheme *pScheme );
 	virtual void Paint();
+	virtual void PaintBackground();
 	virtual void PaintLabel();
 
 	virtual void PaintNumbers(vgui::HFont font, int xpos, int ypos, int value);

@@ -241,6 +241,16 @@ static ConVar	cl_bobcycle( "cl_bobcycle","0.8" );
 static ConVar	cl_bob( "cl_bob","0.002" );
 static ConVar	cl_bobup( "cl_bobup","0.5" );
 
+// Weapon sway from the walk cycle. HL2 rolls, pitches and slides the viewmodel
+// with every step; Half-Life 1 held it still. Off leaves the model exactly where
+// viewmodel_fov and viewmodel_offset_* put it.
+//
+// Note the three cvars above are the engine's originals and do nothing here -
+// this code uses the HL2_BOB_* constants, not cl_bob. Setting cl_bob 0 has never
+// had any effect on the HL2 viewmodel, which is why this is its own switch.
+static ConVar	viewmodel_bobbing( "viewmodel_bobbing", "1", FCVAR_ARCHIVE,
+	"Sway the weapon model with the walk cycle. 0 holds it still, like Half-Life 1." );
+
 // Register these cvars if needed for easy tweaking
 static ConVar	v_iyaw_cycle( "v_iyaw_cycle", "2"/*, FCVAR_UNREGISTERED*/ );
 static ConVar	v_iroll_cycle( "v_iroll_cycle", "0.5"/*, FCVAR_UNREGISTERED*/ );
@@ -330,6 +340,17 @@ float CBaseHLCombatWeapon::CalcViewmodelBob( void )
 //-----------------------------------------------------------------------------
 void CBaseHLCombatWeapon::AddViewmodelBob( CBaseViewModel *viewmodel, Vector &origin, QAngle &angles )
 {
+	if ( !viewmodel_bobbing.GetBool() )
+	{
+		// Zero the shared pair as well, not just skip applying it: they are file
+		// scope and hold the last computed swing, so switching the bob off
+		// mid-stride would otherwise freeze the model at whatever offset it had
+		// reached rather than centring it.
+		g_verticalBob = 0.0f;
+		g_lateralBob = 0.0f;
+		return;
+	}
+
 	Vector	forward, right;
 	AngleVectors( angles, &forward, &right, NULL );
 

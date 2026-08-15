@@ -112,7 +112,17 @@ static ConVar v_centerspeed( "v_centerspeed","500" );
 // and motions look the most natural.
 ConVar v_viewmodel_fov( "viewmodel_fov", "54", FCVAR_ARCHIVE );
 #else
-ConVar v_viewmodel_fov( "viewmodel_fov", "54", FCVAR_CHEAT );
+// gh: was FCVAR_CHEAT, which made it useless here - the mod records sv_cheats
+// into every run's metadata, so the only way to reach it left a mark on the
+// run. It is a screen preference in the same family as viewmodel_offset_x/y/z
+// (baseviewmodel_shared.cpp) and archives alongside them.
+//
+// The floor is not cosmetic: this value reaches the renderer through
+// ScaleFOVByWidthRatio and ends up in a projection matrix, where zero or
+// negative is degenerate. 10 is far below anything usable and still safe.
+ConVar v_viewmodel_fov( "viewmodel_fov", "54", FCVAR_ARCHIVE,
+	"Field of view the weapon model is drawn with. Lower fills more of the screen, higher pulls it away.",
+	true, 10.0f, true, 100.0f );
 #endif
 ConVar mat_viewportscale( "mat_viewportscale", "1.0", FCVAR_ARCHIVE, "Scale down the main viewport (to reduce GPU impact on CPU profiling)", true, (1.0f / 640.0f), true, 1.0f );
 ConVar mat_viewportupscale( "mat_viewportupscale", "1", FCVAR_ARCHIVE, "Scale the viewport back up" );

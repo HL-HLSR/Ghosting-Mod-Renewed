@@ -30,11 +30,26 @@ using namespace vgui;
 #include "hud_numericdisplay.h"
 
 #include "convar.h"
+#include "gh_hud_layout.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 #define INIT_HEALTH -1
+
+// Layout overrides, same family as gh_speedmeter_align/_x/_y. HudLayout.res
+// still decides the default spot and the panel size; these move it from there.
+// The values are re-asserted every frame because LoadControlSettings runs again
+// on every resolution change and on hud_reloadscheme, which would otherwise
+// silently undo a one-shot SetPos.
+static ConVar gh_health_align( "gh_health_align", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Screen anchor the health offsets are measured from. 0 = leave it where HudLayout.res put it, 1-3 = top left/center/right, 4-6 = middle left/center/right, 7-9 = bottom left/center/right." );
+
+static ConVar gh_health_x( "gh_health_x", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Horizontal offset from the gh_health_align anchor, in HudLayout units (640x480 space, so it scales with the resolution)." );
+
+static ConVar gh_health_y( "gh_health_y", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Vertical offset from the gh_health_align anchor, in HudLayout units (640x480 space, so it scales with the resolution)." );
 
 //-----------------------------------------------------------------------------
 // Purpose: Health panel
@@ -51,10 +66,35 @@ public:
 	virtual void OnThink();
 			void MsgFunc_Damage( bf_read &msg );
 
+	// Records the bounds HudLayout.res just handed us. That is the align-0 anchor
+	// and the size every preset positions against, so it has to be captured
+	// before ApplyLayoutConVars() moves the panel somewhere else.
+	virtual void ApplySettings( KeyValues *inResourceData )
+	{
+		BaseClass::ApplySettings( inResourceData );
+		m_Anchor.Capture( this );
+		ApplyLayoutConVars();
+	}
+
+	// The scheme reload path runs LoadControlSettings and then InvalidateLayout,
+	// so this lands after ApplySettings and gets the last word on our position.
+	virtual void ApplySchemeSettings( vgui::IScheme *pScheme )
+	{
+		BaseClass::ApplySchemeSettings( pScheme );
+		ApplyLayoutConVars();
+	}
+
 private:
+	void ApplyLayoutConVars()
+	{
+		GH_ApplyHudLayoutConVars( this, m_Anchor, gh_health_align, gh_health_x, gh_health_y );
+	}
+
+	GhHudLayoutAnchor m_Anchor;
+
 	// old variables
 	int		m_iHealth;
-	
+
 	int		m_bitsDamage;
 };	
 
@@ -112,6 +152,11 @@ void CHudHealth::VidInit()
 //-----------------------------------------------------------------------------
 void CHudHealth::OnThink()
 {
+	// Первым делом, до выхода «здоровье не изменилось» ниже: это единственный
+	// покадровый крючок панели, а здоровье меняется пару раз в минуту. Позже -
+	// и переменные положения работали бы только когда получаешь урон.
+	ApplyLayoutConVars();
+
 	int newHealth = 0;
 	C_BasePlayer *local = C_BasePlayer::GetLocalPlayer();
 	if ( local )

@@ -16,11 +16,34 @@
 #include <vgui/ILocalize.h>
 #include <vgui/ISurface.h>
 #include "ihudlcd.h"
+#include "gh_hud_layout.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 using namespace vgui;
+
+// Layout overrides, same family as gh_speedmeter_align/_x/_y. HudLayout.res
+// still decides the default spot and the panel size; these move it from there.
+// The values are re-asserted every frame because LoadControlSettings runs again
+// on every resolution change and on hud_reloadscheme, which would otherwise
+// silently undo a one-shot SetPos.
+//
+// Both panels are declared here so the explanation is written once. AMMO2 is
+// what this codebase already calls the alt counter, so the short name matches.
+static ConVar gh_ammo_align( "gh_ammo_align", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Screen anchor the ammo counter offsets are measured from. 0 = leave it where HudLayout.res put it, 1-3 = top left/center/right, 4-6 = middle left/center/right, 7-9 = bottom left/center/right." );
+static ConVar gh_ammo_x( "gh_ammo_x", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Horizontal offset from the gh_ammo_align anchor, in HudLayout units (640x480 space, so it scales with the resolution)." );
+static ConVar gh_ammo_y( "gh_ammo_y", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Vertical offset from the gh_ammo_align anchor, in HudLayout units (640x480 space, so it scales with the resolution)." );
+
+static ConVar gh_ammo2_align( "gh_ammo2_align", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Screen anchor the alt-ammo counter offsets are measured from. 0 = leave it where HudLayout.res put it, 1-3 = top left/center/right, 4-6 = middle left/center/right, 7-9 = bottom left/center/right." );
+static ConVar gh_ammo2_x( "gh_ammo2_x", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Horizontal offset from the gh_ammo2_align anchor, in HudLayout units (640x480 space, so it scales with the resolution)." );
+static ConVar gh_ammo2_y( "gh_ammo2_y", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Vertical offset from the gh_ammo2_align anchor, in HudLayout units (640x480 space, so it scales with the resolution)." );
 
 //-----------------------------------------------------------------------------
 // Purpose: Displays current ammunition level
@@ -39,8 +62,29 @@ public:
 	void SetAmmo2(int ammo2, bool playAnimation);
 	virtual void Paint( void );
 
+	// Records the bounds HudLayout.res just handed us - the align-0 anchor.
+	virtual void ApplySettings( KeyValues *inResourceData )
+	{
+		BaseClass::ApplySettings( inResourceData );
+		m_Anchor.Capture( this );
+		ApplyLayoutConVars();
+	}
+
+	virtual void ApplySchemeSettings( vgui::IScheme *pScheme )
+	{
+		BaseClass::ApplySchemeSettings( pScheme );
+		ApplyLayoutConVars();
+	}
+
 protected:
 	virtual void OnThink();
+
+	void ApplyLayoutConVars()
+	{
+		GH_ApplyHudLayoutConVars( this, m_Anchor, gh_ammo_align, gh_ammo_x, gh_ammo_y );
+	}
+
+	GhHudLayoutAnchor m_Anchor;
 
 	void UpdateAmmoDisplays();
 	void UpdatePlayerAmmo( C_BasePlayer *player );
@@ -252,6 +296,7 @@ void CHudAmmo::UpdateVehicleAmmo( C_BasePlayer *player, IClientVehicle *pVehicle
 //-----------------------------------------------------------------------------
 void CHudAmmo::OnThink()
 {
+	ApplyLayoutConVars();
 	UpdateAmmoDisplays();
 }
 
@@ -337,10 +382,15 @@ void CHudAmmo::Paint( void )
 	BaseClass::Paint();
 
 #ifndef HL2MP
-	if ( m_hCurrentVehicle == NULL && m_iconPrimaryAmmo )
+	// Значок типа патронов. Гасится здесь, а не сбросом указателя: его
+	// переписывает WeaponsResource на каждой смене оружия.
+	if ( m_hCurrentVehicle == NULL && m_iconPrimaryAmmo && GH_ShouldPaintHudIcons() )
 	{
 		int nLabelHeight;
 		int nLabelWidth;
+		// Замер по-прежнему по строке подписи, даже когда сама подпись не
+		// рисуется: значок стоит над ней, и его место не должно зависеть от
+		// того, видно её или нет.
 		surface()->GetTextSize( m_hTextFont, m_LabelText, nLabelWidth, nLabelHeight );
 
 		// Figure out where we're going to put this
@@ -420,12 +470,33 @@ public:
 		UpdateAmmoState();
 	}
 
+	// Тот же якорь и те же переменные, что у основной панели, но свои: alt-счётчик
+	// стоит отдельно, и двигать их вместе было бы неверно.
+	virtual void ApplySettings( KeyValues *inResourceData )
+	{
+		BaseClass::ApplySettings( inResourceData );
+		m_Anchor.Capture( this );
+		ApplyLayoutConVars();
+	}
+
+	virtual void ApplySchemeSettings( vgui::IScheme *pScheme )
+	{
+		BaseClass::ApplySchemeSettings( pScheme );
+		ApplyLayoutConVars();
+	}
+
+	void ApplyLayoutConVars()
+	{
+		GH_ApplyHudLayoutConVars( this, m_Anchor, gh_ammo2_align, gh_ammo2_x, gh_ammo2_y );
+	}
+
 	virtual void Paint( void )
 	{
+		ApplyLayoutConVars();
 		BaseClass::Paint();
 
 #ifndef HL2MP
-		if ( m_iconSecondaryAmmo )
+		if ( m_iconSecondaryAmmo && GH_ShouldPaintHudIcons() )
 		{
 			int nLabelHeight;
 			int nLabelWidth;
@@ -494,6 +565,7 @@ protected:
 	}
 	
 private:
+	GhHudLayoutAnchor m_Anchor;
 	CHandle< C_BaseCombatWeapon > m_hCurrentActiveWeapon;
 	CHudTexture *m_iconSecondaryAmmo;
 	int		m_iAmmo;

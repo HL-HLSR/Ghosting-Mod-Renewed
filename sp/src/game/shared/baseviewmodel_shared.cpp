@@ -33,6 +33,41 @@ extern ConVar in_forceuser;
 #define VIEWMODEL_ANIMATION_PARITY_BITS 3
 #define SCREEN_OVERLAY_MATERIAL "vgui/screens/vgui_overlay"
 
+#if defined( CLIENT_DLL )
+//-----------------------------------------------------------------------------
+// gh: where the weapon sits on screen, as Counter-Strike has let players decide
+// since CS:GO.
+//
+// Half-Life 2 gives you viewmodel_fov and nothing else, which only pushes the
+// gun towards you or away - it cannot move it off the part of the screen you
+// are trying to look at. These three do, in the viewmodel's own space:
+//
+//   x   right (+) / left (-)
+//   y   forward (+) / back (-)
+//   z   up (+) / down (-)
+//
+// The names are Valve's rather than this mod's gh_ prefix on purpose. HL2 has
+// no convar by these names, every Counter-Strike player already has the numbers
+// memorised, and a config line copied out of a CS guide should simply work.
+//
+// The ranges are twice CS2's - x is 5 where CS2 allows 2.5, y and z are 4 where
+// it allows 2 - because this mod is not Counter-Strike and its author wanted
+// the room. Worth knowing what that buys and costs: CS2's numbers are tuned so
+// the weapon always stays on screen, and at double them it can leave almost
+// entirely, which is r_drawviewmodel 0 reached the long way round. A limit is
+// still a limit, and this one keeps the model from flying off into the level.
+//
+// ConVar min/max clamps, so a larger number is quietly pulled back to the edge
+// instead of being ignored.
+//-----------------------------------------------------------------------------
+static ConVar viewmodel_offset_x( "viewmodel_offset_x", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Move the weapon right (+) or left (-).", true, -5.0f, true, 5.0f );
+static ConVar viewmodel_offset_y( "viewmodel_offset_y", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Move the weapon forward (+) or back (-).", true, -4.0f, true, 4.0f );
+static ConVar viewmodel_offset_z( "viewmodel_offset_z", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Move the weapon up (+) or down (-).", true, -4.0f, true, 4.0f );
+#endif
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -420,6 +455,26 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 		vieweffects->ApplyShake( vmorigin, vmangles, 0.1 );	
 	}
 #endif
+
+	// gh: the player's own offset, applied in the viewmodel's space rather than
+	// the world's - so it rides the bob and the lag instead of fighting them,
+	// and "left" means left of the gun wherever the gun is pointing.
+	//
+	// Ahead of the VR override deliberately: that one replaces the whole
+	// transform because a headset decides where your hands are, and a screen
+	// preference has no business arguing with it.
+	{
+		const float flX = viewmodel_offset_x.GetFloat();
+		const float flY = viewmodel_offset_y.GetFloat();
+		const float flZ = viewmodel_offset_z.GetFloat();
+
+		if ( flX != 0.0f || flY != 0.0f || flZ != 0.0f )
+		{
+			Vector vecForward, vecRight, vecUp;
+			AngleVectors( vmangles, &vecForward, &vecRight, &vecUp );
+			vmorigin += vecRight * flX + vecForward * flY + vecUp * flZ;
+		}
+	}
 
 	if( UseVR() )
 	{

@@ -24,6 +24,8 @@
 #include <vgui_controls/AnimationController.h>
 #include "vgui_int.h"
 #include "hud_macros.h"
+#include "gh_keyshud.h"
+#include "ghost_keys.h"
 #include "hltvcamera.h"
 #include "particlemgr.h"
 #include "c_vguiscreen.h"
@@ -395,6 +397,13 @@ void ClientModeShared::Shutdown()
 //-----------------------------------------------------------------------------
 bool ClientModeShared::CreateMove( float flInputSampleTime, CUserCmd *cmd )
 {
+	// Carry the mouse wheel to the server in two otherwise unused button bits.
+	// The engine has no IN_ flag for the wheel - it is a pair of one-frame key
+	// events, usually bound straight to +jump - so without this the recorded
+	// ghost could never show a wheel hop, only the +jump it turned into.
+	if ( cmd )
+		cmd->buttons |= GhKeys_WheelBits();
+
 	// Let the player override the view.
 	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 	if(!pPlayer)
@@ -631,7 +640,13 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 {
 	if ( engine->Con_IsVisible() )
 		return 1;
-	
+
+	// Record the physical wheel for the key panel before anything downstream can
+	// swallow the event - the spectator path below returns early on the wheel,
+	// and polling it from a HUD paint would miss most scrolls, since the input
+	// system presses and releases the wheel inside a single frame.
+	GhKeys_NoteWheel( down != 0, keynum );
+
 	// Should we start typing a message?
 	if ( pszCurrentBinding &&
 		( Q_strcmp( pszCurrentBinding, "messagemode" ) == 0 ||
@@ -696,6 +711,16 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 //-----------------------------------------------------------------------------
 int ClientModeShared::HandleSpectatorKeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
 {
+	// Mouse wheel scales the free-camera speed: up faster, down slower. Matched
+	// on the key code rather than the binding, because the wheel is normally
+	// bound to invnext/invprev and a spectator has no weapons to cycle anyway.
+	// gh_spectate_speed is replicated, so the step has to happen on the server.
+	if ( down && ( keynum == MOUSE_WHEEL_UP || keynum == MOUSE_WHEEL_DOWN ) )
+	{
+		engine->ClientCmd_Unrestricted( keynum == MOUSE_WHEEL_UP ? "gh_spectate_speed_up" : "gh_spectate_speed_down" );
+		return 0;
+	}
+
 	// gh_spectate: no spectator menu in SP - Duck cycles the camera mode instead
 	// (first person / third person / free camera), like Jump does in CSS.
 	if ( down && pszCurrentBinding && Q_strcmp( pszCurrentBinding, "+duck" ) == 0 )

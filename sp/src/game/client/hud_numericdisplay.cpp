@@ -135,6 +135,10 @@ void CHudNumericDisplay::SetIsTime(bool state)
 //-----------------------------------------------------------------------------
 void CHudNumericDisplay::PaintNumbers(HFont font, int xpos, int ypos, int value)
 {
+	// One place for every HUD number: health, suit, ammo and the small secondary
+	// digits all come through here. The override keeps the size of whichever
+	// font it replaces, so the small digits stay small.
+	font = GH_GetHudFont(font);
 	surface()->DrawSetTextFont(font);
 	wchar_t unicode[6];
 	if ( !m_bIsTime )
@@ -175,11 +179,69 @@ void CHudNumericDisplay::PaintNumbers(HFont font, int xpos, int ypos, int value)
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: draws the dark plate behind the element, unless gh_hud_bg is 0.
+//			Covers HEALTH, SUIT, AMMO, AMMO2 and the UPS speedmeter in one place -
+//			they all derive from here. Skipping the base call leaves the layout
+//			and the text untouched; only the plate goes away.
+//-----------------------------------------------------------------------------
+void CHudNumericDisplay::PaintBackground( void )
+{
+	if ( !GH_ShouldPaintHudBackground() )
+		return;
+
+	// HudAnimations.txt flashes this plate to a hardcoded HL2 yellow - on weapon
+	// switch (`Animate HudAmmo BgColor "250 220 0 80"`, event WeaponChanged) and
+	// again once the weapon has settled (`HudAmmoSecondary ... "250 220 0 60"`,
+	// event WeaponUsesSecondaryAmmo). Under a non-yellow gh_hud_color that left a
+	// yellow plate behind recoloured numbers.
+	//
+	// Matching the literal colour is not enough: the animation RAMPS to the
+	// target over 0.1s and back over 1.0s, so the plate is a dim partial yellow
+	// for almost the whole flash and only hits "250 220 0" for a single frame.
+	// Instead the HUD colour is scaled by the plate's current brightness, so the
+	// flash rides the same ramp in the user's colour.
+	//
+	// Two things must NOT be caught: the resting plate ("0 0 0 76", near-black -
+	// recolouring that would repaint the entire HUD), and the red damage flashes
+	// on HudHealth/HudSuit ("100 0 0 80"), which are meant to stay red. Both fall
+	// out naturally - black has no brightness, and red has no green.
+	const Color bg = GetBgColor();
+	const int nBright = Max( Max( (int)bg.r(), (int)bg.g() ), (int)bg.b() );
+	const bool bWarmFlash = ( nBright > 8 && (int)bg.g() * 2 > (int)bg.r() );
+
+	if ( GH_IsHudColorEnabled() && bWarmFlash )
+	{
+		int r, g, b;
+		GH_ParseHudColor( r, g, b );
+
+		const float flScale = nBright / 255.0f;
+		const Color saved = bg;
+		SetBgColor( Color( (int)( r * flScale ), (int)( g * flScale ), (int)( b * flScale ), bg.a() ) );
+		BaseClass::PaintBackground();
+		SetBgColor( saved );
+		return;
+	}
+
+	BaseClass::PaintBackground();
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: draws the text
 //-----------------------------------------------------------------------------
 void CHudNumericDisplay::PaintLabel( void )
 {
-	surface()->DrawSetTextFont(m_hTextFont);
+	// Подпись гасится здесь, а не очисткой m_LabelText: Reset()/Init()
+	// переустанавливают её на каждой загрузке карты, а у панелей патронов от
+	// длины этой строки считается положение значка - пустая строка молча сдвинула
+	// бы и его. Пропуск отрисовки оставляет замеры и вёрстку нетронутыми.
+	//
+	// Одно место на HEALTH, SUIT, AMMO, ALT и спидометр - ровно так же, как
+	// gh_hud_bg гасит плашку в PaintBackground выше. Отдельный
+	// gh_speedmeter_label по-прежнему убирает только "UPS".
+	if ( !GH_ShouldPaintHudLabels() )
+		return;
+
+	surface()->DrawSetTextFont(GH_GetHudFont(m_hTextFont));
 	surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
 	surface()->DrawSetTextPos(text_xpos, text_ypos);
 	surface()->DrawUnicodeString( m_LabelText );

@@ -35,6 +35,7 @@ extern ConVar sv_backspeed;
 extern ConVar sv_waterdist;
 extern ConVar sv_specaccelerate;
 extern ConVar sv_specspeed;
+extern ConVar gh_spectate_speed;
 extern ConVar sv_specnoclip;
 
 // Vehicle convars

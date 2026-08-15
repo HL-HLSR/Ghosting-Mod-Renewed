@@ -51,6 +51,7 @@ CUtlVector< CHandle<CTriggerMultiple> >	g_hWeaponFireTriggers;
 
 extern CServerGameDLL	g_ServerGameDLL;
 extern bool				g_fGameOver;
+extern ConVar			gh_autosave;	// gh: gates the save triggers below
 ConVar showtriggers( "showtriggers", "0", FCVAR_CHEAT, "Shows trigger brushes" );
 
 bool IsTriggerClass( CBaseEntity *pEntity );
@@ -2488,7 +2489,13 @@ void CTriggerToggleSave::Touch( CBaseEntity *pOther )
 	// Only save on clients
 	if ( !pOther->IsPlayer() )
 		return;
-    
+
+	// gh: see gh_autosave in gameinterface.cpp. Bailing out BEFORE m_bDisabled is
+	// set leaves the trigger armed, so flipping the convar back to 1 mid-map
+	// restores it instead of finding it already spent.
+	if ( !gh_autosave.GetBool() )
+		return;
+
 	// Can be re-enabled
 	m_bDisabled = true;
 
@@ -2546,6 +2553,12 @@ void CTriggerSave::Touch( CBaseEntity *pOther )
 {
 	// Only save on clients
 	if ( !pOther->IsPlayer() )
+		return;
+
+	// gh: see gh_autosave in gameinterface.cpp. This returns before the
+	// UTIL_Remove below, so the trigger is not consumed - a runner who turns
+	// autosaves back on mid-map gets the map's own behaviour back untouched.
+	if ( !gh_autosave.GetBool() )
 		return;
 
 	if ( m_fDangerousTimer != 0.0f )

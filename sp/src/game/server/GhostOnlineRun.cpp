@@ -56,6 +56,17 @@ void GhostOnlineRun::updateStep(OnlineRunLine newLine) {
 	if (entity && entity->isActive) entity->updateStep(newLine);
 }
 
+// Same teardown as EndRun for the ENTITY (so RemoveOwnedEntities takes the
+// trail and the held-prop mirror with it, and no edicts leak), but the run and
+// its HUD row stay: the player is still connected, just not being drawn.
+void GhostOnlineRun::StopPlayback() {
+	if (GhostOnlineEntity *entity = ent.Get()) {
+		entity->EndRun();
+	}
+	ent = NULL;
+	isStarted = false;
+}
+
 //THEY disconnected
 void GhostOnlineRun::EndRun() {
 	if (GhostOnlineEntity *entity = ent.Get()) {

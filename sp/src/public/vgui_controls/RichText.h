@@ -82,6 +82,54 @@ public:
 
 	void InsertFade( float flSustain, float flLength );
 
+	// gh: places an image inline with the text, at the current insertion point.
+	// nTextureId is a vgui texture id (ISurface::CreateNewTextureID +
+	// DrawSetTextureRGBA), so the caller can hand over pixels that never existed
+	// as a file or a material. The image is scaled to the line height, keeping
+	// nWide/nTall's aspect ratio.
+	// flMaxS/flMaxT: how much of the texture the picture actually occupies. The
+	// surface rounds a procedural texture up to a power of two, so a 36x36 image
+	// lives in the corner of a 64x64 one; drawing the full 0..1 range would put
+	// the uninitialised remainder on screen. 1.0 means the texture is all picture.
+	// nWide/nTall are ONE FRAME's pixels even when the texture holds several: they
+	// are the aspect ratio, and an N-times-wider number would measure and draw the
+	// emote N times too wide.
+	// nFrames/nFrameMs: an animated emote is one texture holding nFrames frames
+	// side by side in a horizontal strip, played at nFrameMs per frame off the
+	// wall clock. nFrames == 1 is a still picture and behaves exactly as before.
+	// flHeightScale: this image's own height, as a multiple of the font. 0 means
+	// "follow the control scale" and is what every emote uses. A picture that is
+	// meant to sit at text size - a chat badge - passes 1.0 and is then immune to
+	// gh_chat_emote_scale, which matters more than it sounds: see below.
+	void InsertImage( int nTextureId, int nWide, int nTall, float flMaxS = 1.0f, float flMaxT = 1.0f,
+					  int nFrames = 1, int nFrameMs = 0, float flHeightScale = 0.0f );
+	static const wchar_t IMAGE_CHAR = 0xFFFC;	// Unicode OBJECT REPLACEMENT CHARACTER
+
+	// gh: inline images are drawn at this multiple of the font height. 1.0 is
+	// exactly the old behaviour (image height == font height); Twitch draws its
+	// emotes at roughly twice the text.
+	//
+	// The row grows to the tallest image the control is ACTUALLY holding - still
+	// uniformly for the whole control, never per row, because the only
+	// line-to-line advance in this class adds one scalar per row. That
+	// distinction is the whole reason images carry their own scale: before it,
+	// the first image of any kind made every row of a 12,000-character history
+	// grow to the control scale, so a badge at text size would have doubled the
+	// chat for a player who had turned emotes off and was watching a channel
+	// with no emotes at all.
+	void SetInlineImageScale( float flScale );
+
+	// The height, in real screen pixels, that an inline image is drawn at right
+	// now. The emote layer asks the launcher for artwork at exactly this size,
+	// so the picture is resampled once instead of twice.
+	int GetInlineImagePixelHeight() const;
+
+	// Drops every inline image this control is holding. The markers stay in the
+	// text stream and simply measure zero, so the surrounding words are untouched
+	// - the pictures just vanish. This is what makes freeing the textures safe:
+	// nothing may still be pointing at an id that is about to be deleted.
+	void ClearInlineImages();
+
 	void ResetAllFades( bool bHold, bool bOnlyExpired = false, float flNewSustain = -1.0f );
 
 	// sets the height of the window so all text is visible.
@@ -204,6 +252,90 @@ private:
 		float flFadeSustain;
 		int  iOriginalAlpha;
 	};
+
+	// gh: an inline image occupies exactly ONE character in the text stream -
+	// IMAGE_CHAR, the Unicode object-replacement character. Keeping it as a real
+	// character is the whole trick: line breaking, cursor positioning, selection
+	// and copy all keep working on an unchanged text stream, and only the width
+	// and the drawing of that single character are special-cased.
+	struct TInlineImage
+	{
+		int textStreamIndex;
+		int textureId;
+		int wide;			// the picture, not the texture it sits in
+		int tall;
+		float maxS;			// ONE FRAME's width in texture coordinates
+		float maxT;
+		int frames;			// 1 = a still picture; N = a horizontal strip of N
+		int frameMs;		// how long one frame is shown
+		float heightScale;	// 0 = follow the control scale; > 0 = this image's own
+	};
+	CUtlVector<TInlineImage> m_InlineImages;
+
+	// Image height = font height * this. 1.0 = the pre-emote behaviour.
+	float m_flInlineImageScale;
+
+	// What the row height is derived from, cached because GetLineHeight is asked
+	// once per row per frame and the image list is unbounded here - the chat sets
+	// maxchars -1, so it never truncates. Recomputed lazily on the next query
+	// after any wholesale change to m_InlineImages, which is one place to get
+	// wrong instead of one per mutation site.
+	float m_flMaxFixedScale;		// tallest scale among images that carry their own
+	int m_nFollowScaleImages;		// how many follow m_flInlineImageScale
+	bool m_bInlineAggregatesDirty;
+
+	// Animation bookkeeping, and the reason a control that never sees an animated
+	// image pays nothing for the feature: m_nAnimMinFrameMs stays 0 unless one was
+	// actually inserted, so OnThink's test is a single integer compare and never
+	// even reads the clock. The tick is a double because this clock's epoch is
+	// decided engine-side - an int of a Unix-epoch millisecond count overflows.
+	int m_nAnimMinFrameMs;
+	double m_dAnimTick;
+
+	const TInlineImage *FindInlineImage( int textStreamIndex ) const;
+
+	// Width of one character, honouring an image anchored at that index. Every
+	// place that measures text must go through this, or the image will be drawn
+	// at one width and measured at another - which shows up as drifting
+	// selection and a caret that lands in the wrong place.
+	int CharWidthAt( HFont font, wchar_t ch, int textStreamIndex ) const;
+
+	// The height an inline image is drawn at. const so CharWidthAt can share it:
+	// the width we measure must come from the same integer the draw uses, or the
+	// pen and the caret disagree. Note this is NOT GetLineHeight() - that one
+	// returns the max of text and image, which is the wrong numerator for an
+	// aspect ratio.
+	//
+	// The one-argument form answers for an image that follows the control scale,
+	// and stays what GetInlineImagePixelHeight() reports: that is the size the
+	// emote layer asks the launcher to resample artwork to, and emotes are
+	// exactly the images that follow the control.
+	int InlineImageHeight( HFont font ) const;
+	int InlineImageHeight( HFont font, const TInlineImage *pImg ) const;
+
+	void RecomputeInlineImageAggregates();
+
+public:
+	// gh: пока строк меньше, чем помещается, они прижимаются к НИЗУ панели, а не
+	// к верху.
+	//
+	// Так ведёт себя всякий чат: новое приходит снизу, старое уползает вверх.
+	// Стандартный RichText рисует сверху вниз, и открытый чат Half-Life 2
+	// выглядел как лист бумаги с одной строчкой наверху и пустотой под ней.
+	//
+	// Отдельным переключателем, а не поведением по умолчанию: этот же класс
+	// рисует описания в меню и консоль, где прижим к низу был бы неправильным.
+	void SetBottomAligned( bool bBottom );
+
+	// gh: разрешает крутить колесом, даже когда полоса прокрутки спрятана.
+	// Значение по-прежнему живёт в ней, видимой она быть не обязана.
+	void SetScrollWithoutBar( bool bAllow ) { m_bScrollWithoutBar = bAllow; }
+
+private:
+	// Одно определение сдвига на отрисовку и на попадание курсора.
+	int BottomAlignOffset();
+	bool m_bBottomAligned;
+	bool m_bScrollWithoutBar;
 
 	// format stream - describes changes in formatting for the text stream
 	struct TFormatStream

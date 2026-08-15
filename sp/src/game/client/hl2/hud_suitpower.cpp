@@ -183,23 +183,44 @@ void CHudSuitPower::Paint()
 	}
 
 	// draw our name
-	surface()->DrawSetTextFont(m_hTextFont);
-	surface()->DrawSetTextColor(GH_GetHudColor(m_AuxPowerColor));
-	surface()->DrawSetTextPos(text_xpos, text_ypos);
+	//
+	// Отдельная проверка, потому что эта панель - НЕ CHudNumericDisplay и печатает
+	// подпись сама. Без неё «убрать все подписи» оставило бы ровно ту, на которую
+	// бхопер смотрит весь забег.
+	// Объявлена снаружи: ниже эта же переменная переиспользуется под названия
+	// включённых устройств костюма.
+	wchar_t *tempString = NULL;
 
-	wchar_t *tempString = g_pVGuiLocalize->Find("#Valve_Hud_AUX_POWER");
+	if ( GH_ShouldPaintHudLabels() )
+	{
+		surface()->DrawSetTextFont(GH_GetHudFont(m_hTextFont));
+		surface()->DrawSetTextColor(GH_GetHudColor(m_AuxPowerColor));
+		surface()->DrawSetTextPos(text_xpos, text_ypos);
 
-	if (tempString)
-	{
-		surface()->DrawPrintText(tempString, wcslen(tempString));
-	}
-	else
-	{
-		surface()->DrawPrintText(L"AUX POWER", wcslen(L"AUX POWER"));
+		tempString = g_pVGuiLocalize->Find("#Valve_Hud_AUX_POWER");
+
+		if (tempString)
+		{
+			surface()->DrawPrintText(tempString, wcslen(tempString));
+		}
+		else
+		{
+			surface()->DrawPrintText(L"AUX POWER", wcslen(L"AUX POWER"));
+		}
 	}
 
 	if ( m_iActiveSuitDevices )
 	{
+		// Свой шрифт и свой цвет, а не то, что осталось от блока выше.
+		//
+		// Раньше эти названия ничего не задавали и рисовались состоянием,
+		// оставшимся от "AUX POWER" - а тот блок стоит под условием, которое
+		// может и не выполниться (gh_hud_labels 0). Тогда SPRINT доставался
+		// цвет и шрифт от того, кто рисовал последним, и перекраска HUD его не
+		// касалась вовсе.
+		surface()->DrawSetTextFont(GH_GetHudFont(m_hTextFont));
+		surface()->DrawSetTextColor(GH_GetHudColor(m_AuxPowerColor));
+
 		// draw the additional text
 		int ypos = text2_ypos;
 

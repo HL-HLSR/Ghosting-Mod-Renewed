@@ -26,6 +26,68 @@ static ConVar cl_showfps( "cl_showfps", "0", 0, "Draw fps meter at top of screen
 static ConVar cl_showpos( "cl_showpos", "0", 0, "Draw current position at top of screen" );
 static ConVar cl_showbattery( "cl_showbattery", "0", 0, "Draw current battery level at top of screen when on battery power" );
 
+//-----------------------------------------------------------------------------
+// Live font control for the cl_showfps and cl_showpos readouts.
+//
+// Both are drawn by this one panel, which takes its font from the ENGINE's
+// scheme ("DefaultFixedOutline") - that is why the only way to restyle them
+// used to be editing platform/resource/sourceschemebase.res and restarting.
+// These cvars build their own fonts at runtime instead, one handle each,
+// re-glyphed in place on change. An empty face name falls back to the scheme
+// font, so the stock look is always one `gh_showfps_font ""` away.
+//-----------------------------------------------------------------------------
+static bool g_bGhFpsFontsDirty = true;
+static void GhFpsFont_Changed( IConVar *var, const char *pOldValue, float flOldValue )
+{
+	g_bGhFpsFontsDirty = true;
+}
+
+// Both default to "no override", which reproduces the stock readout EXACTLY:
+// the scheme's DefaultFixedOutline is resolution-aware (tall 10 / tall_lodef 15
+// / tall_hidef 20), and any fixed pixel size we substituted would be visibly
+// wrong on a high-resolution display. A runtime font is built only once the
+// user asks for one - by naming a face, or by setting a size, or both.
+static ConVar gh_showfps_font( "gh_showfps_font", "", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Font face for the cl_showfps readout, e.g. \"Lucida Console\" or \"Tahoma\". Empty = the stock scheme font.", GhFpsFont_Changed );
+static ConVar gh_showfps_fontsize( "gh_showfps_fontsize", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Font height in pixels for the cl_showfps readout. 0 = the stock scheme font's own size.", true, 0, true, 128, GhFpsFont_Changed );
+static ConVar gh_showfps_fontweight( "gh_showfps_fontweight", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Font weight for the cl_showfps readout. 0 = normal, 700-1000 = bold.", true, 0, true, 1000, GhFpsFont_Changed );
+static ConVar gh_showfps_fontoutline( "gh_showfps_fontoutline", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Outline the cl_showfps readout so it stays readable on bright scenery.", GhFpsFont_Changed );
+
+static ConVar gh_showpos_font( "gh_showpos_font", "", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Font face for the cl_showpos readout, e.g. \"Lucida Console\" or \"Tahoma\". Empty = the stock scheme font.", GhFpsFont_Changed );
+static ConVar gh_showpos_fontsize( "gh_showpos_fontsize", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Font height in pixels for the cl_showpos readout. 0 = the stock scheme font's own size.", true, 0, true, 128, GhFpsFont_Changed );
+static ConVar gh_showpos_fontweight( "gh_showpos_fontweight", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Font weight for the cl_showpos readout. 0 = normal, 700-1000 = bold.", true, 0, true, 1000, GhFpsFont_Changed );
+static ConVar gh_showpos_fontoutline( "gh_showpos_fontoutline", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Outline the cl_showpos readout so it stays readable on bright scenery.", GhFpsFont_Changed );
+
+// All eight cvars are FCVAR_ARCHIVE, so anything typed once is written into
+// config.cfg and keeps overriding the built-in defaults on every later launch -
+// including values from an older build. This puts the stock scheme font back in
+// one step instead of eight.
+static void GhShowFontReset_f( void )
+{
+	gh_showfps_font.SetValue( "" );
+	gh_showfps_fontsize.SetValue( 0 );
+	gh_showfps_fontweight.SetValue( 0 );
+	gh_showfps_fontoutline.SetValue( 1 );
+
+	gh_showpos_font.SetValue( "" );
+	gh_showpos_fontsize.SetValue( 0 );
+	gh_showpos_fontweight.SetValue( 0 );
+	gh_showpos_fontoutline.SetValue( 1 );
+
+	g_bGhFpsFontsDirty = true;
+	Msg( "gh_showfont_reset: cl_showfps and cl_showpos are back on the stock scheme font\n"
+		 "(resource/sourceschemebase.res DefaultFixedOutline).\n" );
+}
+static ConCommand gh_showfont_reset( "gh_showfont_reset", GhShowFontReset_f,
+	"Reset the cl_showfps / cl_showpos font cvars back to the stock scheme font." );
+
 extern bool g_bDisplayParticlePerformance;
 int GetParticlePerformance();
 
@@ -52,6 +114,13 @@ protected:
 
 private:
 	void ComputeSize( void );
+	// Rebuilds the two runtime fonts from the gh_show*_font* cvars. Handles are
+	// allocated once and re-glyphed, because vgui has no DestroyFont.
+	void UpdateFonts( void );
+	// The font a readout should draw with: its own if configured, else the
+	// scheme font the panel has always used.
+	vgui::HFont FpsFont( void ) const { return ( m_bFpsFontUsable && m_hFpsFont != vgui::INVALID_FONT ) ? m_hFpsFont : m_hFont; }
+	vgui::HFont PosFont( void ) const { return ( m_bPosFontUsable && m_hPosFont != vgui::INVALID_FONT ) ? m_hPosFont : m_hFont; }
 	void InitAverages()
 	{
 		m_AverageFPS = -1;
@@ -61,6 +130,12 @@ private:
 	}
 
 	vgui::HFont		m_hFont;
+	vgui::HFont		m_hFpsFont;
+	vgui::HFont		m_hPosFont;
+	// Handles are created once and re-glyphed forever (vgui has no DestroyFont),
+	// so "not in use" is tracked separately rather than by dropping the handle.
+	bool			m_bFpsFontUsable;
+	bool			m_bPosFontUsable;
 	float			m_AverageFPS;
 	float			m_lastRealTime;
 	int				m_high;
@@ -86,6 +161,10 @@ CFPSPanel::CFPSPanel( vgui::VPANEL parent ) : BaseClass( NULL, "CFPSPanel" )
 	SetPaintBackgroundEnabled( false );
 
 	m_hFont = 0;
+	m_hFpsFont = vgui::INVALID_FONT;
+	m_hPosFont = vgui::INVALID_FONT;
+	m_bFpsFontUsable = false;
+	m_bPosFontUsable = false;
 	m_BatteryPercent = -1;
 	m_lastBatteryPercent = -1.0f;
 
@@ -127,7 +206,13 @@ void CFPSPanel::ComputeSize( void )
 		y += XBOX_MINBORDERSAFE * tall;
 	}
 	SetPos( x, y );
-	SetSize( FPS_PANEL_WIDTH, 4 * vgui::surface()->GetFontTall( m_hFont ) + 8 );
+
+	// vgui clips Paint to the panel bounds, so the panel has to grow with the
+	// fonts or a larger gh_showpos_fontsize just shears the bottom rows off.
+	// One fps row, then pos/ang/vel and the battery line in the pos font.
+	const int fpsTall = vgui::surface()->GetFontTall( FpsFont() );
+	const int posTall = vgui::surface()->GetFontTall( PosFont() );
+	SetSize( FPS_PANEL_WIDTH, fpsTall + 4 * posTall + 12 );
 }
 
 void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
@@ -136,6 +221,94 @@ void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 
 	m_hFont = pScheme->GetFont( "DefaultFixedOutline" );
 	Assert( m_hFont );
+
+	// A scheme reload (resolution change, language change) resets the font
+	// cache, so the runtime fonts have to be re-glyphed alongside the scheme one.
+	g_bGhFpsFontsDirty = true;
+	UpdateFonts();
+
+	ComputeSize();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Builds the cl_showfps / cl_showpos fonts from their cvars.
+//			The two HFont handles are created once and re-used: vgui exposes
+//			CreateFont but no matching destroy, so rebuilding a handle per edit
+//			would leak one font for every keystroke in the console.
+//-----------------------------------------------------------------------------
+void CFPSPanel::UpdateFonts( void )
+{
+	if ( !g_bGhFpsFontsDirty )
+		return;
+	g_bGhFpsFontsDirty = false;
+
+	struct
+	{
+		vgui::HFont		*pHandle;
+		bool			*pUsable;
+		const char		*pFace;
+		int				 tall;
+		int				 weight;
+		bool			 bOutline;
+	}
+	fonts[] =
+	{
+		{ &m_hFpsFont, &m_bFpsFontUsable, gh_showfps_font.GetString(), gh_showfps_fontsize.GetInt(), gh_showfps_fontweight.GetInt(), gh_showfps_fontoutline.GetBool() },
+		{ &m_hPosFont, &m_bPosFontUsable, gh_showpos_font.GetString(), gh_showpos_fontsize.GetInt(), gh_showpos_fontweight.GetInt(), gh_showpos_fontoutline.GetBool() },
+	};
+
+	for ( int i = 0; i < ARRAYSIZE( fonts ); i++ )
+	{
+		const char *pFace = fonts[i].pFace;
+		int tall = fonts[i].tall;
+
+		// Treat a few "I meant nothing" spellings as empty. FCVAR_ARCHIVE means
+		// whatever was typed once lives in config.cfg forever, and people reach
+		// for 0/none/default when they want the stock font back.
+		if ( pFace && ( !Q_stricmp( pFace, "0" ) || !Q_stricmp( pFace, "none" ) || !Q_stricmp( pFace, "default" ) ) )
+			pFace = "";
+
+		// Nothing asked for -> stock scheme font, untouched. Naming a face OR
+		// setting a size is enough to opt in; whichever one was left alone gets
+		// a sane stand-in (the face the scheme itself uses on Windows, and the
+		// size it uses at 1080p).
+		const bool bWantOverride = ( pFace && pFace[0] ) || tall > 0;
+		if ( !bWantOverride )
+		{
+			*fonts[i].pUsable = false;
+			continue;
+		}
+		if ( !pFace || !pFace[0] )
+			pFace = "Lucida Console";
+		if ( tall <= 0 )
+			tall = 10;
+
+		if ( *fonts[i].pHandle == vgui::INVALID_FONT )
+		{
+			*fonts[i].pHandle = vgui::surface()->CreateFont();
+		}
+
+		int flags = vgui::ISurface::FONTFLAG_ANTIALIAS;
+		if ( fonts[i].bOutline )
+			flags |= vgui::ISurface::FONTFLAG_OUTLINE;
+
+		// A face the system does not have makes SetFontGlyphSet fail; drop back
+		// to the scheme font rather than drawing nothing at all.
+		if ( !vgui::surface()->SetFontGlyphSet( *fonts[i].pHandle, pFace,
+											    tall, fonts[i].weight, 0, 0, flags ) )
+		{
+			// Keep the handle and remember it separately instead of overwriting
+			// it with INVALID_FONT. Dropping it here meant the next edit created
+			// yet another handle, and vgui has no DestroyFont - so typing a face
+			// name character by character leaked one font per keystroke.
+			Warning( "gh: font \"%s\" not available, falling back to the scheme font.\n", pFace );
+			*fonts[i].pUsable = false;
+		}
+		else
+		{
+			*fonts[i].pUsable = true;
+		}
+	}
 
 	ComputeSize();
 }
@@ -146,6 +319,9 @@ void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 //-----------------------------------------------------------------------------
 void CFPSPanel::OnTick( void )
 {
+	// Picks up console edits to the gh_show*_font* cvars without a restart.
+	UpdateFonts();
+
 	bool bVisible = ShouldDraw();
 	if ( IsVisible() != bVisible )
 	{
@@ -214,7 +390,10 @@ void GetFPSColor( int nFps, unsigned char ucColor[3] )
 //-----------------------------------------------------------------------------
 void CFPSPanel::Paint() 
 {
-	int i = 0;
+	// Running y cursor. The rows used to be stacked as i * (fontTall + 2) off a
+	// single shared font; now fps and pos can be different sizes, so each row
+	// advances by the height of the font it was actually drawn in.
+	int yRow = 2;
 	int x = 2;
 
 	if ( g_bDisplayParticlePerformance )
@@ -235,8 +414,6 @@ void CFPSPanel::Paint()
 	{
 		if ( m_lastRealTime != -1.0f )
 		{
-			i++;
-
 			int nFps = -1;
 			unsigned char ucColor[3];
 			if ( cl_showfps.GetInt() == 2 )
@@ -263,15 +440,17 @@ void CFPSPanel::Paint()
 				nFps = static_cast<int>( m_AverageFPS );
 				float frameMS = realFrameTime * 1000.0f;
 				GetFPSColor( nFps, ucColor );
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps (%3i, %3i) %.1f ms on %s", nFps, m_low, m_high, frameMS, engine->GetLevelName() );
-			} 
+				g_pMatSystemSurface->DrawColoredText( FpsFont(), x, yRow, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps (%3i, %3i) %.1f ms on %s", nFps, m_low, m_high, frameMS, engine->GetLevelName() );
+			}
 			else
 			{
 				m_AverageFPS = -1;
 				nFps = static_cast<int>( 1.0f / realFrameTime );
 				GetFPSColor( nFps, ucColor );
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps on %s", nFps, engine->GetLevelName() );
+				g_pMatSystemSurface->DrawColoredText( FpsFont(), x, yRow, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps on %s", nFps, engine->GetLevelName() );
 			}
+
+			yRow += vgui::surface()->GetFontTall( FpsFont() ) + 2;
 		}
 	}
 	m_lastRealTime = gpGlobals->realtime;
@@ -291,17 +470,19 @@ void CFPSPanel::Paint()
 			}
 		}
 
-		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2+ i * ( vgui::surface()->GetFontTall( m_hFont ) + 2 ), 
-											  255, 255, 255, 255, 
-											  "pos:  %.02f %.02f %.02f", 
-											  vecOrigin.x, vecOrigin.y, vecOrigin.z );
-		i++;
+		const int posRowHeight = vgui::surface()->GetFontTall( PosFont() ) + 2;
 
-		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * ( vgui::surface()->GetFontTall( m_hFont ) + 2 ), 
-											  255, 255, 255, 255, 
-											  "ang:  %.02f %.02f %.02f", 
+		g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
+											  255, 255, 255, 255,
+											  "pos:  %.02f %.02f %.02f",
+											  vecOrigin.x, vecOrigin.y, vecOrigin.z );
+		yRow += posRowHeight;
+
+		g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
+											  255, 255, 255, 255,
+											  "ang:  %.02f %.02f %.02f",
 											  angles.x, angles.y, angles.z );
-		i++;
+		yRow += posRowHeight;
 
 		Vector vel( 0, 0, 0 );
 		C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
@@ -310,10 +491,11 @@ void CFPSPanel::Paint()
 			vel = player->GetLocalVelocity();
 		}
 
-		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * ( vgui::surface()->GetFontTall( m_hFont ) + 2 ), 
-											  255, 255, 255, 255, 
-											  "vel:  %.2f", 
+		g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
+											  255, 255, 255, 255,
+											  "vel:  %.2f",
 											  vel.Length() );
+		yRow += posRowHeight;
 	}
 	
 	if ( cl_showbattery.GetInt() > 0 )
@@ -329,13 +511,13 @@ void CFPSPanel::Paint()
 		{
 			if ( m_BatteryPercent == 255 )
 			{
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2+ i * ( vgui::surface()->GetFontTall( m_hFont ) + 2 ), 
-													 255, 255, 255, 255,  "battery: On AC" );	
+				g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
+													 255, 255, 255, 255,  "battery: On AC" );
 			}
 			else
 			{
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2+ i * ( vgui::surface()->GetFontTall( m_hFont ) + 2 ), 
-											 255, 255, 255, 255,  "battery:  %d%%",m_BatteryPercent );	
+				g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
+											 255, 255, 255, 255,  "battery:  %d%%",m_BatteryPercent );
 			}
 		}
 	}

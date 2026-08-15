@@ -8,6 +8,8 @@
 #include "c_baseplayer.h"
 #include "c_ghost_animating.h"
 #include "ghost_weapons.h"
+#include "gh_hud_color.h"
+#include "cdll_util.h"
 
 using namespace vgui;
 
@@ -715,14 +717,21 @@ void CHudGhostSpectate::Paint()
 	                    : (m_iMode == 2) ? "Third Person"
 	                    :                  "Free Camera";
 
-	// Target stats + weapon straight off the observed ghost entity.
-	int hp = -1;
+	// Target stats + weapon straight off the observed ghost entity. Armour, clip
+	// and reserve have been on the wire since DT_GhostAnimating gained them; they
+	// were simply never drawn. -1 means "unknown or not applicable" - an old .gho
+	// from before the stat block, or a weapon with no clip - and every reader
+	// below treats it as "say nothing" rather than "zero".
+	int hp = -1, armor = -1, clip = -1, ammo = -1;
 	const char* weapStr = "";
 	if (C_BasePlayer* pl = C_BasePlayer::GetLocalPlayer())
 	{
 		if (C_GhostAnimating* gh = dynamic_cast<C_GhostAnimating*>(pl->GetObserverTarget()))
 		{
 			hp = gh->GetGhostHealth();
+			armor = gh->GetGhostArmor();
+			clip = gh->GetGhostClip();
+			ammo = gh->GetGhostAmmo();
 			weapStr = GhostWeapon_DisplayName(gh->GetGhostWeapon());
 		}
 	}
@@ -737,8 +746,10 @@ void CHudGhostSpectate::Paint()
 	g_pVGuiLocalize->ConvertANSIToUnicode(modeStr, wbuf, sizeof(wbuf));
 	DrawText(m_hFontSmall, w - margin - TextWidth(m_hFontSmall, wbuf), topTextY, gold, wbuf);
 
-	// --- Bottom bar: name (+hp) centered, weapon right ---
-	if (m_szName[0] && hp >= 0)
+	// --- Bottom bar: name (hp) (suit) centered, weapon + ammo right ---
+	if (m_szName[0] && hp >= 0 && armor >= 0)
+		Q_snprintf(abuf, sizeof(abuf), "%s (%d) (%d)", m_szName, hp, armor);
+	else if (m_szName[0] && hp >= 0)
 		Q_snprintf(abuf, sizeof(abuf), "%s (%d)", m_szName, hp);
 	else if (m_szName[0])
 		Q_snprintf(abuf, sizeof(abuf), "%s", m_szName);
@@ -748,17 +759,34 @@ void CHudGhostSpectate::Paint()
 	int nameY = h - botH + (botH - bigTall) / 2;
 	DrawText(m_hFontBig, (w - TextWidth(m_hFontBig, wbuf)) / 2, nameY, gold, wbuf);
 
+	// Weapon name with the ghost's ammo after it. A melee weapon and the gravity
+	// gun report -1 for both counters, so they keep showing just their name; a
+	// weapon that feeds straight from reserve (no clip) shows the single number
+	// it actually has.
 	if (weapStr[0] && m_szName[0])
 	{
-		g_pVGuiLocalize->ConvertANSIToUnicode(weapStr, wbuf, sizeof(wbuf));
+		if (clip >= 0 && ammo >= 0)
+			Q_snprintf(abuf, sizeof(abuf), "%s   %d / %d", weapStr, clip, ammo);
+		else if (clip >= 0)
+			Q_snprintf(abuf, sizeof(abuf), "%s   %d", weapStr, clip);
+		else if (ammo >= 0)
+			Q_snprintf(abuf, sizeof(abuf), "%s   %d", weapStr, ammo);
+		else
+			Q_snprintf(abuf, sizeof(abuf), "%s", weapStr);
+		g_pVGuiLocalize->ConvertANSIToUnicode(abuf, wbuf, sizeof(wbuf));
 		DrawText(m_hFontSmall, w - margin - TextWidth(m_hFontSmall, wbuf),
 			h - botH + (botH - smallTall) / 2, grey, wbuf);
 	}
 
 	// --- Ghost UPS just above the name, first person only (it replaces the
-	// player's own speedometer, which is hidden while spectating) ---
+	// player's own speedometer, which is hidden while spectating). Health and
+	// suit are not repeated out here: they already ride along in brackets on the
+	// name line, and two more numbers pinned to the screen edges read as a
+	// second HUD rather than as part of this one.
 	if (m_iMode == 1 && m_szName[0])
 	{
+		int rowY = h - botH - smallTall - smallTall / 4;
+
 		float speed = 0.0f;
 		if (C_BasePlayer* pl = C_BasePlayer::GetLocalPlayer())
 		{
@@ -768,7 +796,7 @@ void CHudGhostSpectate::Paint()
 		Q_snprintf(abuf, sizeof(abuf), "UPS: %d", (int)(speed + 0.5f));
 		g_pVGuiLocalize->ConvertANSIToUnicode(abuf, wbuf, sizeof(wbuf));
 		DrawText(m_hFontSmall, (w - TextWidth(m_hFontSmall, wbuf)) / 2,
-			h - botH - smallTall - smallTall / 4, Color(255, 255, 255, 220), wbuf);
+			rowY, Color(255, 255, 255, 220), wbuf);
 	}
 }
 
@@ -779,5 +807,145 @@ void CHudGhostSpectate::Paint()
 bool GhostSpec_ClientSpectating()
 {
 	return g_pGhostSpectateHud && g_pGhostSpectateHud->IsSpectateActive();
+}
+
+//-----------------------------------------------------------------------------
+// Floating ghost names.
+//
+// The name over a ghost used to be a server-side debug overlay: EntityText(0,
+// name, 0), re-issued every server tick at the middle of the collision box.
+// That gave no font, no colour, no size, no toggle, and - because the position
+// came from the server tick while the model on screen is interpolated between
+// snapshots - a name that visibly trailed the ghost it belonged to, worst on
+// online ghosts moving between packets. It is a client element now: it reads
+// the name straight off the entity it is naming, so it can never drift from it.
+//-----------------------------------------------------------------------------
+static ConVar gh_ghost_names("gh_ghost_names", "1",
+	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Draw each ghost's name above it. 0 = no floating names.");
+
+static ConVar gh_ghost_names_dist("gh_ghost_names_dist", "2000",
+	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Distance in units past which a ghost's name stops being drawn (it fades out "
+	"over the last quarter). 0 = draw at any distance.");
+
+static ConVar gh_ghost_names_own_color("gh_ghost_names_own_color", "1",
+	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Draw every name in that ghost's own colour, so a name matches the body it "
+	"belongs to. 0 = draw them all in the HUD colour.");
+
+class CHudGhostNames : public CHudElement, public Panel
+{
+	DECLARE_CLASS_SIMPLE(CHudGhostNames, Panel);
+
+public:
+	CHudGhostNames(const char *pElementName);
+	virtual void ApplySchemeSettings(IScheme *pScheme);
+	virtual bool ShouldDraw() { return gh_ghost_names.GetBool() && CHudElement::ShouldDraw(); }
+	virtual void Paint();
+
+private:
+	vgui::HFont m_hFont;
+};
+
+DECLARE_HUDELEMENT(CHudGhostNames);
+
+CHudGhostNames::CHudGhostNames(const char *pElementName)
+	: CHudElement(pElementName), Panel(NULL, "HudGhostNames")
+{
+	SetParent(g_pClientMode->GetViewport());
+	SetPaintBackgroundEnabled(false);
+	// Under the spectator letterbox (190) and the ghost table, over the world.
+	SetZPos(120);
+	m_hFont = 0;
+}
+
+void CHudGhostNames::ApplySchemeSettings(IScheme *pScheme)
+{
+	BaseClass::ApplySchemeSettings(pScheme);
+	m_hFont = pScheme->GetFont("Default", true /*proportional*/);
+	// Screen-space projection returns real pixels, so the panel has to cover the
+	// whole screen for panel-local coordinates to mean the same thing.
+	int w, h;
+	surface()->GetScreenSize(w, h);
+	SetBounds(0, 0, w, h);
+}
+
+void CHudGhostNames::Paint()
+{
+	const CUtlVector< C_GhostAnimating * > &ghosts = C_GhostAnimating::GhostList();
+	if (ghosts.Count() == 0)
+		return;
+
+	// The render origin, not the player's eye: while spectating or in a free
+	// camera the two are in different places, and distance should be measured
+	// from where the picture is actually taken.
+	const Vector vViewer = MainViewOrigin();
+	const float flMaxDist = gh_ghost_names_dist.GetFloat();
+	const int fontTall = surface()->GetFontTall(m_hFont);
+
+	wchar_t wbuf[80];
+
+	for (int i = 0; i < ghosts.Count(); i++)
+	{
+		C_GhostAnimating *gh = ghosts[i];
+		if (!gh)
+			continue;
+
+		const char *pszLabel = gh->GetGhostLabel();
+		if (!pszLabel || !pszLabel[0])
+			continue;
+
+		// Nothing to name: no snapshot yet, parked between maps, or we are
+		// looking out of this very ghost's eyes - where the label would sit
+		// inside the camera.
+		if (gh->IsDormant() || gh->IsEffectActive(EF_NODRAW) || gh->IsLocalPlayerWatchingInEye())
+			continue;
+
+		const float flDist = vViewer.DistTo(gh->GetAbsOrigin());
+		if (flMaxDist > 0.0f && flDist > flMaxDist)
+			continue;
+
+		// A hand above the head. The old overlay sat at the middle of the
+		// collision box, i.e. chest height, which read as a label on the torso.
+		int sx = 0, sy = 0;
+		if (!GetVectorInScreenSpace(gh->EyePosition() + Vector(0, 0, 12), sx, sy))
+			continue;	// behind the camera
+
+		int alpha = 255;
+		if (flMaxDist > 0.0f)
+		{
+			const float flFadeFrom = flMaxDist * 0.75f;
+			if (flDist > flFadeFrom)
+				alpha = (int)(255.0f * (1.0f - (flDist - flFadeFrom) / (flMaxDist - flFadeFrom)));
+			if (alpha <= 0)
+				continue;
+		}
+
+		Color c = GH_GetHudColor(Color(255, 220, 70, 255));
+		if (gh_ghost_names_own_color.GetBool())
+		{
+			const color32 rc = gh->GetRenderColor();
+			c = Color(rc.r, rc.g, rc.b, 255);
+		}
+		c[3] = alpha;
+
+		g_pVGuiLocalize->ConvertANSIToUnicode(pszLabel, wbuf, sizeof(wbuf));
+		int tw = 0, th = 0;
+		surface()->GetTextSize(m_hFont, wbuf, tw, th);
+		const int x = sx - tw / 2;
+		const int y = sy - fontTall;
+
+		// Dark pass underneath first: ghost colours are light by default and
+		// disappear against concrete, snow and skybox without it.
+		surface()->DrawSetTextFont(m_hFont);
+		surface()->DrawSetTextColor(Color(0, 0, 0, (alpha * 180) / 255));
+		surface()->DrawSetTextPos(x + 1, y + 1);
+		surface()->DrawPrintText(wbuf, wcslen(wbuf));
+
+		surface()->DrawSetTextColor(c);
+		surface()->DrawSetTextPos(x, y);
+		surface()->DrawPrintText(wbuf, wcslen(wbuf));
+	}
 }
 

@@ -46,6 +46,14 @@ ConVar	sv_noclipaccelerate( "sv_noclipaccelerate", "5", FCVAR_NOTIFY | FCVAR_ARC
 ConVar	sv_noclipspeed	( "sv_noclipspeed", "5", FCVAR_ARCHIVE | FCVAR_NOTIFY | FCVAR_REPLICATED);
 ConVar	sv_specaccelerate( "sv_specaccelerate", "5", FCVAR_NOTIFY | FCVAR_ARCHIVE | FCVAR_REPLICATED);
 ConVar	sv_specspeed	( "sv_specspeed", "3", FCVAR_ARCHIVE | FCVAR_NOTIFY | FCVAR_REPLICATED);
+
+// Mouse-wheel speed control for gh_spectate. A separate multiplier rather than
+// writing sv_specspeed directly: that one is FCVAR_NOTIFY (every notch would
+// print a change announcement) and FCVAR_ARCHIVE (the wheel position would get
+// baked into the user's config). This one is deliberately neither.
+ConVar	gh_spectate_speed( "gh_spectate_speed", "1.0", FCVAR_REPLICATED,
+	"Speed multiplier for the gh_spectate free camera. Mouse wheel adjusts it while spectating.",
+	true, 0.05f, true, 20.0f );
 ConVar	sv_specnoclip	( "sv_specnoclip", "1", FCVAR_ARCHIVE | FCVAR_NOTIFY | FCVAR_REPLICATED);
 
 #if defined( CSTRIKE_DLL ) || defined( HL1MP_DLL )

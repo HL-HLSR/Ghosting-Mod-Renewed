@@ -98,4 +98,12 @@ private:
 	// dereferenced by EndRun.
 	EHANDLE m_hTrail;
 
+public:
+	// Recolour a ghost that is already on the map. Colours arrive once, in the
+	// connect packet, and used to stay whatever they were at the moment somebody
+	// joined - changing gh_ghost_color mid-session was invisible to everyone
+	// else until they reconnected. The host relays the change now, and this is
+	// what applies it without disturbing anything else about the ghost.
+	void UpdateColors(unsigned char gr, unsigned char gg, unsigned char gb,
+					  unsigned char tr, unsigned char tg, unsigned char tb);
 };

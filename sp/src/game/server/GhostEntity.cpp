@@ -3,6 +3,7 @@
 #include "GhostEngine.h"
 #include "ghosthud.h"
 #include "ghost_weapons.h"
+#include "ghost_keys.h"
 #include "filesystem.h"
 #include "Sprite.h"		// SF_SPRITE_TEMPORARY
 
@@ -27,6 +28,9 @@ IMPLEMENT_SERVERCLASS_ST(CGhostAnimating, DT_GhostAnimating)
 	SendPropInt(SENDINFO(m_iGhostClip), 12),
 	SendPropInt(SENDINFO(m_iGhostAmmo), 12),
 	SendPropFloat(SENDINFO(m_flGhostSpeed), 0, SPROP_NOSCALE),
+	SendPropString(SENDINFO(m_szGhostLabel)),
+	// Every GhostKeyBit_t there is; widen GHOST_KEY_BITS with the enum.
+	SendPropInt(SENDINFO(m_iGhostKeys), GHOST_KEY_BITS, SPROP_UNSIGNED),
 END_SEND_TABLE()
 
 CGhostAnimating::CGhostAnimating() {
@@ -40,6 +44,21 @@ CGhostAnimating::CGhostAnimating() {
 	m_flGhostSpeed = 0.0f;
 	m_iStatsWeapon = 0;
 	m_szHeldModel[0] = 0;
+	m_szGhostLabel.GetForModify()[0] = 0;
+	m_iGhostKeys = 0;
+}
+
+void CGhostAnimating::SetGhostLabel( const char* pszLabel )
+{
+	if ( !pszLabel )
+		pszLabel = "";
+	// GetForModify() marks the property dirty on its own, and Think runs a
+	// hundred times a second - writing unconditionally would put the whole
+	// string in every snapshot. The text only moves when a run starts or a
+	// player pauses, so compare first and touch it only then.
+	if ( Q_strcmp( m_szGhostLabel.Get(), pszLabel ) == 0 )
+		return;
+	Q_strncpy( m_szGhostLabel.GetForModify(), pszLabel, GHOST_LABEL_LENGTH );
 }
 
 void CGhostAnimating::SetGhostWeapon(int iWeapon) {
@@ -295,6 +314,21 @@ void CGhostAnimating::RemoveHeldPropNow() {
 	m_szHeldModel[0] = 0;
 }
 
+void CGhostAnimating::Precache() {
+	BaseClass::Precache();
+
+	// Every weapon sound a ghost can make while somebody watches it in first
+	// person. The ghost emits these itself, and a sound the map never precached
+	// - the crowbar on a map where the player carries no crowbar - would give a
+	// console warning and silence instead of a swing. Both ghost types come
+	// through here, so online ghosts are covered by the same loop.
+	for (int i = 1; i < GHOST_WEAPON_COUNT; i++) {
+		const char* snd = GhostWeapon_FireSound(i);
+		if (snd && snd[0])
+			PrecacheScriptSound(snd);
+	}
+}
+
 void CGhostAnimating::UpdateOnRemove() {
 	// The ghost is going away (run ended / disconnect) - let the carried prop
 	// finish with the same fall + fade instead of popping out of existence.
@@ -331,14 +365,37 @@ void CGhostAnimating::SetGhostStats(int hp, int armor, int clip, int ammo) {
 	m_iGhostAmmo = ammo;
 
 	if (bFired)
-		GhostSpec_OnGhostFired(this);
+		GhostSpec_OnGhostAction(this, GHOST_VM_PRIMARY);
 }
 
-// True when the local player is watching `ent` through its eyes - used to skip
-// the floating name label (it would sit inside the camera) on both ghost types.
-bool GhostSpec_LocalPlayerInEyeOf(CBaseEntity* ent) {
-	CBasePlayer* pl = UTIL_GetLocalPlayer();
-	return pl && pl->GetObserverMode() == OBS_MODE_IN_EYE && pl->GetObserverTarget() == ent;
+void CGhostAnimating::SetGhostKeys(int nKeys)
+{
+	const int nPrev = m_iGhostKeys;
+	m_iGhostKeys = nKeys;
+
+	// The clip-drop detector in SetGhostStats sees primary fire on a weapon with
+	// ammo and nothing else. Two kinds of shot move no counter it can read:
+	//
+	//  - secondary fire. The gravity gun punt and the crossbow zoom consume
+	//    nothing at all, and the SMG grenade comes out of a secondary reserve
+	//    the run file has never carried;
+	//  - a swing from a weapon with no ammo of any kind - crowbar, stunstick -
+	//    which used to be completely silent and still to a spectator.
+	//
+	// The recorded button shows both. Edge, not level: a held attack button is
+	// one press, and an automatic weapon's continuous fire is already covered by
+	// the clip dropping.
+	if ((nKeys & GHOST_KEY_ATTACK2) && !(nPrev & GHOST_KEY_ATTACK2))
+		GhostSpec_OnGhostAction(this, GHOST_VM_SECONDARY);
+	else if ((nKeys & GHOST_KEY_ATTACK) && !(nPrev & GHOST_KEY_ATTACK)
+		&& m_iGhostClip < 0 && m_iGhostAmmo < 0)
+		GhostSpec_OnGhostAction(this, GHOST_VM_PRIMARY);
+
+	// Reload: the button is the only signal there is. The clip going up would
+	// say a reload FINISHED, which is the wrong moment to start playing the arm
+	// going through it.
+	if ((nKeys & GHOST_KEY_RELOAD) && !(nPrev & GHOST_KEY_RELOAD))
+		GhostSpec_OnGhostAction(this, GHOST_VM_RELOAD);
 }
 
 void ChangeModelCallback(IConVar *var, const char *pszOldValue, float flOldValue)
@@ -507,8 +564,9 @@ void GhostEntity::Think( void )
 	CBaseAnimating::Think();
 
 		if (Q_strlen(m_gName) != 0) {
-			// No floating name label while someone watches through this ghost's eyes.
-			if (!IsEffectActive(EF_NODRAW) && !GhostSpec_LocalPlayerInEyeOf(this)) EntityText(0, m_gName, 0);
+			// Just the text. Whether it is drawn - in view, close enough, not
+			// being watched through - is decided by the client that draws it.
+			SetGhostLabel(m_gName);
 			updateStep();
 			HandleGhost();
 		} else {
@@ -537,6 +595,7 @@ void GhostEntity::HandleGhost() {
 				if (IsEffectActive(EF_NODRAW)) RemoveEffects(EF_NODRAW);
 				SetGhostWeapon(currentStep->weapon);
 				SetGhostStats(currentStep->hp, currentStep->armor, currentStep->clip, currentStep->ammo);
+				SetGhostKeys(currentStep->keys);
 				if (Q_strcmp(currentStep->map, nextStep->map) == 0) {
 					//interpolate position
 					float x = currentStep->x;

@@ -25,6 +25,12 @@ public:
 	void StartRun();
 	//ends the run for good
 	void EndRun();
+	// Retires the entity but KEEPS the run. gh_stop_all_ghosts uses this: the
+	// run object is the player's lobby slot, so deleting it (what EndRun does)
+	// would make that player permanently invisible for the rest of the session -
+	// applyLine bails on a missing run and there is no way back short of them
+	// reconnecting. This just takes the body away and leaves the slot.
+	void StopPlayback();
 	void updateStep(OnlineRunLine);
 	// Handle, not a raw pointer. The run object is the player's slot in the
 	// lobby and lives for the whole session, while its entity is destroyed on

@@ -14,6 +14,7 @@
 #include "vgui_controls/AnimationController.h"
 #include "vgui/ISurface.h"
 #include <vgui/ILocalize.h>
+#include "gh_hud_color.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -212,7 +213,7 @@ void CHudSquadStatus::Paint()
 		return;
 
 	// draw the suit power bar
-	surface()->DrawSetTextColor( m_SquadIconColor );
+	surface()->DrawSetTextColor( GH_GetHudColor( m_SquadIconColor ) );
 	surface()->DrawSetTextFont( m_hIconFont );
 	int xpos = m_flIconInsetX, ypos = m_flIconInsetY;
 	for (int i = 0; i < m_iSquadMembers; i++)
@@ -220,7 +221,7 @@ void CHudSquadStatus::Paint()
 		if (m_bSquadMemberAdded && i == m_iSquadMembers - 1)
 		{
 			// draw the last added squad member specially
-			surface()->DrawSetTextColor( m_LastMemberColor );
+			surface()->DrawSetTextColor( GH_GetHudColor( m_LastMemberColor ) );
 		}
 
 		surface()->DrawSetTextPos(xpos, ypos);
@@ -238,7 +239,7 @@ void CHudSquadStatus::Paint()
 	if (!m_bSquadMemberAdded && m_LastMemberColor[3])
 	{
 		// draw the last one in the special color
-		surface()->DrawSetTextColor( m_LastMemberColor );
+		surface()->DrawSetTextColor( GH_GetHudColor( m_LastMemberColor ) );
 		surface()->DrawSetTextPos(xpos, ypos);
 		surface()->DrawUnicodeChar('C');
 	}
@@ -269,8 +270,8 @@ void CHudSquadStatus::Paint()
 
 	if (text)
 	{
-		surface()->DrawSetTextFont(m_hTextFont);
-		surface()->DrawSetTextColor(m_SquadTextColor);
+		surface()->DrawSetTextFont(GH_GetHudFont(m_hTextFont));
+		surface()->DrawSetTextColor( GH_GetHudColor( m_SquadTextColor ) );
 		surface()->DrawSetTextPos(text_xpos, text_ypos);
 		surface()->DrawPrintText(text, wcslen(text));
 	}

@@ -8,15 +8,29 @@
 #include "tier0/memdbgon.h"
 
 
-GhostRun::GhostRun(){ent = NULL;}
+// Every member, not just ent.
+//
+// openRun sets most of these on success and none of them on failure, and a
+// GhostRun that failed to open is still read by the playback loop - so step,
+// isPlaying and the two name buffers were whatever the heap happened to hold.
+GhostRun::GhostRun()
+{
+	ent = NULL;
+	startTime = 0.0f;
+	step = 0;
+	isPlaying = false;
+	inReset = false;
+	ghostName[0] = 0;
+	currentMap[0] = 0;
+}
 
 GhostRun::~GhostRun(void){}
 
 bool GhostRun::openRun(const char* fileName) {
 	ghostData.RunData.RemoveAll();
 	if (GhostUtils::openRun(fileName, &ghostData)) {
-		Q_strcpy(currentMap, ghostData.RunData[0].map);
-		Q_strcpy(ghostName, ghostData.RunData[0].name);
+		Q_strncpy(currentMap, ghostData.RunData[0].map, sizeof(currentMap));
+		Q_strncpy(ghostName, ghostData.RunData[0].name, sizeof(ghostName));
 		startTime = 0.0f;
 		step = 0;
 		isPlaying = false;
@@ -30,8 +44,8 @@ bool GhostRun::openRun(const char* fileName) {
 
 bool GhostRun::openRun(const GhostUtils::GhostData& preloaded) {
 	ghostData = preloaded;
-	Q_strcpy(currentMap, ghostData.RunData[0].map);
-	Q_strcpy(ghostName, ghostData.RunData[0].name);
+	Q_strncpy(currentMap, ghostData.RunData[0].map, sizeof(currentMap));
+	Q_strncpy(ghostName, ghostData.RunData[0].name, sizeof(ghostName));
 	startTime = 0.0f;
 	step = 0;
 	isPlaying = false;

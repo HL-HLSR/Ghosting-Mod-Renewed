@@ -23,8 +23,84 @@ static ConVar bla_timer("gh_timer", "1",
 	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"Turn the timer display on/off");
 
-static ConVar timer_mode("gh_timer_mode", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE | FCVAR_REPLICATED,
-	"Set what type of timer you want.\n0 = Generic Timer (no splits)\n1 = Splits by Chapter\n2 = Splits by Level");
+// Same layout controls as the speedmeter, so both HUD plates can be placed by
+// hand. Re-asserted every frame for the same reason: LoadControlSettings runs
+// again on every resolution change and on hud_reloadscheme.
+static ConVar gh_timer_align("gh_timer_align", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Screen anchor the timer offsets are measured from. 0 = leave it where the layout put it, 1-3 = top left/center/right, 4-6 = middle left/center/right, 7-9 = bottom left/center/right.");
+
+static ConVar gh_timer_x("gh_timer_x", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Horizontal offset from the gh_timer_align anchor, in HudLayout units (640x480 space, so it scales with the resolution).");
+
+static ConVar gh_timer_y("gh_timer_y", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Vertical offset from the gh_timer_align anchor, in HudLayout units (640x480 space, so it scales with the resolution).");
+
+static ConVar gh_timer_bg("gh_timer_bg", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Draw the plate behind the timer. 0 leaves just the digits. Independent of gh_hud_bg.");
+
+// Drawn directly under the timer plate, so it travels with gh_timer_align/_x/_y
+// like the LIVE caption above it. Only ever shown while LiveSplit is actually
+// feeding the clock - there is no delta to report from our own timer.
+static ConVar gh_timer_mirror_splits("gh_timer_mirror_splits", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Show LiveSplit's split delta (+/- against the comparison) under the timer.");
+
+static ConVar gh_timer_mirror_splits_bold("gh_timer_mirror_splits_bold", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Draw the split delta in bold.");
+
+//-----------------------------------------------------------------------------
+// LiveSplit Server answers getdelta with a raw .NET TimeSpan - "00:00:06.1000000"
+// or "-00:00:13.6000000" - not the short "+6.1" its own window shows. Printing
+// that verbatim gave a wall of zeroes, and the sign was unusable too: the server
+// omits '+' entirely, so "behind" arrives completely unsigned.
+//
+// Reformatted the way a runner reads it: seconds with one decimal under a minute,
+// m:ss above, h:mm:ss above an hour, and an explicit sign either way.
+//-----------------------------------------------------------------------------
+static void GhFormatSplitDelta(const char* pszRaw, char* pOut, int nOutSize, bool& bOutAhead)
+{
+	pOut[0] = 0;
+	bOutAhead = false;
+	if (!pszRaw || !pszRaw[0])
+		return;
+
+	const char* p = pszRaw;
+	if (*p == '-')
+	{
+		bOutAhead = true;	// ahead of the comparison
+		p++;
+	}
+	else if (*p == '+')
+	{
+		p++;
+	}
+
+	int h = 0, m = 0, s = 0;
+	int nFrac = 0;			// tenths
+	// "HH:MM:SS.fffffff" - sscanf stops cleanly if the fraction is absent.
+	if (sscanf(p, "%d:%d:%d", &h, &m, &s) != 3)
+		return;
+
+	const char* pDot = Q_strstr(p, ".");
+	if (pDot && pDot[1])
+		nFrac = (pDot[1] - '0');
+	if (nFrac < 0 || nFrac > 9)
+		nFrac = 0;
+
+	const char cSign = bOutAhead ? '-' : '+';
+
+	if (h > 0)
+		Q_snprintf(pOut, nOutSize, "%c%d:%02d:%02d", cSign, h, m, s);
+	else if (m > 0)
+		Q_snprintf(pOut, nOutSize, "%c%d:%02d", cSign, m, s);
+	else
+		Q_snprintf(pOut, nOutSize, "%c%d.%d", cSign, s, nFrac);
+}
+
+// gh_timer_mode lived here and promised splits by chapter and by level. The
+// only code that ever read it was CHudTimer::getPos, which was commented out
+// with all three cases left empty - so the convar was a setting that did
+// nothing, archived into every player's config where it kept advertising a
+// feature that was never written. Removed rather than documented.
 
 class CHudTimer : public CHudElement, public Panel
 {
@@ -113,19 +189,30 @@ public:
 	{
 		return bla_timer.GetBool() && CHudElement::ShouldDraw();
 	}
-	void MsgFunc_BlaTimer_TimeToBeat(bf_read& msg);
 	void MsgFunc_BlaTimer_Time(bf_read& msg);
-	void MsgFunc_BlaTimer_StateChange(bf_read& msg);
-
-	//int getPos(const char*);
 
 	virtual void ApplySchemeSettings(vgui::IScheme* pScheme);
 	virtual void Paint();
 
+	// Captures the bounds the layout just handed us - that is the align-0
+	// anchor and the size every preset positions against.
+	virtual void ApplySettings(KeyValues* inResourceData)
+	{
+		BaseClass::ApplySettings(inResourceData);
+		// Position only. The size is read live in ApplyLayoutConVars, because
+		// ApplySchemeSettings grows this panel afterwards to fit the LiveSplit
+		// caption - caching the size here would anchor against the wrong height.
+		GetPos(m_nResX, m_nResY);
+		m_bHaveResBounds = true;
+	}
+
 private:
+	void ApplyLayoutConVars();
+
+	bool m_bHaveResBounds;
+	int m_nResX, m_nResY;
 	int initialTall;
 	vgui::HFont m_hTimerFont;	// proportional -> same relative size on 1080p/1440p/4K
-	float m_flSecondsRecord;
 	float m_flSecondsTime;
 	float totalTicks;
 	// Paint-time extrapolation: the server composes BlaTimer_Time one server
@@ -139,7 +226,14 @@ private:
 	// По этому признаку рисуется подпись над таймером, поэтому она не может
 	// соврать: пропал LiveSplit — сервер шлёт 0, подпись исчезает сама.
 	bool m_bMirroringLiveSplit;
+	// Raw source byte from the server: 0 = own clock, 1 = LiveSplit,
+	// 2 = mirror enabled but LiveSplit silent. Kept alongside the bool so the
+	// caption can tell "mirroring" apart from "mirroring, nothing arriving".
+	int m_nTimeSource;
+	char m_szSplitDelta[24];	// verbatim from LiveSplit; empty = draw nothing
+	bool m_bSplitGold;		// the segment just finished beat its best
 	vgui::HFont m_hMirrorFont;
+	vgui::HFont m_hMirrorFontBold;	// same size, bold - for the split delta
 	int m_nLabelReserve;	// высота полосы под подпись, резервируется всегда
 	int m_nLabelPadY;
 	wchar_t m_pwCurrentTime[BUFSIZE];
@@ -173,28 +267,31 @@ protected:
 };
 
 DECLARE_HUDELEMENT(CHudTimer);
-DECLARE_HUD_MESSAGE(CHudTimer, BlaTimer_TimeToBeat);
 DECLARE_HUD_MESSAGE(CHudTimer, BlaTimer_Time);
-DECLARE_HUD_MESSAGE(CHudTimer, BlaTimer_StateChange);
 
 CHudTimer::CHudTimer(const char* pElementName) :
 	CHudElement(pElementName), Panel(NULL, "HudTimer")
 {
 	SetParent(g_pClientMode->GetViewport());
+
+	m_bHaveResBounds = false;
+	m_nResX = m_nResY = 0;
 }
 
 void CHudTimer::Init()
 {
-	HOOK_HUD_MESSAGE(CHudTimer, BlaTimer_TimeToBeat);
 	HOOK_HUD_MESSAGE(CHudTimer, BlaTimer_Time);
-	HOOK_HUD_MESSAGE(CHudTimer, BlaTimer_StateChange);
 	initialTall = 48;
 	m_hTimerFont = 0;
 	m_hMirrorFont = 0;
+	m_hMirrorFontBold = 0;
 	m_nLabelReserve = 0;
 	m_nLabelPadY = 0;
 	m_bTimeAdvancing = false;
 	m_bMirroringLiveSplit = false;
+	m_nTimeSource = 0;
+	m_szSplitDelta[0] = 0;
+	m_bSplitGold = false;
 	m_dTimeRecvStamp = 0.0;
 	//Reset();
 }
@@ -223,6 +320,13 @@ void CHudTimer::ApplySchemeSettings(vgui::IScheme* pScheme)
 	if (!m_hMirrorFont)
 		m_hMirrorFont = m_hTextFont;
 
+	// Bold variant for the split delta. DefaultBold is a size up from
+	// DefaultVerySmall, which suits the delta - it is the number the runner
+	// actually watches, unlike the LIVE caption above.
+	m_hMirrorFontBold = pScheme->GetFont("DefaultBold", true /*proportional*/);
+	if (!m_hMirrorFontBold)
+		m_hMirrorFontBold = m_hMirrorFont;
+
 	// Место под подпись резервируется всегда, даже когда её не рисуют.
 	//
 	// Иначе таймер прыгал бы вверх-вниз каждый раз, когда LiveSplit
@@ -239,9 +343,59 @@ void CHudTimer::ApplySchemeSettings(vgui::IScheme* pScheme)
 	// Задаём их явно, с запасом под подпись сверху и плашку таймера снизу.
 	int x = 0, y = 0, wide = 0, tall = 0;
 	GetBounds(x, y, wide, tall);
-	int need = m_nLabelReserve + (int)text_ypos + surface()->GetFontTall(m_hTimerFont) * 2;
+	// Room for the caption above, the digits, and the split delta below. vgui
+	// clips Paint to the panel bounds, so anything not reserved here is simply
+	// sliced off - the delta line was invisible until it was accounted for.
+	// Reserve for the taller of the two, so toggling gh_timer_mirror_splits_bold
+	// cannot start clipping the line it just enlarged.
+	const int deltaReserve = Max(surface()->GetFontTall(m_hMirrorFont),
+								 surface()->GetFontTall(m_hMirrorFontBold)) + m_nLabelPadY * 2 + 4;
+	int need = m_nLabelReserve + (int)text_ypos + surface()->GetFontTall(m_hTimerFont) * 2 + deltaReserve;
 	if (tall < need || wide < 320)
 		SetBounds(x, y, wide < 320 ? 320 : wide, need);
+
+	ApplyLayoutConVars();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Re-applies gh_timer_align/_x/_y on top of whatever the layout last
+//			set. Same shape as the speedmeter's version - see bla_speedmeter.cpp.
+//-----------------------------------------------------------------------------
+void CHudTimer::ApplyLayoutConVars()
+{
+	if (!m_bHaveResBounds)
+		return;
+
+	const int align = clamp(gh_timer_align.GetInt(), 0, 9);
+
+	const int dx = vgui::scheme()->GetProportionalScaledValueEx(GetScheme(), gh_timer_x.GetInt());
+	const int dy = vgui::scheme()->GetProportionalScaledValueEx(GetScheme(), gh_timer_y.GetInt());
+
+	int wide = 0, tall = 0;
+	GetSize(wide, tall);
+
+	int x = m_nResX;
+	int y = m_nResY;
+
+	int sw, sh;
+	surface()->GetScreenSize(sw, sh);
+
+	if (align > 0)
+	{
+		const int col = (align - 1) % 3;		// 0 = left, 1 = center, 2 = right
+		const int row = (align - 1) / 3;		// 0 = top,  1 = middle, 2 = bottom
+
+		x = (col == 0) ? 0 : (col == 1) ? (sw - wide) / 2 : (sw - wide);
+		y = (row == 0) ? 0 : (row == 1) ? (sh - tall) / 2 : (sh - tall);
+	}
+
+	x = clamp(x + dx, 0, Max(0, sw - wide));
+	y = clamp(y + dy, 0, Max(0, sh - tall));
+
+	int curX, curY;
+	GetPos(curX, curY);
+	if (curX != x || curY != y)
+		SetPos(x, y);
 }
 
 void CHudTimer::Reset()
@@ -250,36 +404,6 @@ void CHudTimer::Reset()
 	totalTicks = 0;
 }
 
-/*int CHudTimer::getPos(const char* map) {
-	switch (timer_mode.GetInt())
-	{
-	case 0://generic timer
-
-
-
-		break;
-	case 1://splits by chapter
-
-
-
-		break;
-	case 2://splits by level
-
-
-		break;
-
-	default:
-		return 0;
-	}
-}*/
-
-void CHudTimer::MsgFunc_BlaTimer_TimeToBeat(bf_read& msg)
-{
-	m_flSecondsRecord = msg.ReadFloat();
-	DevMsg("CHudTimer: map record is %03d:%02d.%03d\n",
-		(int)(m_flSecondsRecord / 60), ((int)m_flSecondsRecord) % 60,
-		(int)((m_flSecondsRecord - (int)m_flSecondsRecord) * 1000));
-}
 
 void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 {
@@ -291,33 +415,49 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 	// Признак источника дописан после float. Старый сервер его не шлёт, и
 	// тогда ReadByte() упрётся в конец сообщения — проверка IsOverflowed()
 	// оставляет прежнее поведение вместо мусора на экране.
+	// 0 = own clock / mirror off, 1 = value came from LiveSplit,
+	// 2 = mirror on but LiveSplit silent (still our clock).
 	int nSource = msg.ReadByte();
-	m_bMirroringLiveSplit = !msg.IsOverflowed() && nSource == 1;
-}
+	const int nPrevSource = m_nTimeSource;
+	m_nTimeSource = msg.IsOverflowed() ? 0 : nSource;
+	m_bMirroringLiveSplit = (m_nTimeSource == 1);
 
-void CHudTimer::MsgFunc_BlaTimer_StateChange(bf_read& msg)
-{
-	bool started = msg.ReadOneBit();
-	C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
-	if (!pPlayer)
-		return;
-	DevMsg("TODO: run fancy effects for state `%s'\n",
-		started ? "started" : "stopped");
-	if (started)
+	// Split delta, appended after the source byte by the mirror path only. A
+	// message from an older server ends here, and IsOverflowed catches that -
+	// so an absent field reads as "no delta", never as a stale one.
+	m_szSplitDelta[0] = 0;
+	m_bSplitGold = false;
+	if (m_nTimeSource == 1)
 	{
-		//VGUI_ANIMATE("TimerStart");
-		pPlayer->EmitSound("blamod.StartTimer");
+		char szDelta[24];
+		msg.ReadString(szDelta, sizeof(szDelta));
+		if (!msg.IsOverflowed())
+		{
+			Q_strncpy(m_szSplitDelta, szDelta, sizeof(m_szSplitDelta));
+
+			// Gold flag, one byte further along. Same rule: an older server
+			// stops before it, and a missing byte reads as "not a gold" rather
+			// than as a leftover one.
+			const int nGold = msg.ReadByte();
+			if (!msg.IsOverflowed())
+				m_bSplitGold = (nGold != 0);
+		}
 	}
-	else // stopped
+
+	// Mirror requested but nothing coming back. Said once per transition, in the
+	// console rather than on the HUD - it is a setup problem, not run state.
+	if (m_nTimeSource == 2 && nPrevSource != 2)
 	{
-		// Compare times.
-		//VGUI_ANIMATE("TimerStop");
-		pPlayer->EmitSound("blamod.StopTimer");
+		Warning("gh_timer_mirror is on, but LiveSplit is not answering - showing the local clock.\n"
+				"Add the LiveSplit Server component (Layout > + > Control > LiveSplit Server),\n"
+				"right-click it and choose Control > Start Server. Port must match gh_timer_mirror_port.\n");
 	}
 }
 
 void CHudTimer::Paint(void)
 {
+	ApplyLayoutConVars();
+
 	// While advancing, add the message age so the drawn value matches "now"
 	// (kills the one-server-frame lag vs LiveSplit in mirror mode). Messages
 	// stop during loads - the age cap freezes the display instead of creeping.
@@ -326,14 +466,32 @@ void CHudTimer::Paint(void)
 	if (m_bTimeAdvancing && dAge >= 0.0 && dAge < 0.25)
 		flExtrap = (float)dAge;
 
-	m_flSecondsTime = totalTicks * 0.010 + flExtrap;
-	int hours = (int)(m_flSecondsTime / 3600.0f);
-	int minutes = (int)(((m_flSecondsTime / 3600.0f) - hours) * 60.0f);
-	int seconds = (int)(((((m_flSecondsTime / 3600.0f) - hours) * 60.0f) - minutes) * 60.0f);
-	// Milliseconds as a real 3-digit value (000-999), not the old 4-digit
-	// ten-thousandths. 7ms -> "007", 45ms -> "045", 123ms -> "123".
-	int millis = (int)(((((((m_flSecondsTime / 3600.0f) - hours) * 60.0f) - minutes) * 60.0f) - seconds) * 1000.0f);
-	if (millis > 999) millis = 999;
+	// Tick interval from the engine, not a hardcoded 0.010. The mirror path
+	// divides LiveSplit's seconds by gpGlobals->interval_per_tick on the server
+	// before sending, so using the same number here makes the round trip an
+	// exact identity instead of "0.010 then back". It also stops the display
+	// from running slow under -tickrate.
+	const double dTick = (gpGlobals->interval_per_tick > 0.0f)
+		? (double)gpGlobals->interval_per_tick : 0.010;
+
+	m_flSecondsTime =(float)((double)totalTicks * dTick) + flExtrap;
+
+	// Decompose from integer milliseconds, ROUNDED.
+	//
+	// The old chain recomputed m_flSecondsTime / 3600.0f three times and
+	// multiplied back, losing float precision at every step, and then the final
+	// (int) cast truncated: 12.4098 s printed as ".409" while LiveSplit rounded
+	// the very same value to ".41", which read as the display being 1 ms behind.
+	// Integer millisecond arithmetic in double has none of that drift.
+	double dSeconds = (double)totalTicks * dTick + (double)flExtrap;
+	if (dSeconds < 0.0)
+		dSeconds = 0.0;
+
+	int nTotalMs = (int)(dSeconds * 1000.0 + 0.5);
+	const int hours   = nTotalMs / 3600000; nTotalMs %= 3600000;
+	const int minutes = nTotalMs / 60000;   nTotalMs %= 60000;
+	const int seconds = nTotalMs / 1000;
+	const int millis  = nTotalMs % 1000;
 
 	Q_snprintf(m_pszString, sizeof(m_pszString), "%02d:%02d:%02d.%03d",
 		hours,//hours
@@ -370,12 +528,18 @@ void CHudTimer::Paint(void)
 	int boxW = tw + padX * 2;
 	int boxH = th + padY * 2;
 
-	// Подпись источника. Рисуется только когда время действительно пришло из
-	// LiveSplit, то есть при gh_timer_mirror 1 и живом соединении. При
-	// gh_timer_mirror 0 сервер всегда шлёт 0, и подписи нет.
-	if (m_bMirroringLiveSplit)
+	// Подпись рисуется ТОЛЬКО когда цифры действительно пришли из LiveSplit
+	// (источник 1). Источник 2 — зеркало включено, но LiveSplit молчит — это
+	// наши собственные часы, и подписи быть не должно: она сообщала бы источник,
+	// которому число не принадлежит. Диагностика молчащего зеркала ушла в
+	// консоль, чтобы не держать на экране постоянную надпись об ошибке.
+	if (m_nTimeSource == 1)
 	{
-		static const wchar_t* const pwMirrorLabel = L"LiveSplit:";
+		// ASCII on purpose: this file is UTF-8 without a BOM, and VS2013 reads
+		// such sources in the system ANSI codepage - Cyrillic inside a wide
+		// literal would come out as garbage on screen. The Russian text in this
+		// file is all in comments, which the compiler throws away.
+		const wchar_t* const pwMirrorLabel = L"LIVE";
 		HFont small = m_hMirrorFont ? m_hMirrorFont : font;
 
 		int lw = 0, lh = 0;
@@ -386,7 +550,18 @@ void CHudTimer::Paint(void)
 		int labelBoxY = y0 - labelBoxH - 2;
 		if (labelBoxY < 0) labelBoxY = 0;
 
-		DrawBox(x0, labelBoxY, lw + labelPadX * 2, labelBoxH, Color(0, 0, 0, 170), 1.0f);
+		// The timer hand-draws its own boxes instead of using
+		// Panel::PaintBackground, so the central override in CHudNumericDisplay
+		// never reached it.
+		//
+		// gh_timer_bg alone decides, deliberately. The plate used to answer to
+		// the global gh_hud_bg as well, which meant clearing the plates off the
+		// health and ammo blocks also took the one behind the clock - and the
+		// clock is the one thing a runner reads against bright scenery, so it is
+		// the last plate anyone wants gone. It has its own switch for exactly
+		// this, and now that switch is the whole answer.
+		if (gh_timer_bg.GetBool())
+			DrawBox(x0, labelBoxY, lw + labelPadX * 2, labelBoxH, Color(0, 0, 0, 170), 1.0f);
 
 		surface()->DrawSetTextFont(small);
 		surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
@@ -394,10 +569,59 @@ void CHudTimer::Paint(void)
 		surface()->DrawPrintText(pwMirrorLabel, wcslen(pwMirrorLabel));
 	}
 
-	DrawBox(x0, y0, boxW, boxH, Color(0, 0, 0, 170), 1.0f);
+	if (gh_timer_bg.GetBool())
+		DrawBox(x0, y0, boxW, boxH, Color(0, 0, 0, 170), 1.0f);
 
 	surface()->DrawSetTextFont(font);
 	surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
 	surface()->DrawSetTextPos(text_xpos, y0 + padY);
 	surface()->DrawPrintText(m_pwCurrentTime, wcslen(m_pwCurrentTime));
+
+	// --- Split delta, directly under the timer plate ------------------------
+	// Anchored to y0/x0 like the LIVE caption above, so gh_timer_align/_x/_y
+	// move the whole stack as one. Only drawn when the digits themselves came
+	// from LiveSplit: our own clock has nothing to compare against.
+	if (m_nTimeSource == 1 && gh_timer_mirror_splits.GetBool() && m_szSplitDelta[0])
+	{
+		char szDelta[32];
+		bool bAhead = false;
+		GhFormatSplitDelta(m_szSplitDelta, szDelta, sizeof(szDelta), bAhead);
+
+		if (szDelta[0])
+		{
+			const bool bBold = gh_timer_mirror_splits_bold.GetBool();
+			HFont small = bBold
+				? (m_hMirrorFontBold ? m_hMirrorFontBold : (m_hMirrorFont ? m_hMirrorFont : font))
+				: (m_hMirrorFont ? m_hMirrorFont : font);
+
+			wchar_t pwDelta[32];
+			g_pVGuiLocalize->ConvertANSIToUnicode(szDelta, pwDelta, sizeof(pwDelta));
+
+			int dw = 0, dh = 0;
+			surface()->GetTextSize(small, pwDelta, dw, dh);
+
+			const int deltaBoxH = dh + m_nLabelPadY * 2;
+			const int deltaBoxY = y0 + boxH + 2;
+
+			if (gh_timer_bg.GetBool())
+				DrawBox(x0, deltaBoxY, dw + padX * 2, deltaBoxH, Color(0, 0, 0, 170), 1.0f);
+
+			// LiveSplit's own colours, and deliberately not the mod's: these
+			// three are the meaning of the number, not decoration, so
+			// gh_hud_color does not reach them. Ahead of the comparison is
+			// green, behind is red, and a gold beats both - LiveSplit paints a
+			// best-ever segment gold whichever side of the comparison it landed
+			// on, and so does this.
+			Color col = bAhead
+				? Color(80, 220, 80, 255)
+				: Color(235, 70, 70, 255);
+			if (m_bSplitGold)
+				col = Color(214, 175, 54, 255);
+
+			surface()->DrawSetTextFont(small);
+			surface()->DrawSetTextColor(col);
+			surface()->DrawSetTextPos(x0 + padX, deltaBoxY + m_nLabelPadY);
+			surface()->DrawPrintText(pwDelta, wcslen(pwDelta));
+		}
+	}
 }

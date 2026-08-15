@@ -2170,7 +2170,7 @@ void CGameMovement::FullObserverMove( void )
 	if ( sv_specnoclip.GetBool() )
 	{
 		// roam in noclip mode
-		FullNoClipMove( sv_specspeed.GetFloat(), sv_specaccelerate.GetFloat() );
+		FullNoClipMove( sv_specspeed.GetFloat() * gh_spectate_speed.GetFloat(), sv_specaccelerate.GetFloat() );
 		return;
 	}
 
@@ -2185,7 +2185,7 @@ void CGameMovement::FullObserverMove( void )
 	
 	// Copy movement amounts
 
-	float factor = sv_specspeed.GetFloat();
+	float factor = sv_specspeed.GetFloat() * gh_spectate_speed.GetFloat();
 
 	if ( mv->m_nButtons & IN_SPEED )
 	{

@@ -17,6 +17,7 @@
 #include "c_baseplayer.h"
 #include "IGameUIFuncs.h"
 #include "inputsystem/iinputsystem.h"
+#include "gh_hud_color.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -240,10 +241,15 @@ void CHudHintDisplay::PerformLayout()
 //-----------------------------------------------------------------------------
 void CHudHintDisplay::OnThink()
 {
-	m_pLabel->SetFgColor(GetFgColor());
+	// gh_hud_color applies here rather than in ApplySchemeSettings: the colour
+	// is a convar the player changes mid-game, and a scheme is read once. This
+	// already runs every frame to drive the fade, so it costs nothing and the
+	// new colour is on screen on the next one.
+	const Color hint = GH_GetHudColor(GetFgColor());
+	m_pLabel->SetFgColor(hint);
 	for (int i = 0; i < m_Labels.Count(); i++)
 	{
-		m_Labels[i]->SetFgColor(GetFgColor());
+		m_Labels[i]->SetFgColor(hint);
 	}
 
 	// If our label size isn't at the extreme's, we're sliding open / closed
@@ -440,7 +446,9 @@ void CHudHintKeyDisplay::OnThink()
 		}
 		else
 		{
-			m_Labels[i]->SetFgColor(GetFgColor());
+			// Same reasoning as CHudHintDisplay::OnThink above. The alpha comes
+			// from GetFgColor either way, so the fade is untouched.
+			m_Labels[i]->SetFgColor(GH_GetHudColor(GetFgColor()));
 		}
 	}
 

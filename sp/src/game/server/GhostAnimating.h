@@ -10,6 +10,12 @@
 //  - m_iGhostWeapon: compact weapon id (see ghost_weapons.h) for the spectator
 //    HUD label and the first-person spectator viewmodel (GhostEngine.cpp).
 // The client receives these through C_GhostAnimating (GhostClient.cpp).
+// Longest floating name that travels to the client. Nicks are already wider
+// than this in places (m_gName is 256, GhostOnlineRun::ghostName is 512), but a
+// name that needs more than this on screen is unreadable anyway, and every byte
+// here rides in the entity's snapshot.
+#define GHOST_LABEL_LENGTH 64
+
 class CGhostAnimating : public CBaseAnimating
 {
 	DECLARE_CLASS( CGhostAnimating, CBaseAnimating );
@@ -31,6 +37,21 @@ public:
 	void SetGhostStats( int hp, int armor, int clip, int ammo );
 	// 2D speed (UPS) shown over the spectator's bottom bar in first person.
 	void SetGhostSpeed( float flSpeed ) { m_flGhostSpeed = flSpeed; }
+	// The floating name drawn over the ghost, status suffix included ("nick",
+	// "nick [paused]"). The client draws it now: this used to be a server debug
+	// overlay pinned to the collision centre, which meant no font, no colour, no
+	// toggle, and a position sampled on the server tick while the model on screen
+	// is interpolated - so the name trailed behind the thing it was naming.
+	// Whether it is visible at all is the client's call (out of view, too far,
+	// watched through its own eyes), so this only carries the text.
+	void SetGhostLabel( const char* pszLabel );
+	// Keys the ghost was holding this step (GhostKeyBit_t, ghost_keys.h). Feeds
+	// the key panel of whoever is watching through its eyes - which until now
+	// kept showing the spectator's own keys, i.e. their free-camera steering.
+	// Also drives the first-person firing illusion for shots the ammo counters
+	// cannot see - secondary fire and melee. Call it after SetGhostStats, so the
+	// clip it checks belongs to this step.
+	void SetGhostKeys( int nKeys );
 
 	// +use held prop mirror: show the prop_physics the ghost's player is
 	// carrying, tinted/translucent like the ghost itself. Call every data step
@@ -47,6 +68,7 @@ public:
 	// entity with no owner.
 	void RemoveHeldPropNow();
 
+	virtual void Precache();
 	virtual void UpdateOnRemove();
 
 private:
@@ -58,17 +80,23 @@ private:
 	CNetworkVar( int, m_iGhostClip );
 	CNetworkVar( int, m_iGhostAmmo );
 	CNetworkVar( float, m_flGhostSpeed );
+	CNetworkString( m_szGhostLabel, GHOST_LABEL_LENGTH );
+	CNetworkVar( int, m_iGhostKeys );
 	int m_iStatsWeapon;	// weapon the last stats belonged to (shot detection guard)
 	EHANDLE m_hHeldProp;		// mirror entity of the carried prop (may be mid-drop)
 	char m_szHeldModel[64];		// model on that mirror entity
 };
 
-// True when the local player is watching `ent` through its eyes (OBS_MODE_IN_EYE).
-// Both ghost types use it to skip their floating name label - it would sit right
-// inside the spectator camera. Defined in GhostEntity.cpp.
-bool GhostSpec_LocalPlayerInEyeOf( CBaseEntity *ent );
+// What the ghost just did with its weapon, for the first-person illusion.
+enum GhostVmAction_t
+{
+	GHOST_VM_PRIMARY = 0,
+	GHOST_VM_SECONDARY,
+	GHOST_VM_RELOAD,
+};
 
-// Called by SetGhostStats when the ghost's clip/reserve dropped = it fired.
-// Plays the weapon's sound + viewmodel attack anim for a first-person
-// spectator watching this ghost. Defined in GhostEngine.cpp.
-void GhostSpec_OnGhostFired( CGhostAnimating *gh );
+// Called when the watched data says the ghost acted: its clip/reserve moved
+// (SetGhostStats), or it pressed a button for something no counter records
+// (SetGhostKeys). Plays the weapon sound + viewmodel animation for a
+// first-person spectator watching this ghost. Defined in GhostEngine.cpp.
+void GhostSpec_OnGhostAction( CGhostAnimating *gh, int nAction );

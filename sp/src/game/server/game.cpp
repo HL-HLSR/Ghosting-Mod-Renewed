@@ -41,7 +41,11 @@ ConVar	flashlight( "mp_flashlight","1", FCVAR_NOTIFY );
 ConVar	flashlight( "mp_flashlight","0", FCVAR_NOTIFY );
 #endif
 ConVar	aimcrosshair( "mp_autocrosshair","1", FCVAR_NOTIFY );
-ConVar	decalfrequency( "decalfrequency","10", FCVAR_NOTIFY );
+// gh: Valve's default is 10 seconds, which was a deathmatch anti-spam measure
+// and is far too long for a mod where sprays are decoration. 0.1 lets a player
+// lay several out in a row while still bounding how fast the decal list can be
+// churned. gh_spray_max caps how many of them survive at once.
+ConVar	decalfrequency( "decalfrequency","0.1", FCVAR_NOTIFY );
 ConVar	teamlist( "mp_teamlist","hgrunt;scientist", FCVAR_NOTIFY );
 ConVar	teamoverride( "mp_teamoverride","1" );
 ConVar	defaultteam( "mp_defaultteam","0" );

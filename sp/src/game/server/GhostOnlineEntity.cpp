@@ -149,21 +149,36 @@ void GhostOnlineEntity::Think( void )
 		// with no packets means its connection dropped.
 		float flSinceUpdate = Plat_FloatTime() - m_flLastUpdateTime;
 		bool bTimedOut = (flSinceUpdate > 2.0f);
-		// No floating name label while someone watches through this ghost's eyes.
-		if (!IsEffectActive(EF_NODRAW) && !GhostSpec_LocalPlayerInEyeOf(this)) {
-			const char* status = bTimedOut ? " [timed out]" : (currentStep.paused ? " [paused]" : "");
-			if (status[0]) {
-				char label[288];
-				Q_snprintf(label, sizeof(label), "%s%s", m_gName, status);
-				EntityText(0, label, 0);
-			} else {
-				EntityText(0, m_gName, 0);
-			}
+		const char* status = bTimedOut ? " [timed out]" : (currentStep.paused ? " [paused]" : "");
+		if (status[0]) {
+			// Trim the nick, never the suffix: the suffix is the reason the
+			// label changed at all, and it has to survive a long name.
+			char label[GHOST_LABEL_LENGTH];
+			int nKeep = GHOST_LABEL_LENGTH - Q_strlen(status) - 1;
+			if (nKeep < 1) nKeep = 1;
+			Q_snprintf(label, sizeof(label), "%.*s%s", nKeep, m_gName, status);
+			SetGhostLabel(label);
+		} else {
+			SetGhostLabel(m_gName);
 		}
 	} else {
 		Remove();
 	}
 	SetNextThink( gpGlobals->curtime + 0.01f );
+}
+
+void GhostOnlineEntity::UpdateColors(unsigned char gr, unsigned char gg, unsigned char gb,
+									 unsigned char tr, unsigned char tg, unsigned char tb) {
+	// Kept on the run's own data too: the trail is rebuilt from it on a map
+	// change, and a colour that only reached the entity would be undone there.
+	ghostData.ghostRed = gr; ghostData.ghostGreen = gg; ghostData.ghostBlue = gb;
+	ghostData.trailRed = tr; ghostData.trailGreen = tg; ghostData.trailBlue = tb;
+
+	// Alpha is not touched: it belongs to gh_opacity and to the distance fade,
+	// and writing it here would fight both of them.
+	SetRenderColor(gr, gg, gb);
+	if (CBaseEntity *pTrail = m_hTrail.Get())
+		pTrail->SetRenderColor(tr, tg, tb);
 }
 
 void GhostOnlineEntity::SetGhostName(const char * newname) {
@@ -256,6 +271,7 @@ void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	SetGhostEyeZ(step.eyeZ);
 	SetGhostWeapon(step.weapon);
 	SetGhostStats((int)step.hp, (int)step.armor, (int)step.clip, (int)step.ammo);
+	SetGhostKeys((int)step.keys);
 	// 2D speed = the sender's UPS (shown over the spectator's bottom bar).
 	SetGhostSpeed(sqrtf(step.velX * step.velX + step.velY * step.velY));
 	// +use held prop mirror: follow while carried, fall+fade on release.

@@ -15,8 +15,8 @@ struct GhostWeaponInfo {
 
 static const GhostWeaponInfo g_GhostWeapons[] = {
 	{ "",                    "",             "",                               ""                       }, // 0 = none
-	{ "weapon_crowbar",      "Crowbar",      "models/weapons/v_crowbar.mdl",   ""                       },
-	{ "weapon_physcannon",   "Gravity Gun",  "models/weapons/v_physcannon.mdl",""                       },
+	{ "weapon_crowbar",      "Crowbar",      "models/weapons/v_crowbar.mdl",   "Weapon_Crowbar.Single"  },
+	{ "weapon_physcannon",   "Gravity Gun",  "models/weapons/v_physcannon.mdl","Weapon_PhysCannon.Launch" },
 	{ "weapon_pistol",       "Pistol",       "models/weapons/v_pistol.mdl",    "Weapon_Pistol.Single"   },
 	{ "weapon_357",          ".357 Magnum",  "models/weapons/v_357.mdl",       "Weapon_357.Single"      },
 	{ "weapon_smg1",         "SMG",          "models/weapons/v_smg1.mdl",      "Weapon_SMG1.Single"     },
@@ -27,7 +27,7 @@ static const GhostWeaponInfo g_GhostWeapons[] = {
 	{ "weapon_rpg",          "RPG",          "models/weapons/v_rpg.mdl",       "Weapon_RPG.Single"      },
 	{ "weapon_slam",         "SLAM",         "models/weapons/v_slam.mdl",      ""                       },
 	{ "weapon_bugbait",      "Bugbait",      "models/weapons/v_bugbait.mdl",   ""                       },
-	{ "weapon_stunstick",    "Stunstick",    "models/weapons/v_stunstick.mdl", ""                       },
+	{ "weapon_stunstick",    "Stunstick",    "models/weapons/v_stunstick.mdl", "Weapon_StunStick.Swing" },
 	{ "weapon_alyxgun",      "Alyx Gun",     "",                               ""                       },
 	{ "weapon_annabelle",    "Annabelle",    "",                               ""                       },
 };
