@@ -15,6 +15,7 @@
 #include <vgui_controls/AnimationController.h>
 #include <vgui/ISurface.h>
 #include "c_basehlplayer.h"
+#include "gh_hud_color.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -123,8 +124,19 @@ void CHudFlashlight::Paint()
 	int chunkCount = m_flBarWidth / (m_flBarChunkWidth + m_flBarChunkGap);
 	int enabledChunks = (int)((float)chunkCount * (pPlayer->m_HL2Local.m_flFlashBattery * 1.0f/100.0f) + 0.5f );
 
+	// gh: follow the HUD colour override, exactly as HUDQuickInfo does - only the
+	// normal state is recoloured. A flashlight down to its last quarter keeps the
+	// scheme's caution colour, because that reading is a warning and not decor;
+	// recolouring it would let a runner set the HUD to red and lose the one cue
+	// that says the light is about to go out. This is the same line the mod draws
+	// around gh_hud_color_affects_damage.
 	Color clrFlashlight;
-	clrFlashlight = ( enabledChunks < ( chunkCount / 4 ) ) ? gHUD.m_clrCaution : gHUD.m_clrNormal;
+	clrFlashlight = ( enabledChunks < ( chunkCount / 4 ) )
+		? gHUD.m_clrCaution
+		: GH_GetHudColor( gHUD.m_clrNormal );
+	// Alpha stays this element's own business and is applied AFTER the recolour:
+	// it carries the on/off state (and, further down, the spent part of the bar),
+	// so letting gh_hud_color_alpha win here would flatten both.
 	clrFlashlight[3] = ( bIsOn ) ? 255: 32;
 
 	// Pick the right character given our current state

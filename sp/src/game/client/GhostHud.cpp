@@ -826,13 +826,80 @@ static ConVar gh_ghost_names("gh_ghost_names", "1",
 
 static ConVar gh_ghost_names_dist("gh_ghost_names_dist", "2000",
 	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
-	"Distance in units past which a ghost's name stops being drawn (it fades out "
-	"over the last quarter). 0 = draw at any distance.");
+	"Distance in units past which a ghost's name stops being drawn, and the far end "
+	"the gh_ghost_names_fade fade runs towards. 0 = draw at any distance, which also "
+	"leaves nothing to fade towards and so switches the fade off.");
 
 static ConVar gh_ghost_names_own_color("gh_ghost_names_own_color", "1",
 	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"Draw every name in that ghost's own colour, so a name matches the body it "
 	"belongs to. 0 = draw them all in the HUD colour.");
+
+static ConVar gh_ghost_names_size("gh_ghost_names_size", "6",
+	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Height of a ghost's name, in HudLayout units (640x480 space, so it scales with "
+	"the resolution). Smaller than the HUD font on purpose: a name is there to tell "
+	"ghosts apart at a glance, not to be read during a run.");
+
+static ConVar gh_ghost_names_alpha("gh_ghost_names_alpha", "180",
+	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Opacity of a ghost's name, 0-255. This is the opacity a name has right in front "
+	"of you; the distance fade scales it down from here. 0 hides the names.");
+
+static ConVar gh_ghost_names_fade("gh_ghost_names_fade", "1",
+	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Fade a name with distance: solid close up, more transparent the further the ghost "
+	"is, gone at gh_ghost_names_dist. Needs gh_ghost_names_dist > 0 - without a far end "
+	"there is nothing to fade towards. 0 holds every name at gh_ghost_names_alpha and "
+	"keeps only the short fade before the cutoff, so names still do not pop.");
+
+static ConVar gh_ghost_names_fade_start("gh_ghost_names_fade_start", "250",
+	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Distance in units where the gh_ghost_names_fade fade begins. Nearer than this a "
+	"name stays at full gh_ghost_names_alpha.");
+
+//-----------------------------------------------------------------------------
+// The face the names are drawn in.
+//
+// Built here rather than taken from the scheme for two reasons. The size has to
+// answer to a cvar, and the scheme's "Default" carries "additive" "1" on its
+// yres 1200+ step - which quietly cancels the dark pass drawn under each name,
+// exactly where it is needed most, on a big display. A font of our own is not
+// additive and is one size wherever it is asked for.
+//
+// vgui hands out CreateFont and nothing that destroys a font, so the handle is
+// made once and only re-pointed at a new glyph set when the size changes -
+// otherwise typing a size into the console would leak a font per keystroke.
+//-----------------------------------------------------------------------------
+static vgui::HFont GhGhostNames_Font( vgui::Panel *pPanel, vgui::HFont fallback )
+{
+	static vgui::HFont s_hFont = vgui::INVALID_FONT;
+	static int s_nBuiltTall = -1;
+
+	if ( !vgui::surface() || !pPanel )
+		return fallback;
+
+	int nUnits = gh_ghost_names_size.GetInt();
+	nUnits = clamp( nUnits, 1, 64 );
+
+	int nTall = vgui::scheme()->GetProportionalScaledValueEx( pPanel->GetScheme(), nUnits );
+	if ( nTall < 1 )
+		nTall = 1;
+
+	if ( s_hFont != vgui::INVALID_FONT && s_nBuiltTall == nTall )
+		return s_hFont;
+
+	if ( s_hFont == vgui::INVALID_FONT )
+		s_hFont = vgui::surface()->CreateFont();
+
+	const bool bOk = vgui::surface()->SetFontGlyphSet( s_hFont, "Verdana", nTall, 700, 0, 0,
+		vgui::ISurface::FONTFLAG_ANTIALIAS );
+
+	// -1 rather than nTall on failure, so the next frame tries again instead of
+	// handing back a font that was never built.
+	s_nBuiltTall = bOk ? nTall : -1;
+	return bOk ? s_hFont : fallback;
+}
 
 class CHudGhostNames : public CHudElement, public Panel
 {
@@ -882,7 +949,13 @@ void CHudGhostNames::Paint()
 	// from where the picture is actually taken.
 	const Vector vViewer = MainViewOrigin();
 	const float flMaxDist = gh_ghost_names_dist.GetFloat();
-	const int fontTall = surface()->GetFontTall(m_hFont);
+
+	const int nBaseAlpha = clamp(gh_ghost_names_alpha.GetInt(), 0, 255);
+	if (nBaseAlpha <= 0)
+		return;		// names switched off by opacity alone
+
+	const vgui::HFont hFont = GhGhostNames_Font(this, m_hFont);
+	const int fontTall = surface()->GetFontTall(hFont);
 
 	wchar_t wbuf[80];
 
@@ -912,15 +985,33 @@ void CHudGhostNames::Paint()
 		if (!GetVectorInScreenSpace(gh->EyePosition() + Vector(0, 0, 12), sx, sy))
 			continue;	// behind the camera
 
-		int alpha = 255;
+		// How solid this one name is: the cvar opacity, scaled by distance.
+		//
+		// Two fades, and the difference is deliberate. gh_ghost_names_fade 1 runs
+		// the whole way from gh_ghost_names_fade_start to the cutoff, so a ghost
+		// far up the corridor is a hint rather than a label. With it off only the
+		// last quarter fades - that one is not a style, it is what stops a name
+		// from blinking out of existence the moment it crosses the cutoff.
+		float flFrac = 1.0f;
 		if (flMaxDist > 0.0f)
 		{
-			const float flFadeFrom = flMaxDist * 0.75f;
-			if (flDist > flFadeFrom)
-				alpha = (int)(255.0f * (1.0f - (flDist - flFadeFrom) / (flMaxDist - flFadeFrom)));
-			if (alpha <= 0)
-				continue;
+			const bool bLongFade = gh_ghost_names_fade.GetBool();
+			const float flFrom = bLongFade
+				? MAX(0.0f, gh_ghost_names_fade_start.GetFloat())
+				: flMaxDist * 0.75f;
+
+			// A start at or past the cutoff would divide by zero (or by a negative,
+			// which fades the wrong way); clamp the span instead of the setting, so
+			// a silly value degrades to "fades right at the end" rather than to
+			// garbage.
+			if (flDist > flFrom)
+				flFrac = 1.0f - (flDist - flFrom) / MAX(1.0f, flMaxDist - flFrom);
 		}
+
+		flFrac = clamp(flFrac, 0.0f, 1.0f);
+		const int alpha = (int)(nBaseAlpha * flFrac + 0.5f);
+		if (alpha <= 0)
+			continue;
 
 		Color c = GH_GetHudColor(Color(255, 220, 70, 255));
 		if (gh_ghost_names_own_color.GetBool())
@@ -932,13 +1023,13 @@ void CHudGhostNames::Paint()
 
 		g_pVGuiLocalize->ConvertANSIToUnicode(pszLabel, wbuf, sizeof(wbuf));
 		int tw = 0, th = 0;
-		surface()->GetTextSize(m_hFont, wbuf, tw, th);
+		surface()->GetTextSize(hFont, wbuf, tw, th);
 		const int x = sx - tw / 2;
 		const int y = sy - fontTall;
 
 		// Dark pass underneath first: ghost colours are light by default and
 		// disappear against concrete, snow and skybox without it.
-		surface()->DrawSetTextFont(m_hFont);
+		surface()->DrawSetTextFont(hFont);
 		surface()->DrawSetTextColor(Color(0, 0, 0, (alpha * 180) / 255));
 		surface()->DrawSetTextPos(x + 1, y + 1);
 		surface()->DrawPrintText(wbuf, wcslen(wbuf));
