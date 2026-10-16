@@ -199,7 +199,7 @@ public:
 	virtual void ApplySettings(KeyValues* inResourceData)
 	{
 		BaseClass::ApplySettings(inResourceData);
-		// Position only. The size is read live in ApplyLayoutConVars, because
+		// Position only. ApplyLayoutConVars measures the plate live, because
 		// ApplySchemeSettings grows this panel afterwards to fit the LiveSplit
 		// caption - caching the size here would anchor against the wrong height.
 		GetPos(m_nResX, m_nResY);
@@ -208,9 +208,15 @@ public:
 
 private:
 	void ApplyLayoutConVars();
+	// The visible plate in panel coordinates - the same arithmetic Paint uses,
+	// measured on a reference string (the format is fixed and the digits are
+	// tabular). The panel itself is far wider than the plate, so anything that
+	// aligns or clamps has to go by this, not by the panel bounds.
+	void GetPlateRect(int& px, int& py, int& pw, int& ph);
 
 	bool m_bHaveResBounds;
 	int m_nResX, m_nResY;
+	int m_nDeltaReserve;	// room under the plate for the split delta line
 	int initialTall;
 	vgui::HFont m_hTimerFont;	// proportional -> same relative size on 1080p/1440p/4K
 	float m_flSecondsTime;
@@ -221,6 +227,7 @@ private:
 	// advancing, Paint() adds the message age to land on the current value.
 	bool m_bTimeAdvancing;
 	double m_dTimeRecvStamp;
+	float m_flTimeRecvGameTime;	// gpGlobals->curtime when that message arrived
 	// Источник последнего полученного значения. Сервер помечает каждое
 	// сообщение BlaTimer_Time: 1 — время пришло из LiveSplit, 0 — своё.
 	// По этому признаку рисуется подпись над таймером, поэтому она не может
@@ -276,6 +283,7 @@ CHudTimer::CHudTimer(const char* pElementName) :
 
 	m_bHaveResBounds = false;
 	m_nResX = m_nResY = 0;
+	m_nDeltaReserve = 0;
 }
 
 void CHudTimer::Init()
@@ -287,12 +295,14 @@ void CHudTimer::Init()
 	m_hMirrorFontBold = 0;
 	m_nLabelReserve = 0;
 	m_nLabelPadY = 0;
+	m_nDeltaReserve = 0;
 	m_bTimeAdvancing = false;
 	m_bMirroringLiveSplit = false;
 	m_nTimeSource = 0;
 	m_szSplitDelta[0] = 0;
 	m_bSplitGold = false;
 	m_dTimeRecvStamp = 0.0;
+	m_flTimeRecvGameTime = 0.0f;
 	//Reset();
 }
 
@@ -320,10 +330,15 @@ void CHudTimer::ApplySchemeSettings(vgui::IScheme* pScheme)
 	if (!m_hMirrorFont)
 		m_hMirrorFont = m_hTextFont;
 
-	// Bold variant for the split delta. DefaultBold is a size up from
-	// DefaultVerySmall, which suits the delta - it is the number the runner
-	// actually watches, unlike the LIVE caption above.
-	m_hMirrorFontBold = pScheme->GetFont("DefaultBold", true /*proportional*/);
+	// Bold variant for the split delta. The mod's scheme has no "DefaultBold"
+	// at all, so asking for it always fell through to m_hMirrorFont and
+	// gh_timer_mirror_splits_bold changed nothing. HudLabelBold is the mod's own
+	// bold face (weight 700, no additive step, the same sizes as
+	// DefaultVerySmall from 768 lines up), so the delta keeps its size and only
+	// gains the weight.
+	m_hMirrorFontBold = pScheme->GetFont("HudLabelBold", true /*proportional*/);
+	if (!m_hMirrorFontBold)
+		m_hMirrorFontBold = pScheme->GetFont("DefaultBold", true /*proportional*/);
 	if (!m_hMirrorFontBold)
 		m_hMirrorFontBold = m_hMirrorFont;
 
@@ -350,16 +365,36 @@ void CHudTimer::ApplySchemeSettings(vgui::IScheme* pScheme)
 	// cannot start clipping the line it just enlarged.
 	const int deltaReserve = Max(surface()->GetFontTall(m_hMirrorFont),
 								 surface()->GetFontTall(m_hMirrorFontBold)) + m_nLabelPadY * 2 + 4;
+	m_nDeltaReserve = deltaReserve;
 	int need = m_nLabelReserve + (int)text_ypos + surface()->GetFontTall(m_hTimerFont) * 2 + deltaReserve;
-	if (tall < need || wide < 320)
-		SetBounds(x, y, wide < 320 ? 320 : wide, need);
+	// At least as wide as the plate too: a big proportional timer font at 4K
+	// outgrows 320 px, and vgui would slice the plate's right edge off.
+	int px = 0, py = 0, pw = 0, ph = 0;
+	GetPlateRect(px, py, pw, ph);
+	const int needWide = Max(320, px + pw);
+	if (tall < need || wide < needWide)
+		SetBounds(x, y, Max(wide, needWide), need);
 
 	ApplyLayoutConVars();
 }
 
+void CHudTimer::GetPlateRect(int& px, int& py, int& pw, int& ph)
+{
+	HFont font = m_hTimerFont ? m_hTimerFont : m_hTextFont;
+	int tw = 0, th = 0;
+	surface()->GetTextSize(font, L"00:00:00.000", tw, th);
+	const int padX = th / 2;
+	const int padY = th / 4;
+	px = Max(0, (int)text_xpos - padX);
+	py = Max(0, (int)text_ypos - padY + m_nLabelReserve);
+	pw = tw + padX * 2;
+	ph = th + padY * 2;
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Re-applies gh_timer_align/_x/_y on top of whatever the layout last
-//			set. Same shape as the speedmeter's version - see bla_speedmeter.cpp.
+//			set. Same shape as the speedmeter's version (bla_speedmeter.cpp),
+//			but measured on the drawn plate rather than the panel.
 //-----------------------------------------------------------------------------
 void CHudTimer::ApplyLayoutConVars()
 {
@@ -371,8 +406,16 @@ void CHudTimer::ApplyLayoutConVars()
 	const int dx = vgui::scheme()->GetProportionalScaledValueEx(GetScheme(), gh_timer_x.GetInt());
 	const int dy = vgui::scheme()->GetProportionalScaledValueEx(GetScheme(), gh_timer_y.GetInt());
 
-	int wide = 0, tall = 0;
-	GetSize(wide, tall);
+	// Align and clamp by what is actually drawn, not by the panel. The panel is
+	// at least 320 px wide and reserves rows above and below, while the plate is
+	// drawn from text_xpos - padX at its own width - so centring the panel left
+	// the plate visibly off centre, and right-aligning it left a gap at the edge.
+	// Horizontally that is the plate. Vertically it is the whole stack: the
+	// LIVE caption band at the panel's top down to the split delta line under
+	// the plate, so neither can be pushed off screen.
+	int px = 0, py = 0, pw = 0, ph = 0;
+	GetPlateRect(px, py, pw, ph);
+	const int stackBottom = py + ph + m_nDeltaReserve;
 
 	int x = m_nResX;
 	int y = m_nResY;
@@ -385,12 +428,13 @@ void CHudTimer::ApplyLayoutConVars()
 		const int col = (align - 1) % 3;		// 0 = left, 1 = center, 2 = right
 		const int row = (align - 1) / 3;		// 0 = top,  1 = middle, 2 = bottom
 
-		x = (col == 0) ? 0 : (col == 1) ? (sw - wide) / 2 : (sw - wide);
-		y = (row == 0) ? 0 : (row == 1) ? (sh - tall) / 2 : (sh - tall);
+		x = (col == 0) ? -px : (col == 1) ? (sw - pw) / 2 - px : (sw - pw) - px;
+		y = (row == 0) ? 0 : (row == 1) ? (sh - ph) / 2 - py : (sh - stackBottom);
 	}
 
-	x = clamp(x + dx, 0, Max(0, sw - wide));
-	y = clamp(y + dy, 0, Max(0, sh - tall));
+	// The panel's empty margins may leave the screen; the plate may not.
+	x = clamp(x + dx, -px, Max(-px, sw - (px + pw)));
+	y = clamp(y + dy, 0, Max(0, sh - stackBottom));
 
 	int curX, curY;
 	GetPos(curX, curY);
@@ -411,6 +455,7 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 	m_bTimeAdvancing = (newTicks > totalTicks);
 	totalTicks = newTicks;
 	m_dTimeRecvStamp = Plat_FloatTime();
+	m_flTimeRecvGameTime = gpGlobals->curtime;
 
 	// Признак источника дописан после float. Старый сервер его не шлёт, и
 	// тогда ReadByte() упрётся в конец сообщения — проверка IsOverflowed()
@@ -458,14 +503,6 @@ void CHudTimer::Paint(void)
 {
 	ApplyLayoutConVars();
 
-	// While advancing, add the message age so the drawn value matches "now"
-	// (kills the one-server-frame lag vs LiveSplit in mirror mode). Messages
-	// stop during loads - the age cap freezes the display instead of creeping.
-	float flExtrap = 0.0f;
-	double dAge = Plat_FloatTime() - m_dTimeRecvStamp;
-	if (m_bTimeAdvancing && dAge >= 0.0 && dAge < 0.25)
-		flExtrap = (float)dAge;
-
 	// Tick interval from the engine, not a hardcoded 0.010. The mirror path
 	// divides LiveSplit's seconds by gpGlobals->interval_per_tick on the server
 	// before sending, so using the same number here makes the round trip an
@@ -473,6 +510,24 @@ void CHudTimer::Paint(void)
 	// from running slow under -tickrate.
 	const double dTick = (gpGlobals->interval_per_tick > 0.0f)
 		? (double)gpGlobals->interval_per_tick : 0.010;
+
+	// While advancing, add the message age so the drawn value matches "now"
+	// (kills the one-server-frame lag vs LiveSplit in mirror mode).
+	//
+	// The age is GAME time, so it follows demo_timescale and stops with
+	// demo_pause; wall time ran the clock ahead and back on every message of a
+	// slowed demo. It is capped at one tick, because a tick is all the lag this
+	// hides, and dropped once two ticks pass with no new message: the server
+	// sends nothing after the clock stops (run finish, gh_stop), so the old
+	// 250 ms wall cap let the final time count on and then jump back down.
+	// The wall-clock check stays to drop it during loads.
+	float flExtrap = 0.0f;
+	const double dWallAge = Plat_FloatTime() - m_dTimeRecvStamp;
+	const float flGameAge = gpGlobals->curtime - m_flTimeRecvGameTime;
+	const float flTick = (float)dTick;
+	if (m_bTimeAdvancing && dWallAge >= 0.0 && dWallAge < 0.25 &&
+		flGameAge > 0.0f && flGameAge < flTick * 2.0f)
+		flExtrap = Min(flGameAge, flTick);
 
 	m_flSecondsTime =(float)((double)totalTicks * dTick) + flExtrap;
 

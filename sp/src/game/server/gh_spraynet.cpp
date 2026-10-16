@@ -41,6 +41,7 @@ struct GhSprayIncoming_t
 	unsigned char	pData[GH_SPRAY_MAX_BYTES];
 	bool			bComplete;
 	bool			bUsed;
+	double			flLastChunk;	// Plat_FloatTime of the last piece; picks the slot to evict
 };
 
 // Guards everything the receive thread touches. The receive thread runs inside
@@ -64,17 +65,36 @@ struct GhSprayStampMsg_t
 static GhSprayStampMsg_t	s_Stamps[GH_SPRAY_STAMP_QUEUE];
 static int					s_nStampCount = 0;
 
-// Our own upload.
+// Our own upload. Main thread only.
 static unsigned int			s_nLocalCRC = 0;
 static CUtlMemory< unsigned char > s_LocalBlob;
 static int					s_nLocalBytes = 0;
 static int					s_nLocalTotal = 0;
 static int					s_nLocalSent = 0;
-static float				s_flNextSend = 0.0f;
+// Wall clock, not gpGlobals->curtime: curtime starts over on every level and
+// save load, and the upload now carries on across both (see SetLocal).
+static double				s_flNextSend = 0.0;
+
+// The host keeps a published spray for the whole session and has none of it in
+// the next one, so the upload is tied to the session rather than to the map.
+static bool					s_bSessionStarted = false;	// our 'c' announce is out and answered
+static bool					s_bSentThisSession = false;	// one full pass has gone out this session
+static double				s_flResendAt = 0.0;			// the one loss-recovery pass (0 = none due)
 
 // Uploading faster than this would be refused by the host anyway
 // (SPRAY_UPLOAD_RATE_PER_SECOND, 40 a second by default) and boxed as a flood.
-#define GH_SPRAY_SEND_INTERVAL	0.04f
+#define GH_SPRAY_SEND_INTERVAL	0.04
+
+// Pieces go unacknowledged, and one lost datagram leaves the host's copy a
+// piece short for good - every stamp is then refused for the whole session. So
+// the picture goes out once more this long after the first pass; the host
+// ignores pieces it already holds. That second pass stops one piece short (see
+// GhSprayNet_SendNextChunk for why).
+#define GH_SPRAY_RESEND_DELAY	30.0
+
+// A half-arrived upload that has had no piece for this long is abandoned, and
+// its slot may go to a new sender when the table is full.
+#define GH_SPRAY_SLOT_STALE		10.0
 
 
 //-----------------------------------------------------------------------------
@@ -104,18 +124,43 @@ static GhSprayIncoming_t *GhSprayNet_SlotFor( const char *pszName )
 			return &s_Incoming[i];
 	}
 
+	int iFree = -1;
 	for ( int i = 0; i < GH_SPRAY_MAX_REMOTE; i++ )
 	{
 		if ( !s_Incoming[i].bUsed )
 		{
-			Q_memset( &s_Incoming[i], 0, sizeof( s_Incoming[i] ) );
-			s_Incoming[i].bUsed = true;
-			Q_strncpy( s_Incoming[i].szName, pszName, sizeof( s_Incoming[i].szName ) );
-			return &s_Incoming[i];
+			iFree = i;
+			break;
 		}
 	}
 
-	return NULL;
+	// Table full. Slots used to be held by a name for the whole connection, so
+	// after sixteen different senders in one session every later spray was
+	// dropped. Finished blobs now hand their slot back (Think) and so do players
+	// who leave (Forget); what is left to reclaim is an upload that stopped
+	// arriving. Take the stalest of those - never one still receiving, which
+	// would let two senders evict each other forever, and never a finished blob
+	// the main thread has not copied out yet.
+	if ( iFree < 0 )
+	{
+		const double flNow = Plat_FloatTime();
+		for ( int i = 0; i < GH_SPRAY_MAX_REMOTE; i++ )
+		{
+			if ( s_Incoming[i].bComplete )
+				continue;
+			if ( flNow - s_Incoming[i].flLastChunk < GH_SPRAY_SLOT_STALE )
+				continue;
+			if ( iFree < 0 || s_Incoming[i].flLastChunk < s_Incoming[iFree].flLastChunk )
+				iFree = i;
+		}
+		if ( iFree < 0 )
+			return NULL;
+	}
+
+	Q_memset( &s_Incoming[iFree], 0, sizeof( s_Incoming[iFree] ) );
+	s_Incoming[iFree].bUsed = true;
+	Q_strncpy( s_Incoming[iFree].szName, pszName, sizeof( s_Incoming[iFree].szName ) );
+	return &s_Incoming[iFree];
 }
 
 void GhSprayNet_ReadChunk( sf::Packet *pPacket )
@@ -169,6 +214,7 @@ void GhSprayNet_ReadChunk( sf::Packet *pPacket )
 		pSlot->nCRC = (unsigned int)nCRC;
 		pSlot->nTotal = nTotal;
 	}
+	pSlot->flLastChunk = Plat_FloatTime();	// still arriving: not a candidate for eviction
 
 	// Re-sending a piece is what a client does when a datagram is lost, so it
 	// is not an error - but it must not be counted twice.
@@ -286,9 +332,22 @@ static void GhSprayNet_WriteBlob( unsigned int nCRC, const unsigned char *pData,
 //-----------------------------------------------------------------------------
 static void GhSprayNet_SendNextChunk( void )
 {
-	if ( s_nLocalSent >= s_nLocalTotal ) return;
+	// Never ahead of the 'c' announce. GhSprayNet_Think runs before the
+	// announce in GameFrame, so piece 0 of a first connect used to reach a host
+	// that did not know us yet and was dropped - and with nothing ever re-sent,
+	// the spray was never published.
+	if ( !s_bSessionStarted ) return;
+	if ( s_nLocalTotal <= 0 ) return;
 
-	const float flNow = gpGlobals->curtime;
+	const double flNow = Plat_FloatTime();
+	if ( s_nLocalSent >= s_nLocalTotal )
+	{
+		// Done, unless the single recovery pass is due (GH_SPRAY_RESEND_DELAY).
+		if ( s_flResendAt <= 0.0 || flNow < s_flResendAt ) return;
+		s_flResendAt = 0.0;
+		s_nLocalSent = 0;
+	}
+
 	if ( flNow < s_flNextSend ) return;
 	s_flNextSend = flNow + GH_SPRAY_SEND_INTERVAL;
 
@@ -298,21 +357,36 @@ static void GhSprayNet_SendNextChunk( void )
 	if ( nLen <= 0 )
 	{
 		s_nLocalSent = s_nLocalTotal;
-		return;
+	}
+	else
+	{
+		sf::Packet pack;
+		pack << "p" << GhostOnlineEngine::sessionName()
+			 << (sf::Int32)s_nLocalCRC << (sf::Int32)s_nLocalBytes
+			 << (sf::Int32)s_nLocalTotal << (sf::Int32)s_nLocalSent
+			 << (sf::Int32)nLen;
+		pack.append( s_LocalBlob.Base() + nOffset, nLen );
+
+		GhostOnlineEngine::sendRaw( pack );
+		s_nLocalSent++;
+
+		// The recovery pass leaves out the last piece. A host that completed the
+		// first pass has published it and forgotten the upload, so a whole second
+		// copy is a brand new upload there: it publishes the spray again and sends
+		// it to everyone in the lobby a second time. One piece short it never
+		// completes, while a first pass that did lose pieces still holds the last
+		// one (unless that was the lost piece) and is completed by the rest. A
+		// one-piece spray is too small for the repeat to matter.
+		if ( s_bSentThisSession && s_nLocalTotal > 1 && s_nLocalSent == s_nLocalTotal - 1 )
+			s_nLocalSent = s_nLocalTotal;
 	}
 
-	sf::Packet pack;
-	pack << "p" << GhostRecord::getGhostName()
-		 << (sf::Int32)s_nLocalCRC << (sf::Int32)s_nLocalBytes
-		 << (sf::Int32)s_nLocalTotal << (sf::Int32)s_nLocalSent
-		 << (sf::Int32)nLen;
-	pack.append( s_LocalBlob.Base() + nOffset, nLen );
-
-	GhostOnlineEngine::sendRaw( pack );
-	s_nLocalSent++;
-
-	if ( s_nLocalSent >= s_nLocalTotal )
+	if ( s_nLocalSent >= s_nLocalTotal && !s_bSentThisSession )
+	{
+		s_bSentThisSession = true;
+		s_flResendAt = flNow + GH_SPRAY_RESEND_DELAY;
 		DevMsg( "gh_spray: uploaded %d bytes in %d pieces\n", s_nLocalBytes, s_nLocalTotal );
+	}
 }
 
 void GhSprayNet_Think( void )
@@ -350,11 +424,9 @@ void GhSprayNet_Think( void )
 					bHave = true;
 				}
 				// Consumed either way: a blob that failed its own size check is
-				// not going to pass it next time.
-				s_Incoming[i].bComplete = false;
-				s_Incoming[i].nHave = 0;
-				s_Incoming[i].nBytes = 0;
-				Q_memset( s_Incoming[i].nChunkLen, 0, sizeof( s_Incoming[i].nChunkLen ) );
+				// not going to pass it next time. The slot goes back to the pool
+				// with it - a sender who publishes again simply gets a fresh one.
+				Q_memset( &s_Incoming[i], 0, sizeof( s_Incoming[i] ) );	// bUsed = false
 				break;
 			}
 		}
@@ -392,10 +464,21 @@ void GhSprayNet_Think( void )
 
 void GhSprayNet_SetLocal( unsigned int nCRC )
 {
+	// client.dll names its spray on every LevelInitPostEntity, i.e. on every
+	// map change and every save load. The host keeps what we published for the
+	// whole session, so the same picture again is no reason to start over: a
+	// full re-upload made the host publish it to the whole lobby again, and a
+	// runner loading saves every few seconds never finished one at all.
+	if ( nCRC != 0 && nCRC == s_nLocalCRC && s_nLocalTotal > 0 )
+		return;
+
 	s_nLocalCRC = 0;
 	s_nLocalBytes = 0;
 	s_nLocalTotal = 0;
 	s_nLocalSent = 0;
+	// A different picture has not been sent in this session yet.
+	s_bSentThisSession = false;
+	s_flResendAt = 0.0;
 
 	if ( nCRC == 0 )
 		return;
@@ -427,7 +510,18 @@ void GhSprayNet_SetLocal( unsigned int nCRC )
 	s_nLocalCRC = nCRC;
 	s_nLocalTotal = ( nBytes + GH_SPRAY_CHUNK_BYTES - 1 ) / GH_SPRAY_CHUNK_BYTES;
 	s_nLocalSent = 0;
-	s_flNextSend = 0.0f;
+	s_flNextSend = 0.0;
+}
+
+void GhSprayNet_OnSessionStart( void )
+{
+	// A new session's host has none of our picture, whatever the last one had:
+	// send it from the first piece. The picture itself (s_LocalBlob) stays.
+	s_bSessionStarted = true;
+	s_bSentThisSession = false;
+	s_nLocalSent = 0;
+	s_flNextSend = 0.0;
+	s_flResendAt = 0.0;
 }
 
 void GhSprayNet_SendStamp( const Vector &vecPos )
@@ -438,19 +532,46 @@ void GhSprayNet_SendStamp( const Vector &vecPos )
 	// Nobody can draw a picture they have not been sent, so a stamp before the
 	// upload finishes would be discarded at the far end - and the host refuses
 	// it outright, which costs us a packet and a strike against our budget.
-	if ( s_nLocalSent < s_nLocalTotal ) return;
+	// Finished means finished in THIS session: after a reconnect the new host
+	// has nothing until the upload has gone out again. The recovery pass does
+	// not hold stamps back - the first pass usually got through.
+	if ( !s_bSessionStarted || !s_bSentThisSession ) return;
 
 	sf::Packet pack;
-	pack << "q" << GhostRecord::getGhostName() << (sf::Int32)s_nLocalCRC
+	pack << "q" << GhostOnlineEngine::sessionName() << (sf::Int32)s_nLocalCRC
 		 << vecPos.x << vecPos.y << vecPos.z;
 	GhostOnlineEngine::sendRaw( pack );
 }
 
 void GhSprayNet_Reset( void )
 {
+	{
+		AUTO_LOCK( s_SprayLock );
+		Q_memset( s_Incoming, 0, sizeof( s_Incoming ) );
+		s_nStampCount = 0;
+	}
+
+	// Main-thread upload state: the next session starts its upload again
+	// (GhSprayNet_OnSessionStart). Left as it was, a reconnect without a level
+	// load sent nothing, yet stamped a picture the new lobby never received.
+	s_bSessionStarted = false;
+	s_bSentThisSession = false;
+	s_nLocalSent = 0;
+	s_flNextSend = 0.0;
+	s_flResendAt = 0.0;
+}
+
+void GhSprayNet_Forget( const char *pszName )
+{
+	if ( !pszName || !pszName[0] ) return;
+
 	AUTO_LOCK( s_SprayLock );
-	Q_memset( s_Incoming, 0, sizeof( s_Incoming ) );
-	s_nStampCount = 0;
+	for ( int i = 0; i < GH_SPRAY_MAX_REMOTE; i++ )
+	{
+		// A finished blob is left for Think to write out; it frees the slot.
+		if ( s_Incoming[i].bUsed && !s_Incoming[i].bComplete && !Q_stricmp( s_Incoming[i].szName, pszName ) )
+			Q_memset( &s_Incoming[i], 0, sizeof( s_Incoming[i] ) );
+	}
 }
 
 //-----------------------------------------------------------------------------

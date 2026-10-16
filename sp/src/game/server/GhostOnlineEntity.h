@@ -34,6 +34,9 @@ public:
 	GhostUtils::GhostData ghostData;//we're only using this for colors and trail length
 
 	void updateStep(OnlineRunLine);
+	// flRecvTime: Plat_FloatTime() when the datagram was read off the socket
+	// (OnlineEvent::recvTime). The one-argument form stamps it "now".
+	void updateStep(OnlineRunLine, double flRecvTime);
 	void EndRun();
 	void CreateTrail();
 	void StartRun();
@@ -61,12 +64,14 @@ protected:
 	void Precache( void );
 
 private:
-	// Сбрасывает интерполяцию на одну точку: оба снимка становятся текущим
-	// положением, и промежуточных кадров между ними нет. Телепорт, смена
-	// карты, первый пакет.
-	void ResetSnapshots(const Vector& pos, float yaw, float flNow);
-	// Новый снимок приходит на место текущего, текущий уезжает в предыдущий.
-	void PushSnapshot(const Vector& pos, float yaw, float flNow);
+	// Сбрасывает интерполяцию на одну точку: в буфере остаётся один снимок, и
+	// промежуточных кадров нет. Телепорт, смена карты, первый пакет.
+	void ResetSnapshots(const Vector& pos, float yaw, double flRecv);
+	// Adds the newest snapshot to the ring, overwriting the oldest.
+	void PushSnapshot(const Vector& pos, float yaw, double flRecv);
+	// Position and yaw at time flRenderTime, interpolated between the two
+	// snapshots that bracket it (clamped to the newest/oldest one).
+	void SampleSnapshots(double flRenderTime, Vector& pos, float& yaw) const;
 
 	char  m_gModel[256];
 	char  m_gName[256];
@@ -87,9 +92,26 @@ private:
 	// Ценой отставания на один интервал (20 мс) движение становится ровным:
 	// между снимками положение меняется линейно, а в момент прихода нового
 	// пакета точка отрисовки уже находится там, откуда линия продолжается.
-	Vector m_vPrevPos, m_vCurPos;
-	float m_flPrevYaw, m_flCurYaw;
-	float m_flPrevRecvTime, m_flCurRecvTime;
+	//
+	// A ring of recent snapshots rather than just the last two. Internet
+	// jitter delivers packets 10 ms apart, then 30 ms apart: with only a pair,
+	// the second early packet pushed the first one out before it was drawn,
+	// and the ghost skipped that packet's worth of motion. The render point now
+	// trails by one interval plus one tick of margin (GH_INTERP_MARGIN). Stamps
+	// are arrival times taken on the receive thread, not the per-tick drain on
+	// the main thread, which used to put two packets of one batch microseconds
+	// apart.
+	struct GhSnapshot_t {
+		Vector pos;
+		float yaw;
+		double t;	// arrival time (Plat_FloatTime), spaced out by PushSnapshot
+	};
+	enum { GH_SNAPSHOTS = 16 };
+	GhSnapshot_t m_Snaps[GH_SNAPSHOTS];
+	int m_nSnapNewest;		// index of the newest snapshot
+	int m_nSnaps;			// how many are valid (0 = nothing received yet)
+	double m_flLastRawRecv;	// arrival time of the newest packet, before spacing
+	double m_flLastRender;	// last render time used by Think (kept monotonic)
 	// Сглаженный интервал между пакетами - он же величина отставания.
 	float m_flInterpDelay;
 	bool m_bHaveSnapshots;

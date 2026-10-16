@@ -69,9 +69,10 @@ bool GhImage_LoadRGBAFromMemory( const unsigned char *pBytes, int nBytes,
 								 int &nWide, int &nTall, char *pszErr, int nErrLen );
 
 //-----------------------------------------------------------------------------
-// Box-filter resample of an RGBA8888 image. Averages in straight (not
-// premultiplied) alpha, which is what the source pixels are and what the
-// material system wants back.
+// Box-filter resample of an RGBA8888 image. Colour is averaged weighted by
+// alpha, so the RGB of transparent texels cannot darken the edges; input and
+// output are both straight (not premultiplied) alpha, which is what the source
+// pixels are and what the material system wants back.
 //-----------------------------------------------------------------------------
 void GhImage_ResampleRGBA( const unsigned char *pSrc, int nSrcWide, int nSrcTall,
 						   unsigned char *pDst, int nDstWide, int nDstTall );

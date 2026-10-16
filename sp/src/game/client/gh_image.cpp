@@ -705,9 +705,13 @@ static bool GhTga_Decode( const unsigned char *pBytes, int nBytes,
 		return false;
 	}
 
-	if ( nBpp != 8 && nBpp != 24 && nBpp != 32 )
+	// Per type, not one list for all: greyscale is 8 bpp only and truecolour 24
+	// or 32 only. A truecolour file claiming 8 bpp made the BGR reads below run
+	// two bytes past each pixel - and past the end of the file buffer at EOF.
+	if ( bGrey ? ( nBpp != 8 ) : ( nBpp != 24 && nBpp != 32 ) )
 	{
-		GhImage_Fail( pszErr, nErrLen, "TGA must be 8, 24 or 32 bits per pixel" );
+		GhImage_Fail( pszErr, nErrLen, bGrey ? "greyscale TGA must be 8 bits per pixel"
+											 : "truecolour TGA must be 24 or 32 bits per pixel" );
 		return false;
 	}
 
@@ -863,8 +867,37 @@ bool GhImage_LoadRGBAFromMemory( const unsigned char *pBytes, int nBytes,
 		return false;
 	}
 
-	// TGA has no signature at all, so it is what is left. The header fields
-	// are checked inside the decoder, which is the only validation available.
+	// WebP is what browsers save pictures as now, so it is the most common wrong
+	// format by far. Read as a TGA it reported "larger than 4096 pixels" ('VP' at
+	// the width offset), which sent people off resizing instead of converting.
+	if ( !Q_memcmp( pBytes, "RIFF", 4 ) && !Q_memcmp( pBytes + 8, "WEBP", 4 ) )
+	{
+		GhImage_Fail( pszErr, nErrLen, "WebP is not supported - save the picture as PNG and pick it again" );
+		return false;
+	}
+
+	if ( !Q_memcmp( pBytes + 4, "ftyp", 4 ) )
+	{
+		GhImage_Fail( pszErr, nErrLen, "AVIF/HEIC is not supported - save the picture as PNG and pick it again" );
+		return false;
+	}
+
+	// TGA has no signature at all, so it is what is left. Its header still has
+	// to look like one before the decoder's size and type errors mean anything:
+	// otherwise a TIFF, PSD or ICO gets told it is too big or has no pixels.
+	// Colour-mapped types and 15/16 bpp pass on purpose - they are real TGAs,
+	// and the decoder has its own, specific errors for them.
+	{
+		const int nCmt = pBytes[1], nType = pBytes[2], nBpp = pBytes[16];
+		const bool bTypeOk = ( nType == 1 || nType == 2 || nType == 3 || nType == 9 || nType == 10 || nType == 11 );
+		const bool bBppOk = ( nBpp == 8 || nBpp == 15 || nBpp == 16 || nBpp == 24 || nBpp == 32 );
+		if ( nCmt > 1 || !bTypeOk || !bBppOk )
+		{
+			GhImage_Fail( pszErr, nErrLen, "unrecognised picture format - save the picture as PNG and pick it again" );
+			return false;
+		}
+	}
+
 	return GhTga_Decode( pBytes, nBytes, outRGBA, nWide, nTall, pszErr, nErrLen );
 }
 
@@ -935,6 +968,11 @@ void GhImage_ResampleRGBA( const unsigned char *pSrc, int nSrcWide, int nSrcTall
 	// Box filter: every destination pixel averages the source rectangle it
 	// covers. Downscaling a photo by a large factor with point sampling looks
 	// like noise, and a spray is almost always a big picture made small.
+	//
+	// Colour is weighted by alpha. A transparent texel's RGB is whatever the
+	// editor left there (usually black), and averaging it in straight gave every
+	// transparent-background spray a dark fringe along its edges. The result is
+	// still straight alpha: colour divided back by the summed alpha.
 	for ( int y = 0; y < nDstTall; y++ )
 	{
 		int y0 = ( y * nSrcTall ) / nDstTall;
@@ -953,33 +991,37 @@ void GhImage_ResampleRGBA( const unsigned char *pSrc, int nSrcWide, int nSrcTall
 			if ( x1 > nSrcWide )
 				x1 = nSrcWide;
 
-			unsigned int nR = 0, nG = 0, nB = 0, nA = 0, nCount = 0;
+			// 64 bit colour sums: 255 * 255 per texel overflows 32 bits past a
+			// 257x257 box, which no caller reaches today but nothing here forbids.
+			uint64 nR = 0, nG = 0, nB = 0;
+			unsigned int nA = 0, nCount = 0;
 
 			for ( int sy = y0; sy < y1; sy++ )
 			{
 				const unsigned char *pRow = pSrc + ( sy * nSrcWide + x0 ) * 4;
 				for ( int sx = x0; sx < x1; sx++ )
 				{
-					nR += pRow[0];
-					nG += pRow[1];
-					nB += pRow[2];
-					nA += pRow[3];
+					const unsigned int a = pRow[3];
+					nR += pRow[0] * a;
+					nG += pRow[1] * a;
+					nB += pRow[2] * a;
+					nA += a;
 					pRow += 4;
 					nCount++;
 				}
 			}
 
 			unsigned char *pOut = pDst + ( y * nDstWide + x ) * 4;
-			if ( nCount == 0 )
+			if ( nCount == 0 || nA == 0 )
 			{
 				pOut[0] = pOut[1] = pOut[2] = pOut[3] = 0;
 			}
 			else
 			{
-				pOut[0] = (unsigned char)( nR / nCount );
-				pOut[1] = (unsigned char)( nG / nCount );
-				pOut[2] = (unsigned char)( nB / nCount );
-				pOut[3] = (unsigned char)( nA / nCount );
+				pOut[0] = (unsigned char)( ( nR + nA / 2 ) / nA );
+				pOut[1] = (unsigned char)( ( nG + nA / 2 ) / nA );
+				pOut[2] = (unsigned char)( ( nB + nA / 2 ) / nA );
+				pOut[3] = (unsigned char)( ( nA + nCount / 2 ) / nCount );
 			}
 		}
 	}

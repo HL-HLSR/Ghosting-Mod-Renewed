@@ -32,14 +32,67 @@ static ConVar cl_showbattery( "cl_showbattery", "0", 0, "Draw current battery le
 // Both are drawn by this one panel, which takes its font from the ENGINE's
 // scheme ("DefaultFixedOutline") - that is why the only way to restyle them
 // used to be editing platform/resource/sourceschemebase.res and restarting.
-// These cvars build their own fonts at runtime instead, one handle each,
-// re-glyphed in place on change. An empty face name falls back to the scheme
-// font, so the stock look is always one `gh_showfps_font ""` away.
+// These cvars build their own fonts at runtime instead, one handle per distinct
+// setting (see GhFps_FindOrBuildFont). An empty face name falls back to the
+// scheme font, so the stock look is always one `gh_showfps_font ""` away.
 //-----------------------------------------------------------------------------
 static bool g_bGhFpsFontsDirty = true;
 static void GhFpsFont_Changed( IConVar *var, const char *pOldValue, float flOldValue )
 {
 	g_bGhFpsFontsDirty = true;
+}
+
+// One handle per distinct face/size/weight/flags, never re-pointed at another
+// glyph set once built. vguimatsurface caches rendered glyphs per (HFont,
+// character) and only drops them on a full font reset, so re-glyphing one
+// handle in place drew every already-cached character from its OLD bitmap -
+// a 12 px digit stretched into a 28 px quad - next to new ones drawn right.
+// vgui has no DestroyFont, but only settings someone actually tried get a
+// handle, so this stays a handful of entries.
+struct GhFpsFontSlot_t
+{
+	char			szFace[32];		// LF_FACESIZE, see UpdateFonts
+	int				tall;
+	int				weight;
+	int				flags;
+	vgui::HFont		hFont;
+	bool			bUsable;
+};
+static CUtlVector< GhFpsFontSlot_t > s_GhFpsFontSlots;
+
+static int GhFps_FindOrBuildFont( const char *pFace, int tall, int weight, int flags )
+{
+	for ( int i = 0; i < s_GhFpsFontSlots.Count(); i++ )
+	{
+		GhFpsFontSlot_t &s = s_GhFpsFontSlots[i];
+		if ( s.tall != tall || s.weight != weight || s.flags != flags || Q_stricmp( s.szFace, pFace ) )
+			continue;
+		// Same settings, so re-glyphing cannot leave stale glyphs: needed when a
+		// font reset (resolution change) emptied the handle, and to retry a face
+		// that failed before - that handle never drew anything.
+		if ( !s.bUsable || vgui::surface()->GetFontTall( s.hFont ) <= 0 )
+			s.bUsable = vgui::surface()->SetFontGlyphSet( s.hFont, s.szFace, tall, weight, 0, 0, flags );
+		return i;
+	}
+
+	GhFpsFontSlot_t s;
+	Q_strncpy( s.szFace, pFace, sizeof( s.szFace ) );
+	s.tall = tall;
+	s.weight = weight;
+	s.flags = flags;
+	s.hFont = vgui::surface()->CreateFont();
+	s.bUsable = vgui::surface()->SetFontGlyphSet( s.hFont, s.szFace, tall, weight, 0, 0, flags );
+	return s_GhFpsFontSlots.AddToTail( s );
+}
+
+// Pixel width of an ASCII string in a font, for sizing the panel to its rows.
+static int GhFps_MeasureTextWide( vgui::HFont font, const char *pText )
+{
+	wchar_t wbuf[ 512 ];
+	V_UTF8ToUnicode( pText, wbuf, sizeof( wbuf ) );
+	int w = 0, h = 0;
+	vgui::surface()->GetTextSize( font, wbuf, w, h );
+	return w;
 }
 
 // Both default to "no override", which reproduces the stock readout EXACTLY:
@@ -114,8 +167,8 @@ protected:
 
 private:
 	void ComputeSize( void );
-	// Rebuilds the two runtime fonts from the gh_show*_font* cvars. Handles are
-	// allocated once and re-glyphed, because vgui has no DestroyFont.
+	// Picks the two runtime fonts for the gh_show*_font* cvars out of the
+	// per-setting handle cache (GhFps_FindOrBuildFont).
 	void UpdateFonts( void );
 	// The font a readout should draw with: its own if configured, else the
 	// scheme font the panel has always used.
@@ -132,10 +185,13 @@ private:
 	vgui::HFont		m_hFont;
 	vgui::HFont		m_hFpsFont;
 	vgui::HFont		m_hPosFont;
-	// Handles are created once and re-glyphed forever (vgui has no DestroyFont),
-	// so "not in use" is tracked separately rather than by dropping the handle.
+	// Handles live in the cache forever (vgui has no DestroyFont), so "not in
+	// use" is tracked separately rather than by dropping the handle.
 	bool			m_bFpsFontUsable;
 	bool			m_bPosFontUsable;
+	// The fps row embeds the map name, so a custom-font panel is re-measured
+	// whenever it changes.
+	char			m_szSizedForLevel[ MAX_PATH ];
 	float			m_AverageFPS;
 	float			m_lastRealTime;
 	int				m_high;
@@ -165,6 +221,7 @@ CFPSPanel::CFPSPanel( vgui::VPANEL parent ) : BaseClass( NULL, "CFPSPanel" )
 	m_hPosFont = vgui::INVALID_FONT;
 	m_bFpsFontUsable = false;
 	m_bPosFontUsable = false;
+	m_szSizedForLevel[0] = 0;
 	m_BatteryPercent = -1;
 	m_lastBatteryPercent = -1.0f;
 
@@ -198,7 +255,30 @@ void CFPSPanel::ComputeSize( void )
 	int wide, tall;
 	vgui::ipanel()->GetSize(GetVParent(), wide, tall );
 
-	int x = wide - FPS_PANEL_WIDTH;
+	const char *pLevel = engine->GetLevelName();
+	if ( !pLevel )
+		pLevel = "";
+	Q_strncpy( m_szSizedForLevel, pLevel, sizeof( m_szSizedForLevel ) );
+
+	// vgui clips Paint to the panel bounds in BOTH directions. The width grows
+	// with a custom font too, or a larger gh_showpos_fontsize cuts z (and part
+	// of y) off at the screen edge. Measured on worst-case rows in the font each
+	// row is drawn with; the stock scheme font keeps the stock 300 px exactly.
+	int panelWide = FPS_PANEL_WIDTH;
+	if ( m_bFpsFontUsable || m_bPosFontUsable )
+	{
+		char fpsLine[ MAX_PATH + 64 ];
+		Q_snprintf( fpsLine, sizeof( fpsLine ), "%3i fps (%3i, %3i) %.1f ms on %s", 9999, 9999, 9999, 999.9f, pLevel );
+		int need = GhFps_MeasureTextWide( FpsFont(), fpsLine );
+		need = Max( need, GhFps_MeasureTextWide( PosFont(), "pos:  -16384.00 -16384.00 -16384.00" ) );
+		need = Max( need, GhFps_MeasureTextWide( PosFont(), "ang:  -180.00 -180.00 -180.00" ) );
+		need = Max( need, GhFps_MeasureTextWide( PosFont(), "vel:  99999.99" ) );
+		panelWide = Max( FPS_PANEL_WIDTH, need + 6 );	// rows start at x = 2
+		if ( wide > 0 && panelWide > wide )
+			panelWide = wide;
+	}
+
+	int x = wide - panelWide;
 	int y = 0;
 	if ( IsX360() )
 	{
@@ -207,12 +287,10 @@ void CFPSPanel::ComputeSize( void )
 	}
 	SetPos( x, y );
 
-	// vgui clips Paint to the panel bounds, so the panel has to grow with the
-	// fonts or a larger gh_showpos_fontsize just shears the bottom rows off.
 	// One fps row, then pos/ang/vel and the battery line in the pos font.
 	const int fpsTall = vgui::surface()->GetFontTall( FpsFont() );
 	const int posTall = vgui::surface()->GetFontTall( PosFont() );
-	SetSize( FPS_PANEL_WIDTH, fpsTall + 4 * posTall + 12 );
+	SetSize( panelWide, fpsTall + 4 * posTall + 12 );
 }
 
 void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
@@ -223,7 +301,8 @@ void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 	Assert( m_hFont );
 
 	// A scheme reload (resolution change, language change) resets the font
-	// cache, so the runtime fonts have to be re-glyphed alongside the scheme one.
+	// cache, so the runtime fonts are looked up again: a handle the reset
+	// emptied is re-glyphed with its own, unchanged settings.
 	g_bGhFpsFontsDirty = true;
 	UpdateFonts();
 
@@ -232,9 +311,9 @@ void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 
 //-----------------------------------------------------------------------------
 // Purpose: Builds the cl_showfps / cl_showpos fonts from their cvars.
-//			The two HFont handles are created once and re-used: vgui exposes
-//			CreateFont but no matching destroy, so rebuilding a handle per edit
-//			would leak one font for every keystroke in the console.
+//			Handles come from GhFps_FindOrBuildFont, one per distinct setting:
+//			vgui exposes CreateFont but no matching destroy, and re-glyphing a
+//			handle that has already drawn leaves its cached glyphs stale.
 //-----------------------------------------------------------------------------
 void CFPSPanel::UpdateFonts( void )
 {
@@ -283,31 +362,28 @@ void CFPSPanel::UpdateFonts( void )
 		if ( tall <= 0 )
 			tall = 10;
 
-		if ( *fonts[i].pHandle == vgui::INVALID_FONT )
-		{
-			*fonts[i].pHandle = vgui::surface()->CreateFont();
-		}
+		// LOGFONT::lfFaceName is 32 chars and vguimatsurface strcpy's the face
+		// into it unchecked: a long name pasted into this archived cvar would
+		// smash its stack, and again on every launch. GDI only matches the
+		// first 31 characters anyway.
+		char szFace[32];
+		if ( Q_strlen( pFace ) >= (int)sizeof( szFace ) )
+			Warning( "gh: font name \"%s\" is longer than 31 characters, truncating.\n", pFace );
+		Q_strncpy( szFace, pFace, sizeof( szFace ) );
+		pFace = szFace;
 
 		int flags = vgui::ISurface::FONTFLAG_ANTIALIAS;
 		if ( fonts[i].bOutline )
 			flags |= vgui::ISurface::FONTFLAG_OUTLINE;
 
 		// A face the system does not have makes SetFontGlyphSet fail; drop back
-		// to the scheme font rather than drawing nothing at all.
-		if ( !vgui::surface()->SetFontGlyphSet( *fonts[i].pHandle, pFace,
-											    tall, fonts[i].weight, 0, 0, flags ) )
-		{
-			// Keep the handle and remember it separately instead of overwriting
-			// it with INVALID_FONT. Dropping it here meant the next edit created
-			// yet another handle, and vgui has no DestroyFont - so typing a face
-			// name character by character leaked one font per keystroke.
+		// to the scheme font rather than drawing nothing at all. The failed
+		// handle stays in the cache, so retyping the same name reuses it.
+		const GhFpsFontSlot_t &slot = s_GhFpsFontSlots[ GhFps_FindOrBuildFont( pFace, tall, fonts[i].weight, flags ) ];
+		*fonts[i].pHandle = slot.hFont;
+		*fonts[i].pUsable = slot.bUsable;
+		if ( !slot.bUsable )
 			Warning( "gh: font \"%s\" not available, falling back to the scheme font.\n", pFace );
-			*fonts[i].pUsable = false;
-		}
-		else
-		{
-			*fonts[i].pUsable = true;
-		}
 	}
 
 	ComputeSize();
@@ -321,6 +397,14 @@ void CFPSPanel::OnTick( void )
 {
 	// Picks up console edits to the gh_show*_font* cvars without a restart.
 	UpdateFonts();
+
+	// The fps row embeds the map name; a custom-font panel is sized to it.
+	if ( m_bFpsFontUsable || m_bPosFontUsable )
+	{
+		const char *pLevel = engine->GetLevelName();
+		if ( Q_strcmp( pLevel ? pLevel : "", m_szSizedForLevel ) != 0 )
+			ComputeSize();
+	}
 
 	bool bVisible = ShouldDraw();
 	if ( IsVisible() != bVisible )

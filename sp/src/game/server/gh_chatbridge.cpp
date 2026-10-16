@@ -56,11 +56,20 @@ struct GhChatLine
 static CThreadMutex s_Mutex;
 static CUtlVector<GhChatLine> s_Queue;	// guarded by s_Mutex
 
-static CInterlockedInt s_bRun;
+// Bumped on every stop and never reset. A worker runs only while the number it
+// was started with is current. The old shared run flag was set back to 1 by the
+// next start, so a worker that outlived its join timeout came back to life next
+// to the new one and every chat line appeared twice.
+static CInterlockedInt s_nGen;
 static CInterlockedInt s_bConnected;
 static CInterlockedInt s_bRoomIdPending;	// set by the reader, consumed in Think()
 
-static char s_szChannel[64] = "";		// twitch channel, lowercase, no '#'
+static inline bool GhChat_Alive(int nMyGen)
+{
+	return s_nGen == nMyGen;
+}
+
+static char s_szChannel[64] = "";		// twitch channel, lowercase, no '#'; written under s_Mutex
 // Numeric Twitch id of that channel, from the ROOMSTATE room-id tag. 7TV
 // keys off this and rejects the login, so it is the one value that makes
 // emote lookup possible without a Twitch application.
@@ -141,7 +150,7 @@ static bool GhChat_ParseYouTube(const char* pszUrl, char* pOut, int nOutSize)
 //-----------------------------------------------------------------------------
 // Socket helpers
 //-----------------------------------------------------------------------------
-static SOCKET GhChat_Connect(const char* pszHost, const char* pszPort, int timeoutMs)
+static SOCKET GhChat_Connect(const char* pszHost, const char* pszPort, int timeoutMs, int nMyGen)
 {
 	addrinfo hints;
 	memset(&hints, 0, sizeof(hints));
@@ -151,6 +160,14 @@ static SOCKET GhChat_Connect(const char* pszHost, const char* pszPort, int timeo
 	addrinfo* pRes = NULL;
 	if (getaddrinfo(pszHost, pszPort, &hints, &pRes) != 0 || !pRes)
 		return INVALID_SOCKET;
+
+	// The lookup itself cannot be interrupted. A stop that arrived meanwhile is
+	// honoured the moment it returns.
+	if (!GhChat_Alive(nMyGen))
+	{
+		freeaddrinfo(pRes);
+		return INVALID_SOCKET;
+	}
 
 	SOCKET sock = socket(pRes->ai_family, pRes->ai_socktype, pRes->ai_protocol);
 	if (sock == INVALID_SOCKET)
@@ -164,12 +181,33 @@ static SOCKET GhChat_Connect(const char* pszHost, const char* pszPort, int timeo
 	connect(sock, pRes->ai_addr, (int)pRes->ai_addrlen);
 	freeaddrinfo(pRes);
 
-	fd_set wfds; FD_ZERO(&wfds); FD_SET(sock, &wfds);
-	timeval tv; tv.tv_sec = timeoutMs / 1000; tv.tv_usec = (timeoutMs % 1000) * 1000;
-	if (select(0, NULL, &wfds, NULL, &tv) != 1)
+	// Waited in short slices, checking for a stop between them: GhChat_Disconnect
+	// runs on the main thread, and one 4 s select here froze the game for all of
+	// it. The except set is how Winsock reports a refused connect - with only the
+	// write set, a refusal sat out the full timeout.
+	int nLeft = timeoutMs;
+	for (;;)
 	{
-		closesocket(sock);
-		return INVALID_SOCKET;
+		if (!GhChat_Alive(nMyGen))
+		{
+			closesocket(sock);
+			return INVALID_SOCKET;
+		}
+
+		const int nSlice = (nLeft < 100) ? nLeft : 100;
+		fd_set wfds; FD_ZERO(&wfds); FD_SET(sock, &wfds);
+		fd_set efds; FD_ZERO(&efds); FD_SET(sock, &efds);
+		timeval tv; tv.tv_sec = 0; tv.tv_usec = nSlice * 1000;
+		const int r = select(0, NULL, &wfds, &efds, &tv);
+		if (r > 0 && FD_ISSET(sock, &wfds) && !FD_ISSET(sock, &efds))
+			break;			// connected
+
+		nLeft -= nSlice;
+		if (r != 0 || nLeft <= 0)
+		{
+			closesocket(sock);
+			return INVALID_SOCKET;
+		}
 	}
 
 	nb = 0;
@@ -182,9 +220,12 @@ static bool GhChat_SendLine(SOCKET sock, const char* pszLine)
 	return send(sock, pszLine, Q_strlen(pszLine), 0) > 0;
 }
 
-static void GhChat_Push(const char* pszNick, const char* pszText, int nBadge, bool bFirst)
+static void GhChat_Push(const char* pszNick, const char* pszText, int nBadge, bool bFirst, int nMyGen)
 {
 	AUTO_LOCK(s_Mutex);
+	if (!GhChat_Alive(nMyGen))
+		return;			// a stopped reader: its lines belong to nobody now
+
 	// Oldest-first drop: a chat faster than the game can print it must not
 	// balloon this vector for the rest of the session.
 	while (s_Queue.Count() >= GH_CHAT_MAX_QUEUE)
@@ -365,10 +406,14 @@ static bool GhChat_SliceCodePoints(const char* pszText, int nFrom, int nTo, char
 		return false;
 
 	// Имя эмоута у Twitch - ASCII. Всё остальное значит, что позиции разъехались
-	// с текстом, и подставлять такое как слово нельзя.
+	// с текстом, и подставлять такое как слово нельзя. Пробелов и управляющих
+	// байтов в имени тоже не бывает - их появление значит то же самое.
 	for (int i = 0; i < nLen; i++)
-		if ((unsigned char)pStart[i] > 0x7F)
+	{
+		const unsigned char c = (unsigned char)pStart[i];
+		if (c > 0x7F || c <= 0x20)
 			return false;
+	}
 
 	Q_memcpy(pOut, pStart, nLen);
 	pOut[nLen] = 0;
@@ -380,7 +425,9 @@ static int GhChat_ParseEmotes(const char* pszTags, const char* pszText, GhTwitch
 	if (!pszTags || !pszText || !pOut || nMax <= 0)
 		return 0;
 
-	char szEmotes[2048];
+	// As big as a tag blob may be: a list cut short ends in a truncated range,
+	// and "6-104" cut to "6-10" would slice the wrong word.
+	char szEmotes[8192];
 	if (!GhChat_GetTag(pszTags, "emotes", szEmotes, sizeof(szEmotes)))
 		return 0;
 
@@ -435,13 +482,15 @@ static int GhChat_ParseEmotes(const char* pszTags, const char* pszText, GhTwitch
 	return nFound;
 }
 
-// Пары, о которых клиент уже знает - чтобы не слать одно и то же на каждое
-// сообщение с Kappa. Только поток читалки.
-static CUtlVector<GhTwitchPair_t> s_KnownPairs;
 // Пары, ждущие отправки. Под мьютексом.
+//
+// No memory of what was already sent. client.dll owns the word -> id table
+// (GhTwitchEmotes_Learn ignores a code it already has) and forgets it on every
+// emote-source change - a lobby pack, a channel switch. A pair this side
+// "knew" was never sent again after that, and the emote stayed text for the
+// rest of the session.
 static CUtlVector<GhTwitchPair_t> s_PairOut;
 
-#define GH_TWITCH_KNOWN_MAX 512
 #define GH_TWITCH_OUT_MAX 32
 
 // Первое сообщение этого человека в канале. Twitch отмечает их и в своём
@@ -452,7 +501,8 @@ static bool GhChat_IsFirstMsg(const char* pszTags)
 	return GhChat_GetTag(pszTags, "first-msg", sz, sizeof(sz)) && sz[0] == '1';
 }
 
-static void GhChat_HandleLine(SOCKET sock, char* pszLine)
+// pszWant is "#<channel>" - the only target this reader accepts a line for.
+static void GhChat_HandleLine(SOCKET sock, char* pszLine, const char* pszWant, int nMyGen)
 {
 	if (!Q_strncmp(pszLine, "PING", 4))
 	{
@@ -478,15 +528,28 @@ static void GhChat_HandleLine(SOCKET sock, char* pszLine)
 		pszLine = pSpace + 1;
 	}
 
+	const int nWant = Q_strlen(pszWant);
+
 	// ROOMSTATE carries the channel's numeric id, which is the only thing 7TV
 	// accepts - its API 404s on a channel login. Taking it from here avoids
 	// needing a Twitch application and a Client-ID just to resolve a name.
-	if (pszTags && Q_strstr(pszLine, " ROOMSTATE "))
+	//
+	// Matched as the whole command from the server itself, for our channel only.
+	// A bare " ROOMSTATE " search also hit chat text, and the id it picks decides
+	// which 7TV set the on-stream chat draws.
+	static const char s_szRoomState[] = ":tmi.twitch.tv ROOMSTATE ";
+	if (pszTags && !Q_strncmp(pszLine, s_szRoomState, sizeof(s_szRoomState) - 1))
 	{
+		const char* pChan = pszLine + sizeof(s_szRoomState) - 1;
+		if (Q_strnicmp(pChan, pszWant, nWant) != 0 || (pChan[nWant] != 0 && pChan[nWant] != ' '))
+			return;
+
 		char szRoomId[32];
 		if (GhChat_GetTag(pszTags, "room-id", szRoomId, sizeof(szRoomId)))
 		{
 			AUTO_LOCK(s_Mutex);
+			if (!GhChat_Alive(nMyGen))
+				return;
 			if (Q_strcmp(s_szRoomId, szRoomId) != 0)
 			{
 				Q_strncpy(s_szRoomId, szRoomId, sizeof(s_szRoomId));
@@ -524,11 +587,25 @@ static void GhChat_HandleLine(SOCKET sock, char* pszLine)
 			Q_strncpy(szNick, szDisplay, sizeof(szNick));
 	}
 
-	// The message body is everything after the ':' that follows the channel.
-	const char* pText = Q_strstr(pPriv + 9, ":");
-	if (!pText)
+	// The target must be OUR channel, and the body starts right after it at
+	// " :". Taking the first ':' anywhere after PRIVMSG accepted a line for any
+	// target at all.
+	const char* pChan = pPriv + 9;
+	if (Q_strnicmp(pChan, pszWant, nWant) != 0 || pChan[nWant] != ' ' || pChan[nWant + 1] != ':')
 		return;
-	pText++;
+	char* pText = pszLine + (pChan - pszLine) + nWant + 2;	// pszLine is the mutable recv buffer
+
+	// "/me text" arrives as CTCP ACTION: "\001ACTION text\001". Twitch counts the
+	// emote positions on "text" alone, so the wrapper goes BEFORE the emotes are
+	// parsed - left on, it showed as "ACTION ..." and every slice was 8 code
+	// points off, teaching the client wrong word -> emote pairs.
+	if (!Q_strncmp(pText, "\001ACTION ", 8))
+	{
+		pText += 8;
+		const int nLen = Q_strlen(pText);
+		if (nLen > 0 && pText[nLen - 1] == '\001')
+			pText[nLen - 1] = 0;
+	}
 
 	if (!pText[0])
 		return;
@@ -543,52 +620,67 @@ static void GhChat_HandleLine(SOCKET sock, char* pszLine)
 		if (nPairs > 0)
 		{
 			AUTO_LOCK(s_Mutex);
+			if (!GhChat_Alive(nMyGen))
+				return;
 			for (int i = 0; i < nPairs; i++)
 			{
-				bool bKnown = false;
-				for (int k = 0; k < s_KnownPairs.Count(); k++)
-					if (Q_strcmp(s_KnownPairs[k].code, pairs[i].code) == 0) { bKnown = true; break; }
-				if (bKnown)
-					continue;
-
-				// Переполнение очереди НЕ записывается в известные: иначе пара
-				// потерялась бы навсегда, а её ещё никто не получил.
-				if (s_PairOut.Count() >= GH_TWITCH_OUT_MAX)
+				// Deduped only against what has not gone out yet (see s_PairOut).
+				// A pair dropped on a full queue comes back with the next line
+				// that uses the emote.
+				bool bQueued = false;
+				for (int k = 0; k < s_PairOut.Count(); k++)
+					if (Q_strcmp(s_PairOut[k].code, pairs[i].code) == 0) { bQueued = true; break; }
+				if (bQueued || s_PairOut.Count() >= GH_TWITCH_OUT_MAX)
 					continue;
 
 				s_PairOut.AddToTail(pairs[i]);
-
-				while (s_KnownPairs.Count() >= GH_TWITCH_KNOWN_MAX)
-					s_KnownPairs.Remove(0);
-				s_KnownPairs.AddToTail(pairs[i]);
 			}
 		}
 	}
 
-	GhChat_Push(szNick, pText, GhChat_ParseBadges(pszTags), GhChat_IsFirstMsg(pszTags));
+	GhChat_Push(szNick, pText, GhChat_ParseBadges(pszTags), GhChat_IsFirstMsg(pszTags), nMyGen);
 }
 
 //-----------------------------------------------------------------------------
 // Worker
 //-----------------------------------------------------------------------------
-static unsigned GhChat_Worker(void*)
+struct GhChatWorkerArgs_t
+{
+	int		nGen;		// the generation this reader belongs to
+	HMODULE	hSelf;		// a reference on server.dll, released as the thread exits
+};
+
+static void GhChat_WorkerRun(int nMyGen)
 {
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
-		return 0;
+		return;
+
+	// Copied once. The NEXT reader's start rewrites s_szChannel, and a reader
+	// that is still winding down must keep talking about its own channel.
+	char szChan[64];
+	{
+		AUTO_LOCK(s_Mutex);
+		Q_strncpy(szChan, s_szChannel, sizeof(szChan));
+	}
+	char szWant[72];
+	Q_snprintf(szWant, sizeof(szWant), "#%s", szChan);
 
 	SOCKET sock = INVALID_SOCKET;
 	double dNextAttempt = 0.0;
-	char szBuf[2048];
+	// IRCv3 allows 8191 bytes of tags plus 512 for the rest of the line, and
+	// Twitch uses the room: a reply carries the parent message's body in a tag.
+	char szBuf[8192 + 512 + 1];
 	int nUsed = 0;
+	bool bDiscard = false;		// inside an over-long line: drop up to the next '\n'
 
-	while (s_bRun)
+	while (GhChat_Alive(nMyGen))
 	{
 		if (sock == INVALID_SOCKET)
 		{
 			if (Plat_FloatTime() < dNextAttempt) { ThreadSleep(100); continue; }
 
-			sock = GhChat_Connect("irc.chat.twitch.tv", "6667", 4000);
+			sock = GhChat_Connect("irc.chat.twitch.tv", "6667", 4000, nMyGen);
 			if (sock == INVALID_SOCKET)
 			{
 				dNextAttempt = Plat_FloatTime() + 5.0;
@@ -607,7 +699,7 @@ static unsigned GhChat_Worker(void*)
 				// tags alone the join succeeds and chat flows, while ROOMSTATE
 				// simply never comes. Verified against the live server.
 				"CAP REQ :twitch.tv/tags twitch.tv/commands\r\nNICK justinfan%d\r\nJOIN #%s\r\n",
-				(int)(Plat_FloatTime() * 1000.0) % 100000, s_szChannel);
+				(int)(Plat_FloatTime() * 1000.0) % 100000, szChan);
 			if (!GhChat_SendLine(sock, szLogin))
 			{
 				closesocket(sock);
@@ -617,7 +709,9 @@ static unsigned GhChat_Worker(void*)
 			}
 
 			nUsed = 0;
-			s_bConnected = 1;
+			bDiscard = false;
+			if (GhChat_Alive(nMyGen))
+				s_bConnected = 1;
 		}
 
 		fd_set rfds; FD_ZERO(&rfds); FD_SET(sock, &rfds);
@@ -630,7 +724,8 @@ static unsigned GhChat_Worker(void*)
 		{
 			closesocket(sock);
 			sock = INVALID_SOCKET;
-			s_bConnected = 0;
+			if (GhChat_Alive(nMyGen))
+				s_bConnected = 0;
 			dNextAttempt = Plat_FloatTime() + 5.0;
 			continue;
 		}
@@ -640,7 +735,8 @@ static unsigned GhChat_Worker(void*)
 		{
 			closesocket(sock);
 			sock = INVALID_SOCKET;
-			s_bConnected = 0;
+			if (GhChat_Alive(nMyGen))
+				s_bConnected = 0;
 			dNextAttempt = Plat_FloatTime() + 5.0;
 			continue;
 		}
@@ -650,6 +746,17 @@ static unsigned GhChat_Worker(void*)
 		// IRC is line based, but a recv can split or merge lines. Consume whole
 		// lines only and keep any tail for the next pass.
 		char* pStart = szBuf;
+		if (bDiscard)
+		{
+			char* pEol = Q_strstr(szBuf, "\n");
+			if (!pEol)
+			{
+				nUsed = 0;		// still inside the dropped line
+				continue;
+			}
+			pStart = pEol + 1;	// its tail is NOT a line of its own
+			bDiscard = false;
+		}
 		for (;;)
 		{
 			char* pEol = Q_strstr(pStart, "\n");
@@ -660,21 +767,44 @@ static unsigned GhChat_Worker(void*)
 			if (nLen > 0 && pStart[nLen - 1] == '\r')
 				pStart[nLen - 1] = 0;
 
-			GhChat_HandleLine(sock, pStart);
+			GhChat_HandleLine(sock, pStart, szWant, nMyGen);
 			pStart = pEol + 1;
 		}
 
 		nUsed = Q_strlen(pStart);
 		if (nUsed >= (int)sizeof(szBuf) - 1)
-			nUsed = 0;			// a single absurd line: drop it rather than wedge
+		{
+			// A line longer than IRC allows: dropped, and the REST of it with it,
+			// up to its '\n'. Resetting alone handed that rest to the parser as a
+			// fresh line, and the cut lands at a fixed offset - so any chatter
+			// could pad a message to plant a ROOMSTATE or a PRIVMSG of their own.
+			nUsed = 0;
+			bDiscard = true;
+		}
 		else
 			memmove(szBuf, pStart, nUsed + 1);
 	}
 
 	if (sock != INVALID_SOCKET)
 		closesocket(sock);
-	s_bConnected = 0;
+	// s_bConnected is left alone: the stop that ended this loop has cleared it,
+	// and a newer reader may already have set it again.
 	WSACleanup();
+}
+
+static unsigned GhChat_Worker(void* pParam)
+{
+	const GhChatWorkerArgs_t args = *(GhChatWorkerArgs_t*)pParam;
+	delete (GhChatWorkerArgs_t*)pParam;
+
+	GhChat_WorkerRun(args.nGen);
+
+	// Leaves through kernel32 rather than returning: a reader that outlived its
+	// join (stuck in a DNS lookup at quit) would otherwise return into a
+	// server.dll the engine had already unloaded. Its reference kept the code
+	// mapped until here.
+	if (args.hSelf)
+		FreeLibraryAndExitThread(args.hSelf, 0);
 	return 0;
 }
 
@@ -683,22 +813,20 @@ static unsigned GhChat_Worker(void*)
 //-----------------------------------------------------------------------------
 void GhChat_Disconnect()
 {
-	if (!s_bRun && !s_hThread)
-		return;
+	// Retires the current reader for good, whether or not it stops in time: a
+	// later start runs under a newer number, and this one can never match again.
+	++s_nGen;
 
-	s_bRun = 0;
 	if (s_hThread)
 	{
-		// The join must outlast the connect it might be sitting in.
-		//
-		// The worker budgets 4000 ms for connecting, on top of a blocking
-		// getaddrinfo, and this waited 3000 - so a disconnect during a connect
-		// attempt timed out, released the handle anyway, and left a live thread
-		// writing into statics the next StartTwitch was already reusing.
-		if (!ThreadJoin(s_hThread, 8000))
-			Warning("gh_chat: the Twitch worker did not stop in time; leaking its handle rather than reusing it.\n");
-		else
-			ReleaseThreadHandle(s_hThread);
+		// This runs on the main thread, so it is short. The reader checks for a
+		// stop between 100 ms connect slices and 200 ms read slices; only a DNS
+		// lookup cannot be interrupted. A reader stuck in one is left to finish
+		// on its own - it can no longer touch anything shared, and its reference
+		// on server.dll keeps its code mapped until it has left.
+		if (!ThreadJoin(s_hThread, 1000))
+			Warning("gh_chat: the old Twitch reader is still busy (DNS?); it will exit on its own.\n");
+		ReleaseThreadHandle(s_hThread);
 		s_hThread = NULL;
 	}
 	s_bConnected = 0;
@@ -711,20 +839,35 @@ void GhChat_Disconnect()
 	s_Queue.RemoveAll();
 	// Словарь эмоутов принадлежал каналу, из которого мы только что вышли.
 	s_PairOut.RemoveAll();
-	s_KnownPairs.RemoveAll();
 }
 
 static bool GhChat_StartTwitch(const char* pszChannel)
 {
 	GhChat_Disconnect();
-	Q_strncpy(s_szChannel, pszChannel, sizeof(s_szChannel));
+	{
+		AUTO_LOCK(s_Mutex);
+		Q_strncpy(s_szChannel, pszChannel, sizeof(s_szChannel));
+	}
 
-	s_bRun = 1;
-	s_hThread = CreateSimpleThread(GhChat_Worker, NULL);
+	// A reference on this DLL for as long as the reader runs; the reader drops
+	// it as it exits. Taken from the address of a static, so it is always
+	// server.dll whatever the file is called.
+	HMODULE hSelf = NULL;
+	GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)&s_szChannel, &hSelf);
+
+	GhChatWorkerArgs_t* pArgs = new GhChatWorkerArgs_t;
+	pArgs->nGen = s_nGen;
+	pArgs->hSelf = hSelf;
+	s_hThread = CreateSimpleThread(GhChat_Worker, pArgs);
 	if (!s_hThread)
 	{
-		s_bRun = 0;
-		s_szChannel[0] = 0;
+		delete pArgs;
+		if (hSelf)
+			FreeLibrary(hSelf);
+		{
+			AUTO_LOCK(s_Mutex);
+			s_szChannel[0] = 0;
+		}
 		Warning("gh_chat: could not start the reader thread.\n");
 		return false;
 	}

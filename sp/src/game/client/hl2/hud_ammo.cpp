@@ -397,7 +397,7 @@ void CHudAmmo::Paint( void )
 		int x = text_xpos + ( nLabelWidth - m_iconPrimaryAmmo->Width() ) / 2;
 		int y = text_ypos - ( nLabelHeight + ( m_iconPrimaryAmmo->Height() / 2 ) );
 		
-		m_iconPrimaryAmmo->DrawSelf( x, y, GH_GetHudColor( GetFgColor() ) );
+		m_iconPrimaryAmmo->DrawSelf( x, y, GH_GetHudColorKeepWarnings( GetFgColor() ) );
 	}
 #endif // HL2MP
 }
@@ -506,7 +506,7 @@ public:
 			int x = text_xpos + ( nLabelWidth - m_iconSecondaryAmmo->Width() ) / 2;
 			int y = text_ypos - ( nLabelHeight + ( m_iconSecondaryAmmo->Height() / 2 ) );
 
-			m_iconSecondaryAmmo->DrawSelf( x, y, GH_GetHudColor( GetFgColor() ) );
+			m_iconSecondaryAmmo->DrawSelf( x, y, GH_GetHudColorKeepWarnings( GetFgColor() ) );
 		}
 #endif // HL2MP
 	}

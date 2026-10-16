@@ -242,7 +242,7 @@ void CHudNumericDisplay::PaintLabel( void )
 		return;
 
 	surface()->DrawSetTextFont(GH_GetHudFont(m_hTextFont));
-	surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
+	surface()->DrawSetTextColor(GH_GetHudColorKeepWarnings(GetFgColor()));
 	surface()->DrawSetTextPos(text_xpos, text_ypos);
 	surface()->DrawUnicodeString( m_LabelText );
 }
@@ -255,7 +255,7 @@ void CHudNumericDisplay::Paint()
 	if (m_bDisplayValue)
 	{
 		// draw our numbers
-		surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
+		surface()->DrawSetTextColor(GH_GetHudColorKeepWarnings(GetFgColor()));
 		PaintNumbers(m_hNumberFont, digit_xpos, digit_ypos, m_iValue);
 
 		// draw the overbright blur
@@ -268,7 +268,7 @@ void CHudNumericDisplay::Paint()
 			else
 			{
 				// draw a percentage of the last one
-				Color col = GH_GetHudColor(GetFgColor());
+				Color col = GH_GetHudColorKeepWarnings(GetFgColor());
 				col[3] *= fl;
 				surface()->DrawSetTextColor(col);
 				PaintNumbers(m_hNumberGlowFont, digit_xpos, digit_ypos, m_iValue);
@@ -279,7 +279,7 @@ void CHudNumericDisplay::Paint()
 	// total ammo
 	if (m_bDisplaySecondaryValue)
 	{
-		surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
+		surface()->DrawSetTextColor(GH_GetHudColorKeepWarnings(GetFgColor()));
 		PaintNumbers(m_hSmallNumberFont, digit2_xpos, digit2_ypos, m_iSecondaryValue);
 	}
 

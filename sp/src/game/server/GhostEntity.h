@@ -9,6 +9,7 @@ class GhostEntity : public CGhostAnimating
 	DECLARE_CLASS( GhostEntity, CGhostAnimating );
 	DECLARE_DATADESC();
 public:
+	GhostEntity();
 
 	// Ghosts are created and owned entirely by GhostEngine and rebuilt on every
 	// level init (GhostEngine::ResetGhosts). They must never be written into
@@ -25,7 +26,12 @@ public:
 	const char* GetGhostModel();
 	unsigned int step;
 	bool isActive;
-	GhostUtils::GhostData ghostData;
+	// The owning GhostRun's data, borrowed (GhostRun::StartRun). It used to be a
+	// full copy - every RunLine, re-copied on every spawn and level transition,
+	// tens of MB per hour of run in a 32-bit process. NULL once the run has
+	// detached it (clearRunData), which GhostRun::EndRun does before deleting
+	// the run, so the pointer never outlives what it points at.
+	const GhostUtils::GhostData* m_pData;
 	float startTime;
 	char currentMap[32];
 	//void SetRunData(CUtlVector<RunLine>&);
@@ -50,8 +56,9 @@ protected:
 private:
 	char  m_gModel[256];
 	char  m_gName[256];
-	RunLine* currentStep; 
-	RunLine* nextStep;
-	CBaseEntity *trail;
-	
+	const RunLine* currentStep;
+	const RunLine* nextStep;
+	EHANDLE trail;	// a handle: the trail can be gone before we are
+	unsigned int m_iLastSnapStep;	// map/load sample we last snapped to (no interpolation across it)
+
 };

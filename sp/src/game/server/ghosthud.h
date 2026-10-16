@@ -13,8 +13,22 @@ public:
 		return hud;
 	}
 
+	// The ghost table lives in client.dll and only changes through these
+	// messages. Nothing is sent unless the client is fully in game: with no
+	// local player the filter is simply empty, and a reliable message during
+	// the load/signon window is discarded (or a Host_Error). The client clears
+	// the table on every level shutdown and GhostOnlineEngine::resyncClientHud
+	// re-sends every live row once the client is back in game, so a message
+	// skipped here is rebuilt rather than lost for the session.
+	static CBasePlayer* Recipient() {
+		CBasePlayer* pl = UTIL_GetLocalPlayer();
+		return (pl && GhostEngine::IsClientInGame()) ? pl : NULL;
+	}
+
 	void RemoveGhost(size_t ptr) {
-		CSingleUserRecipientFilter user(UTIL_GetLocalPlayer());
+		CBasePlayer* pl = Recipient();
+		if (!pl) return;
+		CSingleUserRecipientFilter user(pl);
 		user.MakeReliable();
 
 		UserMessageBegin(user, "GhostHud_RemoveGhost");
@@ -25,7 +39,9 @@ public:
 	}
 
 	void AddGhost(size_t ptr, const char* name, const char* map) {
-		CSingleUserRecipientFilter user(UTIL_GetLocalPlayer());
+		CBasePlayer* pl = Recipient();
+		if (!pl) return;
+		CSingleUserRecipientFilter user(pl);
 		user.MakeReliable();
 
 		UserMessageBegin(user, "GhostHud_AddGhost");
@@ -38,7 +54,9 @@ public:
 	}
 
 	void UpdateGhost(size_t ptr, int currentStep, const char* map, float flYawDelta = .0f, float flDistance = .0f) {
-		CSingleUserRecipientFilter user(UTIL_GetLocalPlayer());
+		CBasePlayer* pl = Recipient();
+		if (!pl) return;
+		CSingleUserRecipientFilter user(pl);
 		user.MakeReliable();
 
 		UserMessageBegin(user, "GhostHud_UpdateGhost");

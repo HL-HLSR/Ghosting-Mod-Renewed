@@ -77,6 +77,31 @@ Color GH_GetHudColor( const Color &baseColor )
 	return GH_GetHudColorWithAlpha( baseColor, -1 );
 }
 
+Color GH_GetHudColorKeepWarnings( const Color &baseColor )
+{
+	const Color out = GH_GetHudColor( baseColor );
+	if ( !gh_hud_color_enable.GetBool() )
+		return out;
+
+	const int r = baseColor.r(), g = baseColor.g(), b = baseColor.b();
+	// Black/idle ("0 0 0 0") and dim colours are never warnings.
+	if ( r <= 64 )
+		return out;
+
+	// 0 for the stock yellow (g ~ 0.86 r), 1 for pure red, linear in between:
+	// the BrightFg -> DamagedFg ramp crosses into red smoothly.
+	float w = 1.0f - 2.0f * (float)Max( g, b ) / (float)r;
+	if ( w <= 0.0f )
+		return out;
+	if ( w > 1.0f )
+		w = 1.0f;
+
+	return Color( (int)( out.r() + ( r - out.r() ) * w ),
+				  (int)( out.g() + ( g - out.g() ) * w ),
+				  (int)( out.b() + ( b - out.b() ) * w ),
+				  out.a() );
+}
+
 Color GH_GetHudColorForCrosshair( const Color &baseColor )
 {
 	if ( !gh_hud_color_affects_crosshair.GetBool() )
@@ -134,29 +159,32 @@ static ConVar gh_hud_fontoutline( "gh_hud_fontoutline", "0", FCVAR_CLIENTDLL | F
 	"Outline the HUD numbers so they read over a bright scene. Needs gh_hud_font.",
 	GH_OnHudFontChanged );
 
-// One built font per source size. A HUD draws at most a handful of sizes (big
-// digits, small digits, and whatever an element asks for), so this stays tiny.
+// One built font per distinct face/size/weight/flags. A handle is never pointed
+// at a different glyph set once it has drawn: vguimatsurface caches rendered
+// glyphs per (HFont, character) and only drops them on a full font reset, so
+// re-glyphing a handle in place drew every already-cached character from its
+// OLD bitmap - stretched to the new size, or in the old face - next to new ones
+// rendered correctly. A new setting gets a new handle instead. vgui has no
+// DestroyFont, but the handful of settings anyone actually tries keeps this tiny.
 struct GhHudFont_t
 {
-	int			nSourceTall;	// the size of the scheme font this replaces
+	char		szFace[32];		// LF_FACESIZE, see GH_GetHudFont
+	int			nTall;
+	int			nWeight;
+	int			nFlags;
 	vgui::HFont	hFont;
 	bool		bUsable;
-	int			nBuiltAt;		// the generation this handle was last built for
+	int			nBuiltAt;		// the generation of the last attempt
 };
 
 static CUtlVector< GhHudFont_t > s_HudFonts;
 
-// Bumped on every settings change. An entry rebuilds when its own stamp is
-// behind - a generation counter rather than one shared flag, because the sizes
-// are rebuilt lazily as each is asked for, and a single flag either clears
-// before the others have been rebuilt or never clears at all.
+// Bumped on every settings change. Only used to retry a face that failed:
+// once per change rather than every frame, which would also repeat the warning.
 static int s_nHudFontGeneration = 1;
 
 static void GH_OnHudFontChanged( IConVar *var, const char *pOldValue, float flOldValue )
 {
-	// The handles are NOT dropped: vgui exposes CreateFont with no matching
-	// destroy, so releasing them here would leak one font per keystroke while
-	// somebody types a face name into the console. They are rebuilt in place.
 	s_nHudFontGeneration++;
 }
 
@@ -350,8 +378,8 @@ static bool GH_HudFontFaceWanted( const char **ppFace )
 
 vgui::HFont GH_GetHudFont( vgui::HFont schemeFont )
 {
-	const char *pFace = NULL;
-	if ( !GH_HudFontFaceWanted( &pFace ) )
+	const char *pWanted = NULL;
+	if ( !GH_HudFontFaceWanted( &pWanted ) )
 		return schemeFont;
 	if ( schemeFont == vgui::INVALID_FONT || !vgui::surface() )
 		return schemeFont;
@@ -363,46 +391,73 @@ vgui::HFont GH_GetHudFont( vgui::HFont schemeFont )
 	if ( nSourceTall <= 0 )
 		return schemeFont;
 
+	// LOGFONT::lfFaceName is 32 chars and vguimatsurface strcpy's the face into
+	// it unchecked, so a long archived gh_hud_font (or a long family name read
+	// out of a .ttf) would smash its stack on every launch. GDI only matches the
+	// first 31 characters anyway.
+	char szFace[32];
+	Q_strncpy( szFace, pWanted, sizeof( szFace ) );
+
+	int nTall = (int)( nSourceTall * gh_hud_fontscale.GetFloat() + 0.5f );
+	if ( nTall < 1 )
+		nTall = 1;
+
+	const int nWeight = gh_hud_fontweight.GetInt();
+
+	int nFlags = vgui::ISurface::FONTFLAG_ANTIALIAS;
+	if ( gh_hud_fontoutline.GetBool() )
+		nFlags |= vgui::ISurface::FONTFLAG_OUTLINE;
+
 	int nAt = -1;
 	for ( int i = 0; i < s_HudFonts.Count(); i++ )
 	{
-		if ( s_HudFonts[i].nSourceTall == nSourceTall )
+		const GhHudFont_t &e = s_HudFonts[i];
+		if ( e.nTall == nTall && e.nWeight == nWeight && e.nFlags == nFlags && !Q_stricmp( e.szFace, szFace ) )
 		{
 			nAt = i;
 			break;
 		}
 	}
 
-	if ( nAt >= 0 && s_HudFonts[nAt].nBuiltAt == s_nHudFontGeneration )
-		return s_HudFonts[nAt].bUsable ? s_HudFonts[nAt].hFont : schemeFont;
-
-	if ( nAt < 0 )
+	if ( nAt >= 0 )
+	{
+		GhHudFont_t &e = s_HudFonts[nAt];
+		if ( e.bUsable )
+		{
+			// A resolution change runs ResetFontCaches, which empties every
+			// CreateFont handle together with the glyph cache. Re-glyphing with
+			// the SAME settings is safe then: no cached glyph is left to go stale.
+			if ( vgui::surface()->GetFontTall( e.hFont ) <= 0 )
+				e.bUsable = vgui::surface()->SetFontGlyphSet( e.hFont, e.szFace, e.nTall, e.nWeight, 0, 0, e.nFlags );
+			return e.bUsable ? e.hFont : schemeFont;
+		}
+		// Failed before: retry once per settings change, never per frame.
+		if ( e.nBuiltAt == s_nHudFontGeneration )
+			return schemeFont;
+	}
+	else
 	{
 		GhHudFont_t e;
-		e.nSourceTall = nSourceTall;
+		Q_strncpy( e.szFace, szFace, sizeof( e.szFace ) );
+		e.nTall = nTall;
+		e.nWeight = nWeight;
+		e.nFlags = nFlags;
 		e.hFont = vgui::surface()->CreateFont();
 		e.bUsable = false;
 		e.nBuiltAt = 0;
 		nAt = s_HudFonts.AddToTail( e );
 	}
 
-	int nTall = (int)( nSourceTall * gh_hud_fontscale.GetFloat() + 0.5f );
-	if ( nTall < 1 )
-		nTall = 1;
+	// A new handle, or one that never drew anything (it failed), so building it
+	// cannot leave stale glyphs behind.
+	GhHudFont_t &slot = s_HudFonts[nAt];
+	slot.bUsable = vgui::surface()->SetFontGlyphSet( slot.hFont, slot.szFace, slot.nTall, slot.nWeight, 0, 0, slot.nFlags );
+	slot.nBuiltAt = s_nHudFontGeneration;
 
-	int flags = vgui::ISurface::FONTFLAG_ANTIALIAS;
-	if ( gh_hud_fontoutline.GetBool() )
-		flags |= vgui::ISurface::FONTFLAG_OUTLINE;
+	if ( !slot.bUsable )
+		Warning( "gh_hud_font: \"%s\" is not available, keeping the stock HUD font.\n", slot.szFace );
 
-	s_HudFonts[nAt].bUsable = vgui::surface()->SetFontGlyphSet( s_HudFonts[nAt].hFont, pFace,
-		nTall, gh_hud_fontweight.GetInt(), 0, 0, flags );
-
-	s_HudFonts[nAt].nBuiltAt = s_nHudFontGeneration;
-
-	if ( !s_HudFonts[nAt].bUsable )
-		Warning( "gh_hud_font: \"%s\" is not available, keeping the stock HUD font.\n", pFace );
-
-	return s_HudFonts[nAt].bUsable ? s_HudFonts[nAt].hFont : schemeFont;
+	return slot.bUsable ? slot.hFont : schemeFont;
 }
 
 // Подписи ("HEALTH", "SUIT", "AMMO", "ALT", "AUX POWER", "UPS") и значки типа
@@ -448,11 +503,15 @@ bool GH_ShouldPaintHudIcons()
 // значение по умолчанию рано или поздно разойдётся с настоящим, и «сброс» стал
 // бы установкой чего-то третьего.
 //-----------------------------------------------------------------------------
+// The on/off switches (gh_speedmeter, gh_timer, gh_keyshud) are left alone on
+// purpose, and so is gh_keyshud_ver: it is the hidden migration stamp, and
+// resetting it would re-run the one-shot keystroke layout migration.
 static const char *s_pszHudConVars[] =
 {
 	"gh_hud_color_enable", "gh_hud_color", "gh_hud_color_alpha",
 	"gh_hud_color_affects_crosshair", "gh_hud_color_affects_damage",
 	"gh_hud_bg", "gh_hud_labels", "gh_hud_icons",
+	"gh_hud_font", "gh_hud_fontscale", "gh_hud_fontweight", "gh_hud_fontoutline",
 	"gh_health_align", "gh_health_x", "gh_health_y",
 	"gh_ammo_align", "gh_ammo_x", "gh_ammo_y",
 	"gh_ammo2_align", "gh_ammo2_x", "gh_ammo2_y",
@@ -460,6 +519,10 @@ static const char *s_pszHudConVars[] =
 	"gh_speedmeter_align", "gh_speedmeter_x", "gh_speedmeter_y",
 	"gh_speedmeter_bg", "gh_speedmeter_label",
 	"gh_timer_align", "gh_timer_x", "gh_timer_y", "gh_timer_bg",
+	"gh_timer_mirror_splits", "gh_timer_mirror_splits_bold",
+	"gh_keyshud_align", "gh_keyshud_x", "gh_keyshud_y", "gh_keyshud_size",
+	"gh_keyshud_padding", "gh_keyshud_bg", "gh_keyshud_full", "gh_keyshud_full_size",
+	"gh_keyshud_wheel", "gh_keyshud_mouse", "gh_keyshud_mouse_scale",
 };
 
 static void GhHud_Reset_f( void )
@@ -489,7 +552,7 @@ static void GhHud_Reset_f( void )
 }
 
 static ConCommand gh_hud_reset( "gh_hud_reset", GhHud_Reset_f,
-	"Restore the whole HUD to its default look: colour, alpha, plates, captions, icons and every element position." );
+	"Restore the whole HUD to its default look: colour, alpha, plates, captions, icons, the HUD font and every element position (keystroke panel included)." );
 
 static void GhHudColor_Reset_f( void )
 {

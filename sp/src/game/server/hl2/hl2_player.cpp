@@ -3766,7 +3766,7 @@ bool CHL2_Player::IsValidObserverTarget( CBaseEntity *target )
 // dead/non-solid/EF_NODRAW; this reverses that. Lives here (not in GhostEngine)
 // because these members are only accessible from inside the player class.
 //-----------------------------------------------------------------------------
-void GhostSpectate_RestorePlayer( CBasePlayer *pl, const Vector &origin, const QAngle &ang, int health )
+void GhostSpectate_RestorePlayer( CBasePlayer *pl, const Vector &origin, const QAngle &ang, int health, bool ducked )
 {
 	if ( !pl )
 		return;
@@ -3780,7 +3780,36 @@ void GhostSpectate_RestorePlayer( CBasePlayer *pl, const Vector &origin, const Q
 	pl->pl.deadflag = false;
 	pl->m_takedamage = DAMAGE_YES;
 	pl->m_Local.m_iHideHUD = 0;
-	pl->SetViewOffset( Vector( 0, 0, 64 ) );
+
+	// StartObserverMode dropped the duck state. Put the player back crouched
+	// if they were (vent, crawlspace), or if a standing hull does not fit at
+	// the spot - a standing restore there left them stuck in the ceiling.
+	// Movement unducks on its own later wherever there is room.
+	if ( !ducked )
+	{
+		trace_t tr;
+		UTIL_TraceHull( origin, origin, VEC_HULL_MIN_SCALED( pl ), VEC_HULL_MAX_SCALED( pl ),
+			MASK_PLAYERSOLID, pl, COLLISION_GROUP_PLAYER_MOVEMENT, &tr );
+		if ( tr.startsolid )
+			ducked = true;
+	}
+	pl->m_Local.m_bDucking = false;
+	pl->m_Local.m_flDucktime = 0.0f;
+	pl->m_Local.m_flDuckJumpTime = 0.0f;
+	if ( ducked )
+	{
+		pl->AddFlag( FL_DUCKING );
+		pl->m_Local.m_bDucked = true;
+		pl->SetViewOffset( VEC_DUCK_VIEW_SCALED( pl ) );
+		pl->SetCollisionBounds( VEC_DUCK_HULL_MIN, VEC_DUCK_HULL_MAX );
+	}
+	else
+	{
+		pl->RemoveFlag( FL_DUCKING );
+		pl->m_Local.m_bDucked = false;
+		pl->SetViewOffset( VEC_VIEW_SCALED( pl ) );
+		pl->SetCollisionBounds( VEC_HULL_MIN, VEC_HULL_MAX );
+	}
 	pl->SetHealth( health > 0 ? health : 100 );
 
 	Vector vZero( 0, 0, 0 );

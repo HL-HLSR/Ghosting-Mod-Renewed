@@ -29,6 +29,13 @@ Color GH_GetHudColor( const Color &baseColor );
 // base alpha and gh_hud_color_alpha (-1 = behave like GH_GetHudColor).
 Color GH_GetHudColorWithAlpha( const Color &baseColor, int alphaOverride );
 
+// Like GH_GetHudColor, but a red-dominant source colour is a warning and keeps
+// its red: DamagedFg / BrightDamagedFg (low health, empty clip) and the aux
+// power bar below 25%, the same rule hud_quickinfo and hud_flashlight follow.
+// Blends in between, so the HudAnimations ramp from the normal yellow into the
+// red fades into red rather than jumping. Alpha follows GH_GetHudColor.
+Color GH_GetHudColorKeepWarnings( const Color &baseColor );
+
 // Gated variants: recolor only when the matching gh_hud_color_affects_* is on.
 Color GH_GetHudColorForCrosshair( const Color &baseColor );
 Color GH_GetHudColorForDamage( const Color &baseColor );
@@ -47,9 +54,10 @@ bool GH_ShouldPaintHudBackground();
 // cover every size the HUD uses: the small secondary digits stay smaller than
 // the big ones, and a caption stays smaller than the number it labels.
 //
-// One handle per source size, created once and reused: vgui has CreateFont and
-// no matching destroy, so building a handle per frame - or per keystroke while
-// somebody types a face name into the console - would leak fonts.
+// One handle per distinct face/size/weight/flags, created once and reused: vgui
+// has CreateFont and no matching destroy, so building a handle per frame would
+// leak fonts, and re-glyphing one handle in place would leave its cached glyph
+// bitmaps stale (drawn stretched or in the old face).
 vgui::HFont GH_GetHudFont( vgui::HFont schemeFont );
 
 // False when gh_hud_labels is 0, meaning HUD elements should skip their text

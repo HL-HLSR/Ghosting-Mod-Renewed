@@ -97,6 +97,10 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		if ( !msg.IsOverflowed() )
 			nSource = nRead;
 	}
+	// Only the three wire values. GH_CHAT_SOURCE_SYSTEM is decided here, on the
+	// client, and a relayed byte must not claim it.
+	if ( nSource < GH_CHAT_SOURCE_LOCAL || nSource > GH_CHAT_SOURCE_YOUTUBE )
+		nSource = GH_CHAT_SOURCE_LOCAL;
 
 	// Роль говорящего, тем же способом и следом за источником: сборка без неё
 	// просто переполнит чтение и покажет строку без значка.
@@ -158,6 +162,9 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		// двоеточия, к которым его можно было бы привязать.
 		if ( !szText[0] )
 			return;
+		// The nick is inside the text with no ": " after it, so the emote pass
+		// would read it as words - a player called KEKW would join as a picture.
+		SetLineSource( GH_CHAT_SOURCE_SYSTEM );
 		ChatPrintf( 0, CHAT_FILTER_NONE, "%s%c%s", szMark, COLOR_PLAYERNAME, szText );
 		return;
 	}
@@ -222,7 +229,9 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 	// смыслом общего пака; строки YouTube сюда не попадают вовсе.
 	SetLineSource( nSource );
 
-	if ( Q_stricmp( szName, "SERVER" ) == 0 )
+	// Only a line from this game can be the host: the nick is reserved on the
+	// ghost server, but not on Twitch, where anyone can register "server".
+	if ( nSource == GH_CHAT_SOURCE_LOCAL && Q_stricmp( szName, "SERVER" ) == 0 )
 	{
 		// Host/broadcast messages: red "SERVER" so they're unmistakably the server,
 		// not a player. (The nickname "SERVER" is reserved server-side.)

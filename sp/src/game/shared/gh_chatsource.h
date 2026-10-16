@@ -21,6 +21,10 @@ enum
 	GH_CHAT_SOURCE_LOCAL	= 0,	// this game - no marker at all
 	GH_CHAT_SOURCE_TWITCH	= 1,	// purple [T]
 	GH_CHAT_SOURCE_YOUTUBE	= 2,	// red [Y]
+	// Client-only, never on the wire (hud_chat.cpp clamps the wire byte to the
+	// three above): join/leave/kick lines. Their nick sits inside the text with
+	// no ": " after it, so they skip the emote pass entirely.
+	GH_CHAT_SOURCE_SYSTEM	= 3,
 };
 
 // Brand colours, as six hex digits for COLOR_HEXCODE. Twitch's own purple and

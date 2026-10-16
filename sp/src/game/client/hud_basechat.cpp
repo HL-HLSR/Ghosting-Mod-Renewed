@@ -1694,6 +1694,7 @@ void CBaseHudChatLine::Colorize( int alpha )
 	// Located once for the whole line, because a range may straddle it.
 	const wchar_t *pwColon = m_text ? wcsstr( m_text, L": " ) : NULL;
 	const int nBodyStart = pwColon ? (int)( pwColon - m_text ) + 2 : 0;
+	const bool bSystemLine = ( m_nLineSource == GH_CHAT_SOURCE_SYSTEM );
 
 	// gh: where the role badge goes - immediately in front of the nick, the way
 	// Twitch itself places it.
@@ -1778,7 +1779,12 @@ void CBaseHudChatLine::Colorize( int alpha )
 			// gh: registered names become inline images. This overlay line is never
 			// made visible in this mod and carries a different font, so it must not
 			// be the one that asks the launcher for artwork - see gh_emotes.h.
-			GhEmotes_InsertText( this, wText + nSkip, m_nLineSource, false );
+			// A system line ("<nick> joined the game") has the nick inside the text
+			// with no ": " to split on, so it skips the emote pass altogether.
+			if ( bSystemLine )
+				InsertString( wText + nSkip );
+			else
+				GhEmotes_InsertText( this, wText + nSkip, m_nLineSource, false );
 
 			CBaseHudChat *pChat = dynamic_cast<CBaseHudChat*>(GetParent() );
 
@@ -1793,7 +1799,10 @@ void CBaseHudChatLine::Colorize( int alpha )
 					pChat->GetChatHistory()->InsertString( wText );
 					wText[nSkip] = wSaved;
 				}
-				GhEmotes_InsertText( pChat->GetChatHistory(), wText + nSkip, m_nLineSource );	// gh: same, for the visible history
+				if ( bSystemLine )
+					pChat->GetChatHistory()->InsertString( wText + nSkip );
+				else
+					GhEmotes_InsertText( pChat->GetChatHistory(), wText + nSkip, m_nLineSource );	// gh: same, for the visible history
 				pChat->GetChatHistory()->InsertFade( hud_saytext_time.GetFloat(), CHAT_HISTORY_IDLE_FADE_TIME );
 
 				if ( i == m_textRanges.Count()-1 )
@@ -2149,6 +2158,10 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	m_nLineBadge[1] = 0;
 	const int nSource = m_nLineSource;
 	m_nLineSource = GH_CHAT_SOURCE_LOCAL;
+	// The caller's colour, read before anything below can run GhPumpHeldChat:
+	// that calls SetCustomColor once for every line it releases, and a forced
+	// flush of a full queue would hand this line the last released line's colour.
+	const Color colCustom = m_ColorCustom;
 
 	// Strip any trailing '\n'
 	if ( strlen( msg ) > 0 && msg[ strlen( msg )-1 ] == '\n' )
@@ -2193,7 +2206,9 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	const char *pszBody = GhChat_EmoteBody( pmsg, szScratch, sizeof( szScratch ) );
 
 	bool bHeld = false;
-	if ( GetChatHistory() )
+	// A system line never enters the emote pass (see Colorize), so it has
+	// nothing to ask about and nothing to wait for.
+	if ( GetChatHistory() && nSource != GH_CHAT_SOURCE_SYSTEM )
 	{
 		// The visible history, never the hidden overlay line: artwork is asked
 		// for at the height it will be drawn at, and the two panels carry
@@ -2211,7 +2226,7 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	held.sText = pmsg;
 	held.sBody = pszBody;
 	held.nPlayerIndex = iPlayerIndex;
-	held.colCustom = m_ColorCustom;
+	held.colCustom = colCustom;
 	held.bSound = bSound;
 	held.nBadge[0] = nBadge1;
 	held.nBadge[1] = nBadge2;
@@ -2220,6 +2235,10 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	held.dDeadline = Plat_FloatTime() + (double)GhEmotes_HoldSeconds();
 
 	GhPumpHeldChat( false );
+
+	// Released lines left their own colour behind; give back the caller's, so
+	// COLOR_CUSTOM still means "the most recent SetCustomColor()".
+	SetCustomColor( colCustom );
 }
 
 //-----------------------------------------------------------------------------

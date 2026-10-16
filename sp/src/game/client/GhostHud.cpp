@@ -59,6 +59,12 @@ public:
 		// server. With an empty list the old code still drew the empty rectangle.
 		return gh_hud.GetBool() && ghosts.Count() > 0 && CHudElement::ShouldDraw();
 	}
+	// The HUD outlives map loads, disconnects and demo playback, and a row whose
+	// RemoveGhost could not be delivered (no player, signon window) would stay
+	// forever. Start every level empty: server.dll re-sends every live row once
+	// the client is back in game (GhostOnlineEngine::resyncClientHud). This also
+	// drops rows a demo replayed.
+	virtual void LevelShutdown() { ghosts.RemoveAll(); }
 	void MsgFunc_GhostHud_AddGhost(bf_read &msg);
 	void MsgFunc_GhostHud_RemoveGhost(bf_read &msg);
 	void MsgFunc_GhostHud_UpdateGhost(bf_read &msg);
@@ -150,6 +156,12 @@ void GhostHud::MsgFunc_GhostForceMap(bf_read &msg)
 	char savename[64];
 	msg.ReadString(savename, sizeof(savename));
 
+	// A .dem replays the race control messages it recorded. Running `load` from
+	// playback would end the demo (or a gh_playdemo playlist) and drop the
+	// viewer into their own save.
+	if (engine->IsPlayingDemo())
+		return;
+
 	char clean[64];
 	int w = 0;
 	for (int r = 0; savename[r] && w < (int)sizeof(clean) - 1; r++)
@@ -198,21 +210,20 @@ void GhostHud::MsgFunc_GhostPlaySound(bf_read &msg)
 	surface()->PlaySound(clean);
 }
 
-// Race status for a player arrives by name (the table is keyed by run pointer).
+// Race status for an online player: run pointer + status + isRunner. Keyed by
+// the run pointer like every other table message. Matching by name picked the
+// first row with that nick, which could be an offline gh_play replay of the
+// same player (or "bob" for "Bob", whom the server treats as someone else).
 void GhostHud::MsgFunc_GhostRaceStatus(bf_read &msg)
 {
-	char name[32];
-	msg.ReadString(name, sizeof(name));
+	size_t ptr = (size_t)msg.ReadLong();
 	int status = msg.ReadByte();
 	bool isRunner = (msg.ReadByte() != 0);
 
 	int size = ghosts.Count();
 	for (int i = 0; i < size; i++)
 	{
-		// Точное совпадение. Раньше имя хранилось с приставкой "OL " и
-		// сравнивалось по вхождению подстроки, а это совпадало и там, где не
-		// надо: игрок с ником "AL" забирал строку игрока "ALLAN".
-		if (Q_stricmp(ghosts[i].name, name) == 0)
+		if (ghosts[i].runPtr == ptr)
 		{
 			ghosts[i].raceStatus = status;
 			ghosts[i].isRunner = isRunner;
@@ -221,18 +232,18 @@ void GhostHud::MsgFunc_GhostRaceStatus(bf_read &msg)
 	}
 }
 
-// A player's spectate status: name = the spectator, target = the ghost they
-// watch ("" clears it). Keyed by name like race status.
+// A player's spectate status: run pointer of the spectator + the name of the
+// ghost they watch ("" clears it). Keyed by run pointer like race status.
 void GhostHud::MsgFunc_GhostSpectate(bf_read &msg)
 {
-	char name[32], target[32];
-	msg.ReadString(name, sizeof(name));
+	size_t ptr = (size_t)msg.ReadLong();
+	char target[32];
 	msg.ReadString(target, sizeof(target));
 
 	int size = ghosts.Count();
 	for (int i = 0; i < size; i++)
 	{
-		if (Q_stricmp(ghosts[i].name, name) == 0)
+		if (ghosts[i].runPtr == ptr)
 		{
 			Q_strncpy(ghosts[i].spectating, target, sizeof(ghosts[i].spectating));
 			break;
@@ -283,6 +294,18 @@ void GhostHud::MsgFunc_GhostHud_AddGhost(bf_read &msg) {
 	msg.ReadString(gd.name, sizeof(gd.name));
 	msg.ReadString(gd.map, sizeof(gd.map));
 
+	// The same key again is the server's post-load resync, or a new run that
+	// got the address of one whose RemoveGhost never arrived. Either way the
+	// row is replaced: a duplicate would shadow the live one, since Update and
+	// Remove only ever reach the first match.
+	for (int i = 0; i < ghosts.Count(); i++)
+	{
+		if (ghosts[i].runPtr == gd.runPtr)
+		{
+			ghosts[i] = gd;
+			return;
+		}
+	}
 	ghosts.AddToTail(gd);
 }
 
@@ -339,24 +362,41 @@ void EllipsString(T(&newString)[nSize], char *pszString, int nMaxLen, bool bBack
 			memcpy_s(newString, nSize, pszNewString, sizeof(newString));
 }
 
-// Ники приходят в UTF-8, а обрезка выше считает БАЙТЫ, потому что байты
-// считают и буферы на той стороне. Обрезок, кончающийся посреди буквы,
-// ConvertANSIToUnicode превращает в знак вопроса в конце строки. Отходим назад
-// до начала символа: байты продолжения имеют вид 10xxxxxx, а последовательностей
-// длиннее четырёх байт в UTF-8 не бывает, поэтому шагов будет не больше трёх.
+// Nicks arrive as UTF-8 while the cut counts BYTES (so do the buffers on the
+// other side), and ConvertANSIToUnicode turns a half letter into a '?'. Call
+// this on a string that was just cut: it drops the last character only when
+// that character is incomplete. The old version dropped any final multi-byte
+// character, so every short Cyrillic nick lost its last letter. Continuation
+// bytes are 10xxxxxx and a UTF-8 sequence is at most four bytes, so the walk
+// back is at most three steps.
 static void TrimToCharBoundary(char* pszText)
 {
-	int nLen = Q_strlen(pszText);
-	int nSteps = 0;
-	while (nLen > 0 && nSteps < 3 && ((unsigned char)pszText[nLen - 1] & 0xC0) == 0x80)
+	const int nLen = Q_strlen(pszText);
+	int nStart = nLen;
+	while (nStart > 0 && nLen - nStart < 3 && ((unsigned char)pszText[nStart - 1] & 0xC0) == 0x80)
+		nStart--;
+	if (nStart == 0)
 	{
-		nLen--;
-		nSteps++;
+		pszText[0] = '\0';	// nothing but stray continuation bytes
+		return;
 	}
-	// Дошли до ведущего байта: если за ним не хватает продолжений, он лишний
-	if (nLen > 0 && ((unsigned char)pszText[nLen - 1] & 0xC0) == 0xC0)
-		nLen--;
-	pszText[nLen] = '\0';
+
+	// The byte before the continuations leads the last character; it says how
+	// long that character has to be.
+	const unsigned char lead = (unsigned char)pszText[nStart - 1];
+	int nNeed;
+	if (lead < 0x80)		nNeed = 1;
+	else if (lead >= 0xF0)	nNeed = 4;
+	else if (lead >= 0xE0)	nNeed = 3;
+	else if (lead >= 0xC0)	nNeed = 2;
+	else					nNeed = 0;	// a fourth continuation byte: no character at all
+	const int nHave = nLen - (nStart - 1);
+
+	if (nNeed == 1)
+		pszText[nStart] = '\0';			// ASCII, then strays (if any): drop the strays
+	else if (nHave != nNeed)
+		pszText[nStart - 1] = '\0';		// cut short (or malformed): drop the whole sequence
+	// else the last character is complete - keep it
 }
 
 template<class T, size_t nSize>
@@ -421,9 +461,17 @@ void GhostHud::Paint(void) {
 		int i = order[oi];
 		RowPrep& rp = rows[oi];
 
+		// Cut at a character boundary BEFORE the dots go on. Trimming after
+		// EllipsString only ever saw the final '.', so a letter split at the
+		// byte limit stayed in the middle as a '?'; and 13/14-byte nicks got
+		// only one or two dots. Nicks that fit are left exactly as they are.
 		char el[256];
-		EllipsString(el, ghosts[i].name, nMaxNameLength, false);
-		TrimToCharBoundary(el);
+		Q_strncpy(el, ghosts[i].name, sizeof(el));
+		if (Q_strlen(el) > nMaxNameLength) {
+			el[nMaxNameLength] = '\0';
+			TrimToCharBoundary(el);
+			Q_strncat(el, "...", sizeof(el), COPY_ALL_CHARACTERS);
+		}
 		g_pVGuiLocalize->ConvertANSIToUnicode(el, rp.name, sizeof(rp.name));
 
 		rp.sameMap = (Q_strcmp(szCurMap, ghosts[i].map) == 0);
@@ -523,6 +571,12 @@ public:
 	virtual void ApplySchemeSettings(IScheme *pScheme);
 	virtual bool ShouldDraw() { return m_bActive; }
 	virtual void Paint();
+	// The HUD survives map loads, demo stop and disconnect, and only a
+	// GhostServerPause message used to clear this: a race restart (forced load
+	// with no release) or a `stopdemo` mid-pause left the dim over a running
+	// game. server.dll re-sends the overlay once we are back in game if the race
+	// pause is really still on.
+	virtual void LevelShutdown() { m_bActive = false; }
 
 	void MsgFunc_GhostServerPause(bf_read &msg);
 

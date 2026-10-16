@@ -6,7 +6,6 @@
 
 #include "cbase.h"
 #include "gh_demo_client_api.h"
-#include "c_baseviewmodel.h"
 #include "view.h"
 #include "iviewrender.h"
 #include "iviewrender_beams.h"
@@ -783,10 +782,18 @@ void CViewRender::SetUpViews()
 		m_ViewRight.m_eStereoEye = STEREO_EYE_RIGHT;
 	}
 
-	if ( bCalcViewModelView && !(GhDemoAlignView() && engine->IsPlayingDemo() && !UseVR() && !engine->IsHLTV()) )
+	if ( bCalcViewModelView )
 	{
 		Assert ( pPlayer != NULL );
-		pPlayer->CalcViewModelView ( ViewModelOrigin, ViewModelAngles );
+		// gh: during gh_playdemo the weapon is glued to the final demo camera
+		// (OverrideView / cl_demoviewoverride, already applied to view above).
+		// It is placed HERE, before OnRenderStart runs SimulateEntities and the
+		// particle update, as in stock: animation events, muzzle flashes, brass
+		// and tracers read the viewmodel's attachments during simulation, and a
+		// later placement left them one frame behind the gun.
+		const bool bAlignDemoVM = GhDemoAlignView() && engine->IsPlayingDemo() && !UseVR() && !engine->IsHLTV();
+		pPlayer->CalcViewModelView ( bAlignDemoVM ? view.origin : ViewModelOrigin,
+									 bAlignDemoVM ? view.angles : ViewModelAngles );
 	}
 
 	// Disable spatial partition access
@@ -1266,18 +1273,6 @@ void CViewRender::Render( vrect_t *rect )
 			flags |= RENDERVIEW_SUPPRESSMONITORRENDERING;
 		}
 
-        // Demo entities finish simulation after SetUpViews. Place the weapon
-        // once, from the same final camera that will render this frame.
-        if (GhDemoAlignView() && engine->IsPlayingDemo() && !UseVR() &&
-            eEye == STEREO_EYE_MONO && !engine->IsHLTV() && pPlayer) {
-            pPlayer->CalcViewModelView(view.origin, view.angles);
-            // ThreadedBoneSetup has already run. Its cached world transforms
-            // belong to the earlier simulation pose, before this camera update.
-            for (int i = 0; i < MAX_VIEWMODELS; ++i) {
-                C_BaseViewModel* model = pPlayer->GetViewModel(i);
-                if (model) model->InvalidateBoneCache();
-            }
-        }
 	    RenderView( view, nClearFlags, flags );
         if (eEye == STEREO_EYE_MONO) GhDemoRenderedFrame();
 

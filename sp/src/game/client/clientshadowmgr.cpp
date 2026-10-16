@@ -96,7 +96,12 @@ ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
 #if defined( _X360 )
 ConVar r_flashlightdepthres( "r_flashlightdepthres", "512" );
 #else
-ConVar r_flashlightdepthres( "r_flashlightdepthres", "2048" );
+// Bounded: every depth texture costs res*res*4 bytes of VRAM, and with
+// RT_SIZE_NO_CHANGE nothing downstream shrinks an oversized request - 8192
+// asked for 256 MB per texture and failed silently in release builds.
+// PreRender reallocates the textures whenever this changes.
+ConVar r_flashlightdepthres( "r_flashlightdepthres", "2048", 0, "Flashlight/projected texture shadow map resolution",
+	true, 256.0f, true, 4096.0f );
 #endif
 
 ConVar r_threaded_client_shadow_manager( "r_threaded_client_shadow_manager", "0" );
@@ -1290,11 +1295,13 @@ bool CClientShadowMgr::Init()
 
 	SetShadowBlobbyCutoffArea( 0.005 );
 
-#if 0
+	// All of these are allocated up front, at r_flashlightdepthres^2 * 4 bytes
+	// each (16 MB at 2048), whether a map uses them or not. 32 cost ~512 MB of
+	// VRAM for HL2, which needs one: the player's flashlight. Four still covers
+	// the flashlight plus a few shadowed env_projectedtextures in custom maps;
+	// past that ComputeShadowDepthTextures just renders those without shadows.
 	bool bTools = CommandLine()->CheckParm( "-tools" ) != NULL;
-	m_nMaxDepthTextureShadows = bTools ? 4 : 1;	// Just one shadow depth texture in games, more in tools
-#endif
-	m_nMaxDepthTextureShadows = 32; //with your number
+	m_nMaxDepthTextureShadows = bTools ? 8 : 4;
 
 	bool bLowEnd = ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < 80 );
 
@@ -3881,7 +3888,10 @@ int CClientShadowMgr::BuildActiveShadowDepthList( const CViewSetup &viewSetup, i
 			shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
 			continue;
 		}
+#endif
 
+		// Kept outside the disabled culling block: it is the only bound on the
+		// caller's fixed-size pActiveDepthShadows array.
 		if ( nActiveDepthShadowCount >= nMaxDepthShadows )
 		{
 			static bool s_bOverflowWarning = false;
@@ -3894,7 +3904,6 @@ int CClientShadowMgr::BuildActiveShadowDepthList( const CViewSetup &viewSetup, i
 			shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
 			continue;
 		}
-#endif
 
 		pActiveDepthShadows[nActiveDepthShadowCount++] = i;
 	}

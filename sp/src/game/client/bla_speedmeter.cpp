@@ -11,6 +11,7 @@
 #include <vgui/IScheme.h>
 #include "in_buttons.h"
 #include "iinput.h"
+#include "usercmd.h"
 #include "gh_hud_color.h"
 #include "gh_keyshud.h"
 #include "ghost_keys.h"
@@ -71,6 +72,27 @@ int GhGetPlateStackAnchorY( vgui::Panel *pPanelForScheme )
 		nSpeedMeterDefaultTop );
 }
 
+// True only while a stock ending map's own scripted window is running. The
+// shipped d3_citadel_05 and d3_breen_01 fire "sv_cheats 1" together with
+// "host_timescale 10" to fast-forward a scripted ride, and later
+// "host_timescale 1" + "sv_cheats 0", through point_servercommand. That window
+// is the only thing the warning may stay quiet for: cheats typed by hand at
+// normal speed anywhere on these maps still show the box. Exact map names, so
+// backward_d3_breen_01 (which has no such script) or a custom *d3_breen_01*
+// map cannot hide it either.
+static bool GhCheatsWarningSuppressedByMapScript()
+{
+	const char* level = engine ? engine->GetLevelName() : NULL;	// "maps/<name>.bsp"
+	if (!level || !level[0])
+		return false;
+	char base[MAX_PATH];
+	V_FileBase(level, base, sizeof(base));
+	if (Q_stricmp(base, "d3_citadel_05") != 0 && Q_stricmp(base, "d3_breen_01") != 0)
+		return false;
+	static ConVarRef host_timescale("host_timescale");	// main thread only
+	return host_timescale.IsValid() && host_timescale.GetFloat() >= 9.99f;
+}
+
 // Height (plus margin) the sv_cheats warning occupies in the plate stack, or 0
 // when it is not showing. Set from CHudCheatsWarning::Paint.
 static int g_nCheatsWarningTall = 0;
@@ -79,9 +101,10 @@ int GhGetCheatsWarningReserve()
 {
 	// Read the live cheat state rather than "did we paint last frame": the
 	// warning blinks, and a reserve that blinks with it would make the box
-	// above it jump twice a second.
+	// above it jump twice a second. Same suppression rule as ShouldDraw, so the
+	// run-complete box is not lifted for a warning that is not drawn.
 	static ConVarRef sv_cheats("sv_cheats");
-	if (!sv_cheats.IsValid() || !sv_cheats.GetBool())
+	if (!sv_cheats.IsValid() || !sv_cheats.GetBool() || GhCheatsWarningSuppressedByMapScript())
 		return 0;
 	return g_nCheatsWarningTall;
 }
@@ -269,9 +292,8 @@ bool CHudCheatsWarning::ShouldDraw()
 	static ConVarRef sv_cheats("sv_cheats");
 	if (!sv_cheats.IsValid() || !sv_cheats.GetBool())
 		return false;
-	// Suppress on the scripted ending maps where the game itself enables cheats.
-	const char* level = engine ? engine->GetLevelName() : NULL;
-	if (level && (Q_stristr(level, "d3_citadel_05") || Q_stristr(level, "d3_breen_01")))
+	// Suppressed only during the ending maps' own scripted cheats window.
+	if (GhCheatsWarningSuppressedByMapScript())
 		return false;
 	// Blink: visible for the first half of each second.
 	if (fmod((double)gpGlobals->realtime, 1.0) >= 0.5)
@@ -350,9 +372,39 @@ void CHudSpeedMeter::OnThink()
 	{
 		if (player->IsInAVehicle())
 		{
-			C_PropVehicleDriveable* veh = (C_PropVehicleDriveable*)player->GetVehicle();
+			// GetVehicle() is any IClientVehicle: the jeep and airboat derive from
+			// C_PropVehicleDriveable, but the prisoner pod, crane, cannon and choreo
+			// vehicle do not. A blind cast read m_AirBoatSpeed out of unrelated
+			// members of those, so check the type.
+			IClientVehicle* pClientVeh = player->GetVehicle();
+			C_PropVehicleDriveable* veh = pClientVeh ? dynamic_cast<C_PropVehicleDriveable*>(pClientVeh) : NULL;
+			C_BaseEntity* pVehEnt = pClientVeh ? pClientVeh->GetVehicleEnt() : NULL;
 			if (veh)
-				displayValue = veh->GetSpeed();
+			{
+				displayValue = (int)veh->GetSpeed();	// networked VPhysics speed
+			}
+			else if (pVehEnt)
+			{
+				// No networked speed. OnThink runs before entity interpolation, so
+				// the raw origin is the latest snapshot on some frames and last
+				// frame's interpolated pose on others; a frame-to-frame delta of it
+				// spikes. Differentiate the interpolation history instead - it is
+				// evaluated at curtime, so it does not care when this runs. Walk to
+				// the root because EstimateAbsVelocity works on the LOCAL origin, so
+				// a vehicle parented to a carrier reads the carrier's world motion.
+				// An unparented one (e.g. a VPhysics pod held to its train by a
+				// constraint rather than parented) is its own root.
+				C_BaseEntity* pRoot = pVehEnt;
+				while (pRoot->GetMoveParent())
+					pRoot = pRoot->GetMoveParent();
+				// Zeroed first: the derivative leaves it untouched when the history
+				// has no usable samples yet.
+				Vector vel(0, 0, 0);
+				pRoot->EstimateAbsVelocity(vel);
+				if (gh_speedmeter_hvel.GetBool())
+					vel.z = 0;
+				displayValue = (int)vel.Length();
+			}
 		}
 		else
 		{
@@ -419,10 +471,52 @@ int GhKeys_WheelBits()
 	return bits;
 }
 
+// --- Demo playback -------------------------------------------------------------
+//
+// While a demo plays the engine builds no usercmds of its own (CL_Move returns
+// early); it decodes the RECORDED ones (dem_usercmd) into CInput's command ring.
+// Those are the only record of the runner's buttons a native demo carries -
+// m_nButtons is not networked - so the panel reads them and never this
+// machine's keyboard, which during playback belongs to the viewer, not the
+// runner. The sequence number is handed over by CInput::DecodeUserCmdFromBuffer.
+static int s_nGhDemoUserCmd = -1;
+
+void GhKeys_NoteDemoUserCmd( int nSequenceNumber )
+{
+	s_nGhDemoUserCmd = nSequenceNumber;
+}
+
+// True while a demo plays; nButtons is then the recorded usercmd's buttons
+// (wheel latch bits included, they were recorded with it), or 0 before one has
+// been decoded. False means live play: read the real input.
+static bool GhKeys_DemoButtons( int &nButtons )
+{
+	nButtons = 0;
+	if ( !engine || !engine->IsPlayingDemo() )
+	{
+		s_nGhDemoUserCmd = -1;	// the next demo starts clean
+		return false;
+	}
+	if ( s_nGhDemoUserCmd >= 0 && ::input )
+	{
+		// GetUserCmd checks command_number, so a stale number reads as NULL.
+		CUserCmd *pCmd = ::input->GetUserCmd( s_nGhDemoUserCmd );
+		if ( pCmd )
+			nButtons = pCmd->buttons;
+	}
+	return true;
+}
+
 // The local player's keys as a GhostKeyBit_t mask - the same shape that arrives
 // off a ghost, so the panel draws both from one value.
 static unsigned int GhKeys_LocalMask()
 {
+	// Demo playback: the recorded buttons only. No hardware middle mouse and no
+	// live wheel latch - both would be the viewer's, drawn as the runner's.
+	int nDemoButtons = 0;
+	if ( GhKeys_DemoButtons( nDemoButtons ) )
+		return GhostKeys_FromButtons( nDemoButtons );
+
 	// NOT pPlayer->m_nButtons: on the client that member is only a save/restore
 	// field (DEFINE_FIELD in c_baseplayer.cpp), never a RecvProp, so in single
 	// player it simply stays 0 - which is why the keys never lit up while the
@@ -553,8 +647,8 @@ static ConVar gh_keyshud_bg("gh_keyshud_bg", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHI
 static ConVar gh_keyshud_full("gh_keyshud_full", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"Show the whole keyboard and every mouse button instead of the small WASD block. "
 	"Lit from the hardware, so it shows keys the game itself never receives. While "
-	"watching a ghost it lights the keys YOUR binds put those actions on - a run "
-	"records what was done, not which key did it.");
+	"watching a ghost or playing a demo it lights the keys YOUR binds put those "
+	"actions on - a run records what was done, not which key did it.");
 
 static ConVar gh_keyshud_full_size("gh_keyshud_full_size", "9", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"Size of one key cell in the full keyboard view, in HudLayout units. Separate "
@@ -848,6 +942,17 @@ void CHudKeystrokes::PrintStatus()
 	C_GhostAnimating* pWatched = NULL;
 	if (pPlayer && pPlayer->GetObserverMode() == OBS_MODE_IN_EYE)
 		pWatched = dynamic_cast<C_GhostAnimating*>(pPlayer->GetObserverTarget());
+
+	if (!pWatched && engine->IsPlayingDemo())
+	{
+		int nButtons = 0;
+		GhKeys_DemoButtons(nButtons);
+		if (s_nGhDemoUserCmd >= 0)
+			Msg("  source: the demo's recorded usercmd #%d (buttons 0x%08x)\n", s_nGhDemoUserCmd, nButtons);
+		else
+			Msg("  source: the demo's recorded usercmds - none decoded yet, so nothing lights\n");
+		return;
+	}
 
 	if (!pWatched)
 	{
@@ -1190,7 +1295,10 @@ void CHudKeystrokes::Paint()
 
 	if (bFull)
 	{
-		PaintFullKeyboard(ox, oy, step, pad, pWatched ? &nKeys : NULL);
+		// A demo's keys are recorded actions too, so they go through the bind
+		// map like a ghost's; polling the hardware would light the viewer's keys.
+		const bool bRecorded = pWatched || engine->IsPlayingDemo();
+		PaintFullKeyboard(ox, oy, step, pad, bRecorded ? &nKeys : NULL);
 		return;
 	}
 

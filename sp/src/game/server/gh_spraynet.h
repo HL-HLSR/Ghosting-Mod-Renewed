@@ -95,18 +95,34 @@ void GhSprayNet_Think( void );
 void GhSprayNet_SetLocal( unsigned int nCRC );
 
 //-----------------------------------------------------------------------------
+// The host has answered our 'c' announce (GhostOnlineEngine::sendFirstData).
+// Our picture is uploaded from here, once per session: not before (the host
+// drops pieces from a session it does not know yet) and not again on every map
+// change (the host keeps it for the whole session).
+//-----------------------------------------------------------------------------
+void GhSprayNet_OnSessionStart( void );
+
+//-----------------------------------------------------------------------------
 // The local player just sprayed, here. Called from CSprayCan::Think, which is
 // where the trace that decided the position already happened.
 //-----------------------------------------------------------------------------
 void GhSprayNet_SendStamp( const Vector &vecPos );
 
 //-----------------------------------------------------------------------------
-// Forget every half-assembled spray and every queued stamp.
+// Forget every half-assembled spray and every queued stamp, and mark our own
+// upload as not sent: the next session starts it again.
 //
-// Called on disconnect, and deliberately NOT on level shutdown: the session
-// survives a map change, and dropping partial uploads there would lose a spray
-// on every changelevel and every load.
+// Called on disconnect, after the receive thread has been joined (it writes
+// the incoming state directly), and deliberately NOT on level shutdown: the
+// session survives a map change, and dropping partial uploads there would lose
+// a spray on every changelevel and every load.
 //-----------------------------------------------------------------------------
 void GhSprayNet_Reset( void );
+
+//-----------------------------------------------------------------------------
+// A player left the lobby: free the slot of an upload of theirs that can now
+// never finish. Main thread (GhostOnlineEngine::applyDisconnect).
+//-----------------------------------------------------------------------------
+void GhSprayNet_Forget( const char *pszName );
 
 #endif // GH_SPRAYNET_H

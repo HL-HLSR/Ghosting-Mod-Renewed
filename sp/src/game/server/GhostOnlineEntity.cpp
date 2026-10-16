@@ -48,38 +48,99 @@ void GhostOnlineEntity::Spawn( void )
 
 	// До первого пакета интерполировать нечего
 	m_bHaveSnapshots = false;
-	m_vPrevPos = m_vCurPos = GetAbsOrigin();
-	m_flPrevYaw = m_flCurYaw = GetAbsAngles().y;
-	m_flPrevRecvTime = m_flCurRecvTime = m_flLastUpdateTime;
+	m_nSnaps = 0;
+	m_nSnapNewest = 0;
+	m_flLastRawRecv = Plat_FloatTime();
+	m_flLastRender = 0.0;
 	// Значение до того, как измерен реальный интервал: середина между 25 и 50
 	// пакетами в секунду, то есть заведомо не хуже любого из них.
 	m_flInterpDelay = 0.03f;
 }
 
-void GhostOnlineEntity::ResetSnapshots(const Vector& pos, float yaw, float flNow) {
-	m_vPrevPos = m_vCurPos = pos;
-	m_flPrevYaw = m_flCurYaw = yaw;
-	m_flPrevRecvTime = m_flCurRecvTime = flNow;
+// How far behind the smoothed packet interval the render point trails as well:
+// one 66-tick frame, which is also how long the receive thread naps between
+// polls. Late packets within this margin still arrive before they are needed.
+static const double GH_INTERP_MARGIN = 0.015;
+
+void GhostOnlineEntity::ResetSnapshots(const Vector& pos, float yaw, double flRecv) {
+	m_nSnapNewest = 0;
+	m_nSnaps = 1;
+	m_Snaps[0].pos = pos;
+	m_Snaps[0].yaw = yaw;
+	m_Snaps[0].t = flRecv;
+	m_flLastRawRecv = flRecv;
 	m_bHaveSnapshots = true;
 }
 
-void GhostOnlineEntity::PushSnapshot(const Vector& pos, float yaw, float flNow) {
+void GhostOnlineEntity::PushSnapshot(const Vector& pos, float yaw, double flRecv) {
+	if (m_nSnaps <= 0) {
+		ResetSnapshots(pos, yaw, flRecv);
+		return;
+	}
+
 	// Интервал измеряется по факту, а не берётся из настройки: у отправителя
 	// может быть другая частота, другой пинг и своя потеря пакетов.
 	// Сглаживание нужно, чтобы одна задержавшаяся посылка не растянула
-	// отставание для всех последующих.
-	const float flGap = flNow - m_flCurRecvTime;
+	// отставание для всех последующих. Measured on the raw arrival times.
+	const float flGap = (float)(flRecv - m_flLastRawRecv);
 	if (flGap > 0.001f && flGap < 0.5f)
 		m_flInterpDelay = m_bHaveSnapshots ? (m_flInterpDelay * 0.8f + flGap * 0.2f) : flGap;
+	m_flLastRawRecv = flRecv;
 
-	m_vPrevPos = m_vCurPos;
-	m_flPrevYaw = m_flCurYaw;
-	m_flPrevRecvTime = m_flCurRecvTime;
+	// Two datagrams picked up in one poll of the receive thread carry almost the
+	// same stamp, and a zero-length segment is crossed in a single frame - the
+	// very jump this buffer is for. Space such a stamp half an interval after the
+	// previous one, but never more than one interval past its own arrival, so a
+	// burst after a stall cannot push the render point back without limit; the
+	// stamps fall back onto the arrival times within a few packets.
+	const double flPrev = m_Snaps[m_nSnapNewest].t;
+	double t = flPrev + 0.5 * m_flInterpDelay;
+	if (t > flRecv + m_flInterpDelay) t = flRecv + m_flInterpDelay;
+	if (t < flRecv) t = flRecv;
+	if (t < flPrev) t = flPrev;
 
-	m_vCurPos = pos;
-	m_flCurYaw = yaw;
-	m_flCurRecvTime = flNow;
+	m_nSnapNewest = (m_nSnapNewest + 1) % GH_SNAPSHOTS;
+	m_Snaps[m_nSnapNewest].pos = pos;
+	m_Snaps[m_nSnapNewest].yaw = yaw;
+	m_Snaps[m_nSnapNewest].t = t;
+	if (m_nSnaps < GH_SNAPSHOTS)
+		m_nSnaps++;
 	m_bHaveSnapshots = true;
+}
+
+void GhostOnlineEntity::SampleSnapshots(double flRenderTime, Vector& pos, float& yaw) const {
+	const GhSnapshot_t& newest = m_Snaps[m_nSnapNewest];
+	// Пакеты кончились - стоим на последнем известном месте, а не улетаем по
+	// инерции в предсказание.
+	if (m_nSnaps <= 1 || flRenderTime >= newest.t) {
+		pos = newest.pos;
+		yaw = newest.yaw;
+		return;
+	}
+
+	int iLater = m_nSnapNewest;
+	for (int k = 1; k < m_nSnaps; k++) {
+		const int iEarlier = (m_nSnapNewest - k + GH_SNAPSHOTS) % GH_SNAPSHOTS;
+		const GhSnapshot_t& a = m_Snaps[iEarlier];
+		if (flRenderTime >= a.t) {
+			const GhSnapshot_t& b = m_Snaps[iLater];
+			const double flSpan = b.t - a.t;
+			float f = (flSpan > 0.0001) ? (float)((flRenderTime - a.t) / flSpan) : 1.0f;
+			if (f < 0.0f) f = 0.0f;
+			if (f > 1.0f) f = 1.0f;
+			pos = a.pos + (b.pos - a.pos) * f;
+			// Поворот - по кратчайшей дуге, иначе на переходе через 180
+			// градусов призрак крутанулся бы в другую сторону на пол-оборота.
+			yaw = AngleNormalize(a.yaw + AngleNormalize(b.yaw - a.yaw) * f);
+			return;
+		}
+		iLater = iEarlier;
+	}
+
+	// Older than anything kept (right after a reset, or a long stall): hold the
+	// oldest snapshot rather than invent a position before it.
+	pos = m_Snaps[iLater].pos;
+	yaw = m_Snaps[iLater].yaw;
 }
 
 void GhostOnlineEntity::CreateTrail(){
@@ -114,33 +175,25 @@ void GhostOnlineEntity::Think( void )
 	if (Q_strlen(m_gName) > 0) {
 		HandleGhost();
 
-		// Положение между двумя последними снимками, с отставанием ровно в один
-		// интервал пакетов. Скорость движка не используется вовсе: ненулевая
-		// скорость заставляет клиент экстраполировать призрак вбок, и когда
-		// бегущий игрок останавливается, устаревшая скорость успевает утащить
-		// призрак на кадр вперёд, а следующий пакет дёргает его назад.
-		if (m_bHaveSnapshots) {
-			const float flSpan = m_flCurRecvTime - m_flPrevRecvTime;
-
-			// Отставание не может быть больше самого промежутка: иначе точка
-			// отрисовки уехала бы раньше предыдущего снимка, то есть назад по
-			// уже показанному пути. Так же это само собой обрабатывает пакет,
-			// пришедший раньше обычного.
-			float flDelay = m_flInterpDelay;
-			if (flDelay > flSpan) flDelay = flSpan;
-
-			float t = 1.0f;
-			if (flSpan > 0.0001f)
-				t = (Plat_FloatTime() - flDelay - m_flPrevRecvTime) / flSpan;
-			if (t < 0.0f) t = 0.0f;
-			// Пакеты кончились - стоим на последнем известном месте, а не
-			// улетаем по инерции в предсказание.
-			if (t > 1.0f) t = 1.0f;
-
-			SetAbsOrigin(m_vPrevPos + (m_vCurPos - m_vPrevPos) * t);
-			// Поворот - по кратчайшей дуге, иначе на переходе через 180
-			// градусов призрак крутанулся бы в другую сторону на пол-оборота.
-			SetAbsAngles(QAngle(0, AngleNormalize(m_flPrevYaw + AngleNormalize(m_flCurYaw - m_flPrevYaw) * t), 0));
+		// Положение между двумя снимками, окружающими точку отрисовки, с
+		// отставанием на сглаженный интервал пакетов. Скорость движка не
+		// используется вовсе: ненулевая скорость заставляет клиент
+		// экстраполировать призрак вбок, и когда бегущий игрок останавливается,
+		// устаревшая скорость успевает утащить призрак на кадр вперёд, а
+		// следующий пакет дёргает его назад.
+		if (m_bHaveSnapshots && m_nSnaps > 0) {
+			// The render point trails the newest arrival by one smoothed packet
+			// interval plus a margin, so the snapshot after it is normally already
+			// in the ring. It only ever moves forward: a growing interval
+			// estimate must not walk the ghost back along a path already shown.
+			double flRender = Plat_FloatTime() - ((double)m_flInterpDelay + GH_INTERP_MARGIN);
+			if (flRender < m_flLastRender) flRender = m_flLastRender;
+			m_flLastRender = flRender;
+			Vector vPos;
+			float flYaw = 0.0f;
+			SampleSnapshots(flRender, vPos, flYaw);
+			SetAbsOrigin(vPos);
+			SetAbsAngles(QAngle(0, flYaw, 0));
 		}
 		SetAbsVelocity(Vector(0, 0, 0));
 
@@ -233,24 +286,35 @@ const char* GhostOnlineEntity::GetGhostModel() {
 }
 
 void GhostOnlineEntity::updateStep(OnlineRunLine step) {
+	updateStep(step, Plat_FloatTime());
+}
+
+void GhostOnlineEntity::updateStep(OnlineRunLine step, double flRecvTime) {
 	bool hadStep = (Q_strlen(currentStep.map) > 0);
+	// The SENDER stayed on the same map (continuity of their path, not ours).
 	bool sameMap = hadStep && (Q_strcmp(currentStep.map, step.map) == 0);
 	currentStep = step;
+	// Staleness is judged by when we applied it, not when it arrived: lines
+	// queued over a level load must not read as "[timed out]" the moment they land.
 	m_flLastUpdateTime = Plat_FloatTime();
 
 	// locZ is the player's absolute origin (feet), so aim the model there directly.
 	Vector target(step.locX, step.locY, step.locZ);
-	float flError = (target - GetAbsOrigin()).Length();
-	const float flNow = m_flLastUpdateTime;
+	// A teleport is a jump between two consecutive packets. Measured from the
+	// drawn origin instead, the render delay alone would count as distance, and
+	// a fast enough runner would be "teleported" on every packet.
+	const Vector vFrom = (m_nSnaps > 0) ? m_Snaps[m_nSnapNewest].pos : GetAbsOrigin();
+	float flError = (target - vFrom).Length();
+	const double flNow = flRecvTime;
 
 	// Snap straight to the target when there's nothing to ease from (first packet,
 	// map change), when we're a teleport away, or when the sender is paused (pin it
-	// exactly). Otherwise Think() walks the origin between the two snapshots.
+	// exactly). Otherwise Think() walks the origin through the snapshot ring.
 	if (!hadStep || !sameMap || flError > 128.0f || step.paused) {
 		// Teleport hint: don't let the client interpolate across the jump.
 		if (flError > 128.0f)
 			IncrementInterpolationFrame();
-		// Интерполировать через прыжок нечего: обе точки становятся новой.
+		// Интерполировать через прыжок нечего: в буфере остаётся одна новая точка.
 		ResetSnapshots(target, step.yaw, flNow);
 		SetAbsOrigin(target);
 		// Face the ghost the way the player was looking (yaw only; pitching the
@@ -275,7 +339,15 @@ void GhostOnlineEntity::updateStep(OnlineRunLine step) {
 	// 2D speed = the sender's UPS (shown over the spectator's bottom bar).
 	SetGhostSpeed(sqrtf(step.velX * step.velX + step.velY * step.velY));
 	// +use held prop mirror: follow while carried, fall+fade on release.
-	if (step.heldModel[0] && sameMap)
+	// Only for a ghost we actually draw. The mirror is its own entity, so the
+	// ghost's EF_NODRAW does not hide it: one on another map floated at that
+	// map's coordinates inside ours, and a race-hidden spectator still showed
+	// what they carried. HandleGhost drops it every tick for a hidden ghost;
+	// re-attaching it here on every packet made it flicker between drop and carry.
+	GhostOnlineEngine* pOnline = GhostOnlineEngine::getEngine();
+	const bool bDrawn = (Q_strcmp(STRING(gpGlobals->mapname), step.map) == 0)
+		&& pOnline->shouldDrawGhost(pOnline->getRun(this));
+	if (step.heldModel[0] && sameMap && bDrawn)
 		UpdateHeldProp(step.heldModel, Vector(step.heldX, step.heldY, step.heldZ), QAngle(step.heldPitch, step.heldYaw, step.heldRoll));
 	else
 		DropHeldProp();
