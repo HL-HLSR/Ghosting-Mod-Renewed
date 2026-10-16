@@ -7,7 +7,7 @@
 // GHPL v1: magic, version:u8, incomplete:u8, count:u16, total:f32;
 // entries: file:str16, map:str8, start:f32, end:f32, size:u64, SHA256:64 ASCII.
 namespace GhDemo {
-enum { PLAYLIST_BLOCK = 0x28, MAX_PLAYLIST_BYTES = 256 * 1024 };
+enum { PLAYLIST_BLOCK = 0x28, MAX_PLAYLIST_BYTES = 1024 * 1024 };
 struct PlaylistEntry {
     char file[160], map[32], sha256[65];
     float start, end;

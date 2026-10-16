@@ -1294,8 +1294,17 @@ void CInput::EncodeUserCmdToBuffer( bf_write& buf, int sequence_number )
 {
 	CUserCmd nullcmd;
 	CUserCmd *cmd = GetUserCmd( sequence_number);
+	if ( !cmd )
+		return;
 
-	WriteUsercmd( &buf, cmd, &nullcmd );
+	// gh: the engine encodes this into a 256-byte demo buffer. Near crowds the
+	// HL2 entity ground-contact list (NPC foot IK data for the server) pushed
+	// the payload past it, and the engine silently stored an EMPTY command:
+	// buttons, angles and movement were lost for those ticks. Demos only need
+	// the input, so write a copy without that list.
+	CUserCmd demoCmd = *cmd;
+	demoCmd.entitygroundcontact.RemoveAll();
+	WriteUsercmd( &buf, &demoCmd, &nullcmd );
 }
 
 //-----------------------------------------------------------------------------
