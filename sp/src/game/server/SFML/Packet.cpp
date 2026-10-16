@@ -265,7 +265,9 @@ Packet& Packet::operator >>(wchar_t* data)
     Uint32 length = 0;
     *this >> length;
 
-    if ((length > 0) && checkSize(length * sizeof(Uint32)))
+    if (length > static_cast<std::size_t>(-1) / sizeof(Uint32))
+        m_isValid = false;
+    if ((length > 0) && m_isValid && checkSize(length * sizeof(Uint32)))
     {
         // Then extract characters
         for (Uint32 i = 0; i < length; ++i)
@@ -289,7 +291,9 @@ Packet& Packet::operator >>(std::wstring& data)
     *this >> length;
 
     data.clear();
-    if ((length > 0) && checkSize(length * sizeof(Uint32)))
+    if (length > static_cast<std::size_t>(-1) / sizeof(Uint32))
+        m_isValid = false;
+    if ((length > 0) && m_isValid && checkSize(length * sizeof(Uint32)))
     {
         // Then extract characters
         for (Uint32 i = 0; i < length; ++i)
@@ -312,7 +316,9 @@ Packet& Packet::operator >>(String& data)
     *this >> length;
 
     data.clear();
-    if ((length > 0) && checkSize(length * sizeof(Uint32)))
+    if (length > static_cast<std::size_t>(-1) / sizeof(Uint32))
+        m_isValid = false;
+    if ((length > 0) && m_isValid && checkSize(length * sizeof(Uint32)))
     {
         // Then extract characters
         for (Uint32 i = 0; i < length; ++i)
@@ -486,7 +492,8 @@ Packet& Packet::operator <<(const String& data)
 ////////////////////////////////////////////////////////////
 bool Packet::checkSize(std::size_t size)
 {
-    m_isValid = m_isValid && (m_readPos + size <= m_data.size());
+    // Ghosting hardening: uint32 string lengths can wrap addition on x86.
+    m_isValid = m_isValid && m_readPos <= m_data.size() && size <= m_data.size() - m_readPos;
 
     return m_isValid;
 }

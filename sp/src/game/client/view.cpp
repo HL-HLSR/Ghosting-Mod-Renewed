@@ -5,6 +5,8 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "gh_demo_client_api.h"
+#include "c_baseviewmodel.h"
 #include "view.h"
 #include "iviewrender.h"
 #include "iviewrender_beams.h"
@@ -781,7 +783,7 @@ void CViewRender::SetUpViews()
 		m_ViewRight.m_eStereoEye = STEREO_EYE_RIGHT;
 	}
 
-	if ( bCalcViewModelView )
+	if ( bCalcViewModelView && !(GhDemoAlignView() && engine->IsPlayingDemo() && !UseVR() && !engine->IsHLTV()) )
 	{
 		Assert ( pPlayer != NULL );
 		pPlayer->CalcViewModelView ( ViewModelOrigin, ViewModelAngles );
@@ -1064,6 +1066,7 @@ void CViewRender::SetUpOverView()
 //-----------------------------------------------------------------------------
 void CViewRender::Render( vrect_t *rect )
 {
+    GhDemoBeginFrame();
 	Assert(s_DbgSetupOrigin == m_View.origin);
 	Assert(s_DbgSetupAngles == m_View.angles);
 
@@ -1263,7 +1266,20 @@ void CViewRender::Render( vrect_t *rect )
 			flags |= RENDERVIEW_SUPPRESSMONITORRENDERING;
 		}
 
+        // Demo entities finish simulation after SetUpViews. Place the weapon
+        // once, from the same final camera that will render this frame.
+        if (GhDemoAlignView() && engine->IsPlayingDemo() && !UseVR() &&
+            eEye == STEREO_EYE_MONO && !engine->IsHLTV() && pPlayer) {
+            pPlayer->CalcViewModelView(view.origin, view.angles);
+            // ThreadedBoneSetup has already run. Its cached world transforms
+            // belong to the earlier simulation pose, before this camera update.
+            for (int i = 0; i < MAX_VIEWMODELS; ++i) {
+                C_BaseViewModel* model = pPlayer->GetViewModel(i);
+                if (model) model->InvalidateBoneCache();
+            }
+        }
 	    RenderView( view, nClearFlags, flags );
+        if (eEye == STEREO_EYE_MONO) GhDemoRenderedFrame();
 
 		if ( UseVR() )
 		{

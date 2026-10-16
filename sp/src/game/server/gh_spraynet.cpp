@@ -132,7 +132,8 @@ void GhSprayNet_ReadChunk( sf::Packet *pPacket )
 	if ( name.empty() || name.length() >= GH_SPRAY_NAME_LEN ) return;
 	if ( nTotal < 1 || nTotal > GH_SPRAY_MAX_CHUNKS ) return;
 	if ( nIndex < 0 || nIndex >= nTotal ) return;
-	if ( nLen < 0 || nLen > GH_SPRAY_CHUNK_BYTES ) return;
+	if ( nLen < 1 || nLen > GH_SPRAY_CHUNK_BYTES ) return;
+	if ( nIndex < nTotal - 1 && nLen != GH_SPRAY_CHUNK_BYTES ) return;
 	if ( nRawBytes < 1 || nRawBytes > GH_SPRAY_MAX_BYTES ) return;
 
 	// Chunks are fixed size except the last, so where this one belongs is

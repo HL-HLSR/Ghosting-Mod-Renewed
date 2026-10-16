@@ -532,7 +532,7 @@ static bool GhBmp_Decode( const unsigned char *pBytes, int nBytes,
 	const unsigned int nPixelOfs = GhImage_LE32( pBytes + 10 );
 	const unsigned int nDibSize = GhImage_LE32( pBytes + 14 );
 
-	if ( nDibSize < 40 || 14 + nDibSize > (unsigned int)nBytes )
+	if ( nDibSize < 40 || nDibSize > (unsigned int)nBytes - 14 )
 	{
 		GhImage_Fail( pszErr, nErrLen, "BMP header is malformed or uses an old OS/2 layout" );
 		return false;
@@ -545,6 +545,11 @@ static bool GhBmp_Decode( const unsigned char *pBytes, int nBytes,
 
 	// A negative height means the rows are already stored top down.
 	const bool bTopDown = ( nSrcTallRaw < 0 );
+	if ( nSrcTallRaw < -GH_IMAGE_MAX_DIMENSION || nSrcTallRaw > GH_IMAGE_MAX_DIMENSION )
+	{
+		GhImage_Fail( pszErr, nErrLen, "BMP height is outside the supported range" );
+		return false;
+	}
 	const int nSrcTall = bTopDown ? -nSrcTallRaw : nSrcTallRaw;
 
 	nWide = nSrcWide;
@@ -573,7 +578,7 @@ static bool GhBmp_Decode( const unsigned char *pBytes, int nBytes,
 	{
 		if ( nPaletteEntries <= 0 || nPaletteEntries > 256 )
 			nPaletteEntries = 256;
-		if ( 14 + nDibSize + (unsigned int)( nPaletteEntries * 4 ) > (unsigned int)nBytes )
+		if ( (unsigned int)nPaletteEntries > ( (unsigned int)nBytes - 14 - nDibSize ) / 4 )
 		{
 			GhImage_Fail( pszErr, nErrLen, "BMP palette runs past the end of the file" );
 			return false;

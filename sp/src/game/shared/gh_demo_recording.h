@@ -1,0 +1,51 @@
+#pragma once
+
+#include "gh_input_validation.h"
+
+// Private, local recorder interface. Playback separately accepts validated local
+// filenames, never arbitrary external paths. Both game DLLs must match.
+#define GH_DEMO_INTERFACE "GHDemoRecorder002"
+#define GH_DEMO_MAX_FILES 512
+#define GH_DEMO_MAX_EVENTS 1024
+
+enum GhDemoEventKind { GH_DEMO_STARTED = 1, GH_DEMO_CLOSED = 2, GH_DEMO_ERROR = 3 };
+struct GhDemoEvent {
+    int kind;
+    char file[160];
+    char map[32];
+    char detail[160];
+};
+
+namespace GhDemo {
+inline bool SafeStem(const char* name) { return GhInput::SafeIdentifier(name, 64); }
+inline bool SafeFile(const char* name) {
+    if (!name || strncmp(name, "demos/", 6)) return false;
+    const char* leaf = name + 6;
+    const size_t length = strlen(leaf);
+    return length > 4 && length < 150 && GhInput::SafeIdentifier(leaf, 149) &&
+        strcmp(leaf + length - 4, ".dem") == 0;
+}
+inline bool NativeFooter(const unsigned char* tail, int bytes, const unsigned char* tick, int protocol) {
+    if (!tail || !tick || (protocol != 3 && protocol != 4)) return false;
+    const int full = protocol == 3 ? 5 : 6;
+    // The installed SDK 2013 engine drops the final byte when closing its
+    // CUtlStreamBuffer. Accept that native variant only with matching tick bytes.
+    for (int length = full; length >= full - 1; --length) {
+        if (bytes < length) continue;
+        const unsigned char* stop = tail + bytes - length;
+        const int tickBytes = protocol == 3 ? length - 1 : 4;
+        if (stop[0] == 7 && !memcmp(stop + 1, tick, tickBytes)) return true;
+    }
+    return false;
+}
+}
+
+class IGhDemoRecorder {
+public:
+    virtual bool Begin(const char* stem) = 0;
+    virtual bool End() = 0; // closes the native file before a successful return
+    virtual void Update() = 0;
+    virtual bool ReadEvent(GhDemoEvent* event) = 0;
+    virtual bool ScheduleMain(void (*callback)(float), float value) = 0;
+    virtual void ReportFinished() = 0;
+};
