@@ -20,6 +20,7 @@
 #include "con_nprint.h"
 #include "hud_pdump.h"
 #include "datacache/imdlcache.h"
+#include "ghost_keys.h"
 
 #ifdef HL2_CLIENT_DLL
 #include "c_basehlplayer.h"
@@ -865,6 +866,17 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 		}
 	}
 
+	// gh: the mouse-wheel latch bits (ghost_keys.h) ride in the usercmd only so
+	// the server and the demo can record them. They are not buttons: kept here they
+	// would reach m_nButtons/m_afButtonPressed and the move data, which stock code
+	// tests as "any button". With prediction on, the server has to strip them the
+	// same way before UpdateButtonState or the two drift apart (single player runs
+	// with prediction off). ucmd here is the command context's copy (RunSimulation
+	// copies the ring entry), so the ring, the resent commands and the demo keep the
+	// bits either way; they are put back only so the copy reads exactly as it arrived.
+	const int nGhWheelBits = ucmd->buttons & ( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
+	ucmd->buttons &= ~( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
+
 	// Get button states
 	player->UpdateButtonState( ucmd->buttons );
 
@@ -910,6 +922,8 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	g_pGameMovement->FinishTrackPredictionErrors( player );
 
 	FinishCommand( player );
+
+	ucmd->buttons |= nGhWheelBits;	// gh: restore the context copy as it arrived (see the strip above)
 
 	if ( gpGlobals->frametime > 0 )
 	{

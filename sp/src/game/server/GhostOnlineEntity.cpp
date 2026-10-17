@@ -236,16 +236,22 @@ void GhostOnlineEntity::UpdateColors(unsigned char gr, unsigned char gg, unsigne
 
 void GhostOnlineEntity::SetGhostName(const char * newname) {
 	if (newname) {
-		Q_strcpy(m_gName, newname);
+		Q_strncpy(m_gName, newname, sizeof(m_gName));
 	}
 }
 
 void GhostOnlineEntity::SetGhostModel(const char * newmodel) {
-	if (newmodel) {
-		Q_strcpy(m_gModel, newmodel);
-		PrecacheModel(m_gModel);
-		SetModel(m_gModel);
-	}
+	if (!newmodel)
+		return;
+	// Spawn() hands over the raw gh_model, which is archived free text of any
+	// length. Same rule as GhostModelPathOrDefault (GhostEntity.cpp): only a
+	// .mdl path that fits m_gModel, otherwise the default model.
+	const int len = Q_strlen(newmodel);
+	if (len >= (int)sizeof(m_gModel) || len < 5 || Q_stricmp(newmodel + len - 4, ".mdl") != 0)
+		newmodel = gh_model.GetDefault();
+	Q_strncpy(m_gModel, newmodel, sizeof(m_gModel));
+	PrecacheModel(m_gModel);
+	SetModel(m_gModel);
 }
 
 void GhostOnlineEntity::HandleGhost() {

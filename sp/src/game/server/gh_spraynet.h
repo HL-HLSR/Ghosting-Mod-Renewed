@@ -25,6 +25,12 @@
 // picture. If client.dll says no, nothing has been rendered and nothing has
 // been trusted.
 //
+// The names: our own blob is gh_<crc>.ghs, written by client.dll. Somebody
+// else's is gh_<crc>_<blob crc>.ghs, the second CRC taken over the bytes we
+// received, and a GhSprayStamp carries both so client.dll opens exactly the
+// file this sender delivered. The two DLLs ship together; the host's wire
+// format does not change.
+//
 // The handover in both directions is a file on disk, exactly as in CS:S, and
 // for the same reason: a usermessage carries at most MAX_USER_MSG_DATA (255)
 // bytes, so pixels cannot travel that way even between two DLLs in one process.
@@ -109,8 +115,9 @@ void GhSprayNet_OnSessionStart( void );
 void GhSprayNet_SendStamp( const Vector &vecPos );
 
 //-----------------------------------------------------------------------------
-// Forget every half-assembled spray and every queued stamp, and mark our own
-// upload as not sent: the next session starts it again.
+// Forget every half-assembled spray, every queued stamp and who published
+// which picture, and mark our own upload as not sent: the next session starts
+// it again.
 //
 // Called on disconnect, after the receive thread has been joined (it writes
 // the incoming state directly), and deliberately NOT on level shutdown: the
@@ -121,7 +128,8 @@ void GhSprayNet_Reset( void );
 
 //-----------------------------------------------------------------------------
 // A player left the lobby: free the slot of an upload of theirs that can now
-// never finish. Main thread (GhostOnlineEngine::applyDisconnect).
+// never finish, and forget which picture they published. Main thread
+// (GhostOnlineEngine::applyDisconnect).
 //-----------------------------------------------------------------------------
 void GhSprayNet_Forget( const char *pszName );
 

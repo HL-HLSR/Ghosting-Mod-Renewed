@@ -8,10 +8,12 @@
 #include "cbase.h"
 #include "gh_spraynet.h"
 #include "GhostOnlineEngine.h"
+#include "GhostEngine.h"
 #include "GhostRecord.h"
 #include "filesystem.h"
 #include "tier0/threadtools.h"
 #include "tier1/utlbuffer.h"
+#include "tier1/checksum_crc.h"
 #include "player.h"
 
 #include "SFML\include\SFML\Network.hpp"
@@ -98,12 +100,131 @@ static double				s_flResendAt = 0.0;			// the one loss-recovery pass (0 = none d
 
 
 //-----------------------------------------------------------------------------
-// The file name for a blob. Built from the CRC as eight hex digits and never
-// from anything that came off the wire, so there is no path in it to traverse.
+// The file name for OUR OWN blob, the one client.dll writes and SetLocal reads.
+// Built from the CRC as eight hex digits and never from anything that came off
+// the wire, so there is no path in it to traverse.
 //-----------------------------------------------------------------------------
 static void GhSprayNet_BlobPath( unsigned int nCRC, char *pszOut, int nOutLen )
 {
 	Q_snprintf( pszOut, nOutLen, "%s/gh_%08x.ghs", GH_SPRAY_DIR, nCRC );
+}
+
+//-----------------------------------------------------------------------------
+// The file name for SOMEBODY ELSE'S blob: the pixel CRC they claim, plus the
+// CRC of the blob bytes, which this side computes itself.
+//
+// Remote blobs used to share gh_<crc>.ghs with our own, under a CRC the sender
+// merely claimed, and the first file written for a CRC won forever: anyone who
+// had seen a spray's CRC in a stamp could publish junk under it and block that
+// spray on every machine that had not stored it yet, in every later session.
+// With the bytes in the name a stranger's upload can only ever land in a file
+// of its own. GhSpray_LoadRemote (client.dll) reads the same name, checks the
+// blob CRC again and deletes a file that fails.
+//-----------------------------------------------------------------------------
+static void GhSprayNet_RemoteBlobPath( unsigned int nCRC, unsigned int nBlobCRC, char *pszOut, int nOutLen )
+{
+	Q_snprintf( pszOut, nOutLen, "%s/gh_%08x_%08x.ghs", GH_SPRAY_DIR, nCRC, nBlobCRC );
+}
+
+//-----------------------------------------------------------------------------
+// Remote blob files this process has stored or found identical on disk.
+//
+// A CRC32 is cheap to forge, so two different uploads can still be made to
+// share a name. The first one this process stores under a name keeps it until
+// restart - the client caches the texture it builds from that file for just as
+// long - and a later upload with different bytes for the same name is refused
+// rather than written over it. A name not claimed yet is rewritten when the
+// file on disk differs, which repairs one truncated by a crash or left behind
+// by an earlier session. Main thread only.
+//-----------------------------------------------------------------------------
+struct GhSprayBlobId_t
+{
+	unsigned int	nCRC;
+	unsigned int	nBlobCRC;
+};
+
+#define GH_SPRAY_MAX_CLAIMED	1024
+static CUtlVector< GhSprayBlobId_t >	s_Claimed;
+
+static bool GhSprayNet_IsClaimed( unsigned int nCRC, unsigned int nBlobCRC )
+{
+	for ( int i = 0; i < s_Claimed.Count(); i++ )
+	{
+		if ( s_Claimed[i].nCRC == nCRC && s_Claimed[i].nBlobCRC == nBlobCRC )
+			return true;
+	}
+	return false;
+}
+
+//-----------------------------------------------------------------------------
+// Which blob each player in this session published, by the name the host
+// relayed it under. A stamp names a sender and a pixel CRC; this is what turns
+// that into the one file it may be drawn from, so a stamp is never drawn from
+// somebody else's upload. Main thread only; emptied with the session.
+//-----------------------------------------------------------------------------
+struct GhSprayPublished_t
+{
+	char			szName[GH_SPRAY_NAME_LEN];
+	unsigned int	nCRC;
+	unsigned int	nBlobCRC;
+	unsigned int	nSerial;	// when it was set; the oldest goes when the table is full
+	bool			bUsed;
+};
+
+// Twice the remote slots: the host relays sprays of everybody connected, and a
+// lobby is bounded by the host's own slot limit of 32.
+#define GH_SPRAY_MAX_PUBLISHED	( GH_SPRAY_MAX_REMOTE * 2 )
+static GhSprayPublished_t	s_Published[GH_SPRAY_MAX_PUBLISHED];
+static unsigned int			s_nPublishedSerial = 0;
+
+static const GhSprayPublished_t *GhSprayNet_FindPublished( const char *pszName )
+{
+	for ( int i = 0; i < GH_SPRAY_MAX_PUBLISHED; i++ )
+	{
+		if ( s_Published[i].bUsed && !Q_stricmp( s_Published[i].szName, pszName ) )
+			return &s_Published[i];
+	}
+	return NULL;
+}
+
+static void GhSprayNet_Unpublish( const char *pszName )
+{
+	for ( int i = 0; i < GH_SPRAY_MAX_PUBLISHED; i++ )
+	{
+		if ( s_Published[i].bUsed && !Q_stricmp( s_Published[i].szName, pszName ) )
+			Q_memset( &s_Published[i], 0, sizeof( s_Published[i] ) );
+	}
+}
+
+static void GhSprayNet_Publish( const char *pszName, unsigned int nCRC, unsigned int nBlobCRC )
+{
+	GhSprayPublished_t *pEntry = NULL;
+	for ( int i = 0; i < GH_SPRAY_MAX_PUBLISHED && !pEntry; i++ )
+	{
+		if ( s_Published[i].bUsed && !Q_stricmp( s_Published[i].szName, pszName ) )
+			pEntry = &s_Published[i];
+	}
+	for ( int i = 0; i < GH_SPRAY_MAX_PUBLISHED && !pEntry; i++ )
+	{
+		if ( !s_Published[i].bUsed )
+			pEntry = &s_Published[i];
+	}
+	if ( !pEntry )
+	{
+		pEntry = &s_Published[0];
+		for ( int i = 1; i < GH_SPRAY_MAX_PUBLISHED; i++ )
+		{
+			if ( s_Published[i].nSerial < pEntry->nSerial )
+				pEntry = &s_Published[i];
+		}
+	}
+
+	Q_memset( pEntry, 0, sizeof( *pEntry ) );
+	Q_strncpy( pEntry->szName, pszName, sizeof( pEntry->szName ) );
+	pEntry->nCRC = nCRC;
+	pEntry->nBlobCRC = nBlobCRC;
+	pEntry->nSerial = ++s_nPublishedSerial;
+	pEntry->bUsed = true;
 }
 
 
@@ -262,14 +383,33 @@ void GhSprayNet_ReadStamp( sf::Packet *pPacket )
 //=============================================================================
 
 //-----------------------------------------------------------------------------
-// Tells client.dll a spray landed. The message carries an identifier and a
-// position and nothing else - client.dll finds the blob on disk by that same
-// identifier, and decides for itself whether it is a picture.
+// Tells client.dll a spray landed. The message carries identifiers and a
+// position and nothing else - client.dll finds the blob on disk by those same
+// identifiers, and decides for itself whether it is a picture.
 //-----------------------------------------------------------------------------
 static void GhSprayNet_TellClient( const char *pszName, unsigned int nCRC, const Vector &vecPos )
 {
+	// Only a picture this session actually delivered from this sender, and only
+	// the one their stamp names. A stamp for anything else (a picture still on
+	// its way, or one refused by GhSprayNet_StoreRemoteBlob) is not drawn: no
+	// file is named for it, and guessing one is what let a stranger's upload be
+	// drawn as somebody else's spray.
+	const GhSprayPublished_t *pPub = GhSprayNet_FindPublished( pszName );
+	if ( !pPub || pPub->nCRC != nCRC )
+		return;
+
+	// The stamp carries no map and the host relays it to the whole lobby, so a
+	// sender on another map would put a decal at those coordinates on ours.
+	// lastMap is fed by their position lines (processEvents ran earlier this
+	// frame); no line yet means we cannot place them, so nothing is drawn.
+	GhostOnlineRun *pRun = GhostOnlineEngine::getEngine()->getRun( pszName );
+	if ( !pRun || !pRun->lastMap[0] || Q_strcmp( pRun->lastMap, STRING( gpGlobals->mapname ) ) != 0 )
+		return;
+
 	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
-	if ( !pPlayer ) return;
+	// Not during the load/signon window: a reliable message there is dropped or a
+	// Host_Error, and the level change wipes decals anyway.
+	if ( !pPlayer || !GhostEngine::IsClientInGame() ) return;
 
 	CSingleUserRecipientFilter user( pPlayer );
 	user.MakeReliable();
@@ -280,30 +420,73 @@ static void GhSprayNet_TellClient( const char *pszName, unsigned int nCRC, const
 		WRITE_FLOAT( vecPos.x );
 		WRITE_FLOAT( vecPos.y );
 		WRITE_FLOAT( vecPos.z );
+		// Appended last (GhSprayStamp is registered variable-size): a message
+		// without it - an older server.dll, an older demo - reads 0 there, and
+		// client.dll refuses 0 rather than fall back to a name it cannot trust.
+		WRITE_LONG( (int)pPub->nBlobCRC );
 	}
 	MessageEnd();
 }
 
 //-----------------------------------------------------------------------------
-// Writes a finished blob out. The name is ours, the bytes are not, and nothing
-// here pretends to know what they mean.
+// Stores somebody else's finished blob under its content name. The name is
+// ours, the bytes are not, and nothing here pretends to know what they mean.
+//
+// Returns true when the file on disk now holds exactly these bytes - the only
+// case in which a stamp may point client.dll at it.
 //-----------------------------------------------------------------------------
-static void GhSprayNet_WriteBlob( unsigned int nCRC, const unsigned char *pData, int nBytes )
+static bool GhSprayNet_StoreRemoteBlob( unsigned int nCRC, unsigned int nBlobCRC, const unsigned char *pData, int nBytes )
 {
 	char szPath[MAX_PATH];
-	GhSprayNet_BlobPath( nCRC, szPath, sizeof( szPath ) );
+	GhSprayNet_RemoteBlobPath( nCRC, nBlobCRC, szPath, sizeof( szPath ) );
 
-	// Already here: same identifier, same bytes, nothing to do. This is what
-	// makes a player who rejoins repeatedly cost one write rather than many.
-	if ( g_pFullFileSystem->FileExists( szPath, "GAME" ) )
-		return;
+	const bool bClaimed = GhSprayNet_IsClaimed( nCRC, nBlobCRC );
+	if ( !bClaimed && s_Claimed.Count() >= GH_SPRAY_MAX_CLAIMED )
+	{
+		static bool s_bFullSaid = false;
+		if ( !s_bFullSaid )
+		{
+			s_bFullSaid = true;
+			Warning( "gh_spray: %d different remote sprays seen this run; ignoring new ones until restart.\n", GH_SPRAY_MAX_CLAIMED );
+		}
+		return false;
+	}
 
-	// A budget on genuinely new pictures, per session.
+	// Already here with these very bytes: nothing to write. This is what makes a
+	// player who rejoins repeatedly cost one read rather than one write each time.
+	// Bounded at the read, like every other file in this pipeline.
+	{
+		CUtlBuffer old;
+		if ( g_pFullFileSystem->ReadFile( szPath, "GAME", old, GH_SPRAY_MAX_BYTES + 1 ) )
+		{
+			if ( old.TellPut() == nBytes && !Q_memcmp( old.Base(), pData, nBytes ) )
+			{
+				if ( !bClaimed )
+				{
+					GhSprayBlobId_t id = { nCRC, nBlobCRC };
+					s_Claimed.AddToTail( id );
+				}
+				return true;
+			}
+
+			// Different bytes under a name this run already handed to client.dll:
+			// a forged CRC, not a repair. Refused - the texture built from the
+			// first file stays cached under this name until restart anyway.
+			if ( bClaimed )
+			{
+				DevMsg( "gh_spray: refused a second, different blob for %s\n", szPath );
+				return false;
+			}
+			// Unclaimed and different: stale, truncated or planted. Rewritten below.
+		}
+	}
+
+	// A budget on genuinely new pictures, per run.
 	//
 	// Everything else here is bounded by size, and none of it bounds how OFTEN.
 	// A hostile host can publish a different picture as fast as the drip allows
 	// and every one of them is a new file, because the name is the content. At
-	// 24 KB a piece that is slow vandalism of somebody's disk rather than an
+	// 160 KB a piece that is slow vandalism of somebody's disk rather than an
 	// attack, but it is the one cost in this path with no ceiling of its own,
 	// so here is one. A real lobby never approaches it.
 	static int s_nWritten = 0;
@@ -315,7 +498,7 @@ static void GhSprayNet_WriteBlob( unsigned int nCRC, const unsigned char *pData,
 			s_bSaid = true;
 			Warning( "gh_spray: this host has sent 256 different sprays; ignoring the rest until restart.\n" );
 		}
-		return;
+		return false;
 	}
 	s_nWritten++;
 
@@ -324,7 +507,20 @@ static void GhSprayNet_WriteBlob( unsigned int nCRC, const unsigned char *pData,
 	CUtlBuffer buf( 0, nBytes, 0 );
 	buf.Put( pData, nBytes );
 	if ( !g_pFullFileSystem->WriteFile( szPath, "DEFAULT_WRITE_PATH", buf ) )
+	{
 		Warning( "gh_spray: could not write %s\n", szPath );
+		return false;
+	}
+
+	// Claimed only once the bytes are really there. A name whose file client.dll
+	// deleted after a failed check is not claimed by anything it could have
+	// cached, so writing it again (just above) is safe.
+	if ( !bClaimed )
+	{
+		GhSprayBlobId_t id = { nCRC, nBlobCRC };
+		s_Claimed.AddToTail( id );
+	}
+	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -407,6 +603,8 @@ void GhSprayNet_Think( void )
 	{
 		unsigned int nCRC = 0;
 		int nBytes = 0;
+		char szName[GH_SPRAY_NAME_LEN];
+		szName[0] = 0;
 		static unsigned char s_scratch[GH_SPRAY_MAX_BYTES];
 		bool bHave = false;
 
@@ -418,7 +616,8 @@ void GhSprayNet_Think( void )
 					continue;
 				nCRC = s_Incoming[i].nCRC;
 				nBytes = s_Incoming[i].nBytes;
-				if ( nBytes > 0 && nBytes <= GH_SPRAY_MAX_BYTES )
+				Q_strncpy( szName, s_Incoming[i].szName, sizeof( szName ) );
+				if ( nBytes > 0 && nBytes <= GH_SPRAY_MAX_BYTES && szName[0] )
 				{
 					Q_memcpy( s_scratch, s_Incoming[i].pData, nBytes );
 					bHave = true;
@@ -432,7 +631,15 @@ void GhSprayNet_Think( void )
 		}
 
 		if ( bHave )
-			GhSprayNet_WriteBlob( nCRC, s_scratch, nBytes );
+		{
+			// The blob's own CRC, computed here from the bytes that will be on
+			// disk - never taken from the wire. See GhSprayNet_RemoteBlobPath.
+			const unsigned int nBlobCRC = (unsigned int)CRC32_ProcessSingleBuffer( s_scratch, nBytes );
+			if ( GhSprayNet_StoreRemoteBlob( nCRC, nBlobCRC, s_scratch, nBytes ) )
+				GhSprayNet_Publish( szName, nCRC, nBlobCRC );
+			else
+				GhSprayNet_Unpublish( szName );	// their stamps must not reach an older picture
+		}
 	}
 
 	for ( ;; )
@@ -551,6 +758,11 @@ void GhSprayNet_Reset( void )
 		s_nStampCount = 0;
 	}
 
+	// Who published what belongs to the lobby being left; the next host relays
+	// everybody's picture again. s_Claimed stays: it is about files and cached
+	// textures, which outlive the session.
+	Q_memset( s_Published, 0, sizeof( s_Published ) );
+
 	// Main-thread upload state: the next session starts its upload again
 	// (GhSprayNet_OnSessionStart). Left as it was, a reconnect without a level
 	// load sent nothing, yet stamped a picture the new lobby never received.
@@ -564,6 +776,10 @@ void GhSprayNet_Reset( void )
 void GhSprayNet_Forget( const char *pszName )
 {
 	if ( !pszName || !pszName[0] ) return;
+
+	// Main-thread table, so outside the lock. Whoever joins next under this name
+	// is relayed their own picture.
+	GhSprayNet_Unpublish( pszName );
 
 	AUTO_LOCK( s_SprayLock );
 	for ( int i = 0; i < GH_SPRAY_MAX_REMOTE; i++ )

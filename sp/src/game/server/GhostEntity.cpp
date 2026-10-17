@@ -193,6 +193,11 @@ public:
 		m_bDropping = false;
 		m_flDropTime = 0.0f;
 		SetRenderColorA(m_iBaseAlpha);
+		// Start throw tracking afresh: the fall's gravity-built velocity and the
+		// pre-drop position would otherwise feed the next drop a fake toss.
+		m_vecVel.Init();
+		m_vecLastAbs = GetAbsOrigin();
+		m_flLastAbsTime = gpGlobals->curtime;
 	}
 
 	void Think(void) {

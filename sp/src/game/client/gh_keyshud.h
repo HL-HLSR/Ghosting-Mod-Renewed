@@ -17,3 +17,9 @@ void GhKeys_NoteWheel( bool bDown, int nKeyCode );
 
 // IN_GH_WHEELUP | IN_GH_WHEELDOWN for the wheel directions still latched.
 int GhKeys_WheelBits();
+
+// Demo playback: the sequence number of the recorded usercmd (dem_usercmd) the
+// engine just decoded into CInput's ring. Called from
+// CHLClient::DecodeUserCmdFromBuffer; the key panel reads that command's
+// buttons instead of this machine's keyboard while a demo plays.
+void GhKeys_NoteDemoUserCmd( int nSequenceNumber );

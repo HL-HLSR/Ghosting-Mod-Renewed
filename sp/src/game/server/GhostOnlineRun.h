@@ -57,6 +57,11 @@ public:
 	// клиент знает, кто сейчас смотрит чужими глазами.
 	char spectating[32];
 
+	// Map named by this player's last line. Kept on the run, not only on the
+	// entity, so resyncClientHud can show it after our own load (and while
+	// gh_stop_all_ghosts leaves the run without an entity) instead of "Unknown".
+	char lastMap[32];
+
 private:
 	bool isStarted;
 

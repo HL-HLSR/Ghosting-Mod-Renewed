@@ -2334,6 +2334,48 @@ void RichText::ClearInlineImages()
 	Repaint();
 }
 
+void RichText::RemoveInlineImagesIf( InlineImageFilter_t pfnShouldRemove )
+{
+	if ( !pfnShouldRemove || m_InlineImages.Count() == 0 )
+		return;
+
+	// One stable compaction pass rather than a Remove() per match: the survivors
+	// keep their order, so FindInlineImage's binary search stays valid, and an
+	// unbounded history costs one walk instead of a memmove per dropped image.
+	const int nCount = m_InlineImages.Count();
+	int nKept = 0;
+	for ( int i = 0; i < nCount; i++ )
+	{
+		if ( pfnShouldRemove( m_InlineImages[i].textureId ) )
+			continue;
+		if ( nKept != i )
+			m_InlineImages[nKept] = m_InlineImages[i];
+		nKept++;
+	}
+
+	if ( nKept == nCount )
+		return;			// nothing matched: no rewrap of the whole history
+
+	m_InlineImages.RemoveMultiple( nKept, nCount - nKept );
+
+	// The repaint gate follows the survivors: the last animated picture may just
+	// have gone, and the fastest remaining cadence may be slower.
+	m_nAnimMinFrameMs = 0;
+	for ( int i = 0; i < m_InlineImages.Count(); i++ )
+	{
+		if ( m_InlineImages[i].frames > 1 && m_InlineImages[i].frameMs > 0 &&
+			 ( m_nAnimMinFrameMs == 0 || m_InlineImages[i].frameMs < m_nAnimMinFrameMs ) )
+			m_nAnimMinFrameMs = m_InlineImages[i].frameMs;
+	}
+
+	// The dropped markers now measure zero and the row height may shrink, so
+	// rewrap exactly as ClearInlineImages does.
+	m_bInlineAggregatesDirty = true;
+	InvalidateLineBreakStream();
+	InvalidateLayout();
+	Repaint();
+}
+
 int RichText::GetInlineImagePixelHeight() const
 {
 	return InlineImageHeight( _font );

@@ -15,8 +15,9 @@ GhostOnlineRun::GhostOnlineRun(const char* name, GhostUtils::GhostData data) {
 	ghostData = data;
 	raceStatus = 0;
 	isRaceRunner = false;
-	Q_strcpy(ghostName, name);//reset the name
+	Q_strncpy(ghostName, name ? name : "", sizeof(ghostName));//reset the name
 	spectating[0] = 0;
+	lastMap[0] = 0;
 	// Имя уходит в HUD как есть. Раньше к нему приклеивался префикс "OL ",
 	// который игроку ничего не говорит, а сравнение с ним приходилось делать
 	// по вхождению подстроки - и это было отдельной ошибкой: строка сначала

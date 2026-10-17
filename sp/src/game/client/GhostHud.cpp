@@ -921,14 +921,24 @@ static ConVar gh_ghost_names_fade_start("gh_ghost_names_fade_start", "250",
 // exactly where it is needed most, on a big display. A font of our own is not
 // additive and is one size wherever it is asked for.
 //
-// vgui hands out CreateFont and nothing that destroys a font, so the handle is
-// made once and only re-pointed at a new glyph set when the size changes -
-// otherwise typing a size into the console would leak a font per keystroke.
+// vgui hands out CreateFont and nothing that destroys a font, so one handle is
+// made per size and kept - otherwise typing a size into the console would leak a
+// font per keystroke. A handle is never re-pointed at a NEW size once it has
+// drawn: vguimatsurface caches rendered glyphs per (HFont, character) until a
+// full font reset, so the letters already on screen kept their old bitmaps,
+// stretched to the new size, next to freshly rendered ones (see GH_GetHudFont).
+// The few sizes anyone tries keep the list tiny.
 //-----------------------------------------------------------------------------
+struct GhGhostNamesFont_t
+{
+	int			nTall;
+	vgui::HFont	hFont;
+	bool		bOk;
+};
+
 static vgui::HFont GhGhostNames_Font( vgui::Panel *pPanel, vgui::HFont fallback )
 {
-	static vgui::HFont s_hFont = vgui::INVALID_FONT;
-	static int s_nBuiltTall = -1;
+	static CUtlVector< GhGhostNamesFont_t > s_Fonts;
 
 	if ( !vgui::surface() || !pPanel )
 		return fallback;
@@ -940,19 +950,34 @@ static vgui::HFont GhGhostNames_Font( vgui::Panel *pPanel, vgui::HFont fallback 
 	if ( nTall < 1 )
 		nTall = 1;
 
-	if ( s_hFont != vgui::INVALID_FONT && s_nBuiltTall == nTall )
-		return s_hFont;
+	int nAt = -1;
+	for ( int i = 0; i < s_Fonts.Count(); i++ )
+	{
+		if ( s_Fonts[i].nTall == nTall )
+		{
+			nAt = i;
+			break;
+		}
+	}
 
-	if ( s_hFont == vgui::INVALID_FONT )
-		s_hFont = vgui::surface()->CreateFont();
+	if ( nAt < 0 )
+	{
+		GhGhostNamesFont_t e;
+		e.nTall = nTall;
+		e.hFont = vgui::surface()->CreateFont();
+		e.bOk = false;
+		nAt = s_Fonts.AddToTail( e );
+	}
 
-	const bool bOk = vgui::surface()->SetFontGlyphSet( s_hFont, "Verdana", nTall, 700, 0, 0,
-		vgui::ISurface::FONTFLAG_ANTIALIAS );
+	GhGhostNamesFont_t &e = s_Fonts[nAt];
+	// Same size only: a new handle, one that failed (it never drew anything), or
+	// one emptied by a resolution change's ResetFontCaches - none of them can
+	// leave a stale glyph behind. A failure retries next frame, as before.
+	if ( !e.bOk || vgui::surface()->GetFontTall( e.hFont ) <= 0 )
+		e.bOk = vgui::surface()->SetFontGlyphSet( e.hFont, "Verdana", e.nTall, 700, 0, 0,
+			vgui::ISurface::FONTFLAG_ANTIALIAS );
 
-	// -1 rather than nTall on failure, so the next frame tries again instead of
-	// handing back a font that was never built.
-	s_nBuiltTall = bOk ? nTall : -1;
-	return bOk ? s_hFont : fallback;
+	return e.bOk ? e.hFont : fallback;
 }
 
 class CHudGhostNames : public CHudElement, public Panel

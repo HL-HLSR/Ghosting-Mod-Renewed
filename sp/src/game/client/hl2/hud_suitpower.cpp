@@ -166,7 +166,7 @@ void CHudSuitPower::Paint()
 	}
 
 	// draw the suit power bar
-	surface()->DrawSetColor( GH_GetHudColor( m_AuxPowerColor ) );
+	surface()->DrawSetColor( GH_GetHudColorKeepWarnings( m_AuxPowerColor ) );
 	int xpos = m_flBarInsetX, ypos = m_flBarInsetY;
 	for (int i = 0; i < enabledChunks; i++)
 	{
@@ -174,7 +174,7 @@ void CHudSuitPower::Paint()
 		xpos += (m_flBarChunkWidth + m_flBarChunkGap);
 	}
 	// draw the exhausted portion of the bar.
-	Color auxDisabled = GH_GetHudColor( m_AuxPowerColor );
+	Color auxDisabled = GH_GetHudColorKeepWarnings( m_AuxPowerColor );
 	surface()->DrawSetColor( Color( auxDisabled[0], auxDisabled[1], auxDisabled[2], m_iAuxPowerDisabledAlpha ) );
 	for (int i = enabledChunks; i < chunkCount; i++)
 	{
@@ -194,7 +194,7 @@ void CHudSuitPower::Paint()
 	if ( GH_ShouldPaintHudLabels() )
 	{
 		surface()->DrawSetTextFont(GH_GetHudFont(m_hTextFont));
-		surface()->DrawSetTextColor(GH_GetHudColor(m_AuxPowerColor));
+		surface()->DrawSetTextColor(GH_GetHudColorKeepWarnings(m_AuxPowerColor));
 		surface()->DrawSetTextPos(text_xpos, text_ypos);
 
 		tempString = g_pVGuiLocalize->Find("#Valve_Hud_AUX_POWER");
@@ -219,7 +219,7 @@ void CHudSuitPower::Paint()
 		// цвет и шрифт от того, кто рисовал последним, и перекраска HUD его не
 		// касалась вовсе.
 		surface()->DrawSetTextFont(GH_GetHudFont(m_hTextFont));
-		surface()->DrawSetTextColor(GH_GetHudColor(m_AuxPowerColor));
+		surface()->DrawSetTextColor(GH_GetHudColorKeepWarnings(m_AuxPowerColor));
 
 		// draw the additional text
 		int ypos = text2_ypos;

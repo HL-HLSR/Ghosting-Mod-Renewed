@@ -2090,10 +2090,12 @@ void CBaseHudChat::GhDropEmoteImages()
 	// Order matters and is the whole point: every panel that could still be
 	// holding a texture id lets go BEFORE the ids are deleted. Both panels, not
 	// just the visible one - the hidden overlay line is fed the same images.
+	// Only the emote images: chat badges are not freed here and stay on their
+	// lines. The predicate must run before the free, while the ids are known.
 	if ( GetChatHistory() )
-		GetChatHistory()->ClearInlineImages();
+		GetChatHistory()->RemoveInlineImagesIf( GhEmotes_IsEmoteTexture );
 	if ( m_ChatLine )
-		m_ChatLine->ClearInlineImages();
+		m_ChatLine->RemoveInlineImagesIf( GhEmotes_IsEmoteTexture );
 
 	GhEmotes_FreeTextures();
 }
@@ -2102,10 +2104,12 @@ void CBaseHudChat::GhDropChannelEmotes()
 {
 	// Same order and the same reason as above: nothing may still be holding a
 	// texture id when it is deleted. Both panels, not just the visible one.
+	// Only the channel's pictures: badges and YouTube emoji are kept by the free
+	// below, so they keep their place in the scrollback too.
 	if ( GetChatHistory() )
-		GetChatHistory()->ClearInlineImages();
+		GetChatHistory()->RemoveInlineImagesIf( GhEmotes_IsChannelTexture );
 	if ( m_ChatLine )
-		m_ChatLine->ClearInlineImages();
+		m_ChatLine->RemoveInlineImagesIf( GhEmotes_IsChannelTexture );
 
 	GhEmotes_FreeChannelTextures();
 }

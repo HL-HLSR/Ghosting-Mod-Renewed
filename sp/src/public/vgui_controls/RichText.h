@@ -130,6 +130,12 @@ public:
 	// nothing may still be pointing at an id that is about to be deleted.
 	void ClearInlineImages();
 
+	// The same, but only for the images whose texture id the filter accepts, so a
+	// caller freeing ONE set of textures (a channel's emotes) does not also erase
+	// pictures it is not freeing (chat badges, YouTube emoji) from the scrollback.
+	typedef bool (*InlineImageFilter_t)( int nTextureId );
+	void RemoveInlineImagesIf( InlineImageFilter_t pfnShouldRemove );
+
 	void ResetAllFades( bool bHold, bool bOnlyExpired = false, float flNewSustain = -1.0f );
 
 	// sets the height of the window so all text is visible.

@@ -14,6 +14,7 @@
 #include "movehelper_server.h"
 #include "iservervehicle.h"
 #include "tier0/vprof.h"
+#include "ghost_keys.h"	// gh: IN_GH_WHEELUP / IN_GH_WHEELDOWN
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -348,6 +349,15 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	// Add and subtract buttons we're forcing on the player
 	ucmd->buttons |= player->m_afButtonForced;
 	ucmd->buttons &= ~player->m_afButtonDisabled;
+
+	// gh: the mouse-wheel latch bits ride in the usercmd only so the ghost key
+	// mask (and the native demo) can show them. They are not buttons: in
+	// m_nButtons / m_afButtonPressed and the move data, stock code reads any
+	// set bit as a pressed key (PlayerDeathThink's "any button" respawn).
+	// Nothing below needs them; the recorder reads m_nGhWheelButtons instead.
+	// prediction.cpp strips them the same way, so prediction keeps matching.
+	player->m_nGhWheelButtons = ucmd->buttons & ( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
+	ucmd->buttons &= ~( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
 
 	if ( player->m_bGamePaused )
 	{

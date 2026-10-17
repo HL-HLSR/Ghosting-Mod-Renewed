@@ -478,7 +478,8 @@ int GhKeys_WheelBits()
 // Those are the only record of the runner's buttons a native demo carries -
 // m_nButtons is not networked - so the panel reads them and never this
 // machine's keyboard, which during playback belongs to the viewer, not the
-// runner. The sequence number is handed over by CInput::DecodeUserCmdFromBuffer.
+// runner. The sequence number is handed over by CHLClient::DecodeUserCmdFromBuffer
+// (cdll_client_int.cpp), right after CInput decodes the command.
 static int s_nGhDemoUserCmd = -1;
 
 void GhKeys_NoteDemoUserCmd( int nSequenceNumber )
