@@ -14,10 +14,13 @@
 #include "iclientmode.h"
 #include "engine/IEngineSound.h"
 #include "gh_chatsource.h"
-#include "gh_emotes.h"		// GhBadges_Have: picture or coloured letter
 #include <vgui/ILocalize.h>
 
 
+// Same name and flags it had in the emote module, so a value already in
+// config.cfg keeps applying.
+static ConVar gh_chat_badges( "gh_chat_badges", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Draw the Twitch role letter before the nick ([B] broadcaster, [A] staff, [M] moderator, [V] VIP, [P] partner, [S] subscriber). 0 = no badge at all." );
 
 DECLARE_HUDELEMENT( CHudChat );
 
@@ -87,9 +90,9 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		r = 255; g = 220; b = 70;
 	}
 
-	// Откуда строка: 0 - эта игра, 1 - Twitch, 2 - YouTube. Байт добавлен
-	// последним, поэтому сборка без него просто переполнит чтение, и источник
-	// останется локальным - ровно прежнее поведение.
+	// Откуда строка: 0 - эта игра, 1 - Twitch. Байт добавлен последним, поэтому
+	// сборка без него просто переполнит чтение, и источник останется локальным -
+	// ровно прежнее поведение.
 	int nSource = GH_CHAT_SOURCE_LOCAL;
 	if ( !msg.IsOverflowed() )
 	{
@@ -97,9 +100,9 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		if ( !msg.IsOverflowed() )
 			nSource = nRead;
 	}
-	// Only the three wire values. GH_CHAT_SOURCE_SYSTEM is decided here, on the
+	// Only the two wire values. GH_CHAT_SOURCE_SYSTEM is decided here, on the
 	// client, and a relayed byte must not claim it.
-	if ( nSource < GH_CHAT_SOURCE_LOCAL || nSource > GH_CHAT_SOURCE_YOUTUBE )
+	if ( nSource < GH_CHAT_SOURCE_LOCAL || nSource > GH_CHAT_SOURCE_TWITCH )
 		nSource = GH_CHAT_SOURCE_LOCAL;
 
 	// Роль говорящего, тем же способом и следом за источником: сборка без неё
@@ -122,13 +125,8 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 			bFirstMsg = ( nRead != 0 );
 	}
 
-	// Пришедший по сети байт становится индексом в массиве значков, поэтому он
-	// проверяется здесь, а не там: до этой правки он попадал только в switch и
-	// мусор в нём был безвреден.
-	// Именно TWITCH_LAST, а не LAST: этот байт приходит по сети от server.dll, и
-	// игровой сервер не имеет права заявлять роль YouTube. Написано именем, а не
-	// SUBSCRIBER, чтобы следующая площадка не наступила на то же самое - на этом
-	// уже потерян день.
+	// Пришедший по сети байт проверяется здесь, сразу на входе: дальше по нему
+	// выбирается буква значка.
 	if ( nBadge < GH_CHAT_BADGE_NONE || nBadge > GH_CHAT_BADGE_TWITCH_LAST )
 		nBadge = GH_CHAT_BADGE_NONE;
 
@@ -136,10 +134,9 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 	// имени: StripControlChars ниже вырезал бы его вместе с любой другой
 	// управляющей последовательностью.
 	// Рисовать ли маркер - решается ЗДЕСЬ. Источник строки при этом остаётся
-	// собой: по нему выбирается звук (gh_chat_sound против
-	// gh_chat_sound_stream) и словарь эмоутов. Раньше выключенный маркер
-	// приезжал с сервера как «строка из игры», и вместе с меткой пропадала
-	// тишина: gh_chat_sound_stream 0 переставал глушить Twitch.
+	// собой: по нему выбирается звук (gh_chat_sound против gh_chat_sound_stream).
+	// Раньше выключенный маркер приезжал с сервера как «строка из игры», и вместе
+	// с меткой пропадала тишина: gh_chat_sound_stream 0 переставал глушить Twitch.
 	// Конвар живёт в server.dll, читается по ссылке - нет его, значит показываем.
 	static ConVarRef s_ChatPrefix( "gh_chat_prefix" );
 	const bool bMark = !s_ChatPrefix.IsValid() || s_ChatPrefix.GetBool();
@@ -147,8 +144,6 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 	char szMark[48] = "";
 	if ( bMark && nSource == GH_CHAT_SOURCE_TWITCH )
 		Q_snprintf( szMark, sizeof( szMark ), "%c%s[T] ", COLOR_HEXCODE, GH_CHAT_HEX_TWITCH );
-	else if ( bMark && nSource == GH_CHAT_SOURCE_YOUTUBE )
-		Q_snprintf( szMark, sizeof( szMark ), "%c%s[Y] ", COLOR_HEXCODE, GH_CHAT_HEX_YOUTUBE );
 
 	// Defense in depth: never trust the relayed name/text to be free of color
 	// codes or escapes, even though the server sanitizes too.
@@ -162,8 +157,6 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		// двоеточия, к которым его можно было бы привязать.
 		if ( !szText[0] )
 			return;
-		// The nick is inside the text with no ": " after it, so the emote pass
-		// would read it as words - a player called KEKW would join as a picture.
 		SetLineSource( GH_CHAT_SOURCE_SYSTEM );
 		ChatPrintf( 0, CHAT_FILTER_NONE, "%s%c%s", szMark, COLOR_PLAYERNAME, szText );
 		return;
@@ -172,24 +165,15 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 	if ( !szName[0] || !szText[0] )
 		return;
 
-	// Картинка или буква - решается ОДИН раз и здесь, пока ответ ещё дёшев и
-	// синхронен. Позже нельзя: строка может пролежать в очереди ожидания до двух
-	// секунд, и решение, принятое при отрисовке, разошлось бы с тем, под что
-	// строка уже сверстана. Отсюда же следует, что переключение gh_chat_badges
-	// внутри этого окна стоит ровно одного значка - буквы для него уже не будет.
-	// gh_chat_badges 0 означает «значка нет вовсе», а не «вместо картинки
-	// буква»: буква - это запасной вид для картинки, которая ещё не пришла, а не
-	// способ попросить убрать значок. Раньше такого способа не было: значки
-	// снимались только вместе с маркером источника через gh_chat_prefix.
-	if ( !GhBadges_Enabled() )
+	// gh_chat_badges 0 означает «значка нет вовсе». Отдельно от gh_chat_prefix:
+	// маркер площадки и роль человека - разные вещи.
+	if ( !gh_chat_badges.GetBool() )
 		nBadge = GH_CHAT_BADGE_NONE;
 
-	const bool bBadgePicture = ( nBadge != GH_CHAT_BADGE_NONE && GhBadges_Have( nBadge ) );
-
-	if ( nBadge != GH_CHAT_BADGE_NONE && !bBadgePicture )
+	if ( nBadge != GH_CHAT_BADGE_NONE )
 	{
-		// Запасной вид: буква в настоящем цвете значка. Для staff цвет наш -
-		// у него он почти чёрный и в чате был бы дырой.
+		// Буква в настоящем цвете значка. Для staff цвет наш - у него он почти
+		// чёрный и в чате был бы дырой.
 		const char *pszBadgeHex = NULL;
 		const char *pszBadgeText = NULL;
 		switch ( nBadge )
@@ -220,13 +204,7 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		Q_strncat( szMark, szFirst, sizeof( szMark ), COPY_ALL_CHARACTERS );
 	}
 
-	// Взводится всегда, включая ноль: строки переиспользуются, и без этого
-	// следующая унаследовала бы чужой значок.
-	SetLineBadge( bBadgePicture ? nBadge : GH_CHAT_BADGE_NONE );
-
-	// Какой словарь эмоутов действует на этой строке. Локальная игровая строка
-	// и строка из Twitch пользуются одним и тем же набором канала - это и было
-	// смыслом общего пака; строки YouTube сюда не попадают вовсе.
+	// По источнику выбирается звук: gh_chat_sound или gh_chat_sound_stream.
 	SetLineSource( nSource );
 
 	// Only a line from this game can be the host: the nick is reserved on the
@@ -236,8 +214,8 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		// Host/broadcast messages: red "SERVER" so they're unmistakably the server,
 		// not a player. (The nickname "SERVER" is reserved server-side.)
 		SetCustomColor( g_ColorRed );
-		// gh: the notification sound is armed rather than played, so it lands
-		// with the line even when the line is held for its emotes.
+		// gh: the notification sound is armed rather than played, so ChatPrintf
+		// picks the switch by source and only rings for a line it prints.
 		SetLineSound( true );
 		ChatPrintf( 0, CHAT_FILTER_NONE, "%s%c%s%c: %s", szMark, COLOR_CUSTOM, szName, COLOR_NORMAL, szText );
 	}
@@ -247,8 +225,8 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		// человек одинаково жёлтые ники не сопоставлялись с тем, кто где
 		// бежит, а цвет призрака игрок и так уже выбрал для себя сам.
 		SetCustomColor( Color( r, g, b, 255 ) );
-		// gh: the notification sound is armed rather than played, so it lands
-		// with the line even when the line is held for its emotes.
+		// gh: the notification sound is armed rather than played, so ChatPrintf
+		// picks the switch by source and only rings for a line it prints.
 		SetLineSound( true );
 		ChatPrintf( 0, CHAT_FILTER_NONE, "%s%c%s%c: %s", szMark, COLOR_CUSTOM, szName, COLOR_NORMAL, szText );
 	}

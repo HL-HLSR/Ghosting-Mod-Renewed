@@ -1,9 +1,9 @@
 //=============================================================================
 // gh_chatsource - where a chat line came from.
 //
-// server.dll owns the Twitch socket and the launcher bridge, client.dll draws
-// the chat, so the two have to agree on one number. It travels as the last byte
-// of the GhostChat user message.
+// server.dll owns the Twitch socket, client.dll draws the chat, so the two have
+// to agree on one number. It travels in the GhostChat user message, after the
+// colour bytes.
 //
 // It is a field rather than text baked into the name for a concrete reason: the
 // client runs StripControlChars over every relayed name, so a colour code
@@ -20,42 +20,29 @@ enum
 {
 	GH_CHAT_SOURCE_LOCAL	= 0,	// this game - no marker at all
 	GH_CHAT_SOURCE_TWITCH	= 1,	// purple [T]
-	GH_CHAT_SOURCE_YOUTUBE	= 2,	// red [Y]
+	// 2 was YouTube, unused
 	// Client-only, never on the wire (hud_chat.cpp clamps the wire byte to the
-	// three above): join/leave/kick lines. Their nick sits inside the text with
-	// no ": " after it, so they skip the emote pass entirely.
+	// two above): join/leave/kick lines.
 	GH_CHAT_SOURCE_SYSTEM	= 3,
 };
 
-// Brand colours, as six hex digits for COLOR_HEXCODE. Twitch's own purple and
-// YouTube's own red, so the marker reads as the platform at a glance.
+// Brand colour, as six hex digits for COLOR_HEXCODE. Twitch's own purple, so
+// the marker reads as the platform at a glance.
 #define GH_CHAT_HEX_TWITCH	"9146FF"
-#define GH_CHAT_HEX_YOUTUBE	"FF0000"
 
 //-----------------------------------------------------------------------------
 // Who is speaking, when the platform says so.
 //
 // Twitch sends the roles in the "badges" IRC tag with every message, free and
-// without asking. The pictures are the part that had to be solved separately:
-// badges.twitch.tv no longer resolves, and the endpoint that replaced it is
-// Helix, which wants a registered application, a Client-ID and a token. The
-// artwork itself, though, sits on a public CDN with no auth at all - so it was
-// downloaded once and now ships inside the launcher, which pushes all five
-// pictures over the pipe at handshake.
-//
-// The normal case is therefore the real badge. The coloured letter below is the
-// fallback, and it is reachable in ordinary use: no launcher at all, badges
-// switched off with gh_chat_badges 0, an older launcher that sends nothing, or
-// simply the first line arriving before the pictures have landed.
+// without asking. The chat shows the role as a coloured letter in front of the
+// nick; gh_chat_badges 0 switches it off.
 //
 // One badge per line, the highest one. Twitch stacks them; a chat line in a
 // 500px panel does not have the room, and the rank is what the reader is
 // actually looking for.
 //-----------------------------------------------------------------------------
-// Ranked highest first. The value is BOTH a wire byte and an array index, and
-// those two need different bounds - see GH_CHAT_BADGE_TWITCH_LAST and
-// GH_CHAT_BADGE_LAST below. A new platform appends after LAST and updates LAST;
-// nothing may be bounded by the name of whatever happens to be last today.
+// Ranked highest first. The value is a wire byte, clamped on arrival to
+// GH_CHAT_BADGE_TWITCH_LAST.
 enum
 {
 	GH_CHAT_BADGE_NONE			= 0,
@@ -70,30 +57,10 @@ enum
 	// their relationship to this one channel.
 	GH_CHAT_BADGE_PARTNER		= 5,
 	GH_CHAT_BADGE_SUBSCRIBER	= 6,
-
-	// YouTube. Separate values rather than shared ones: the artwork is different
-	// and the two platforms rank their roles differently.
-	GH_CHAT_BADGE_YT_OWNER		= 7,
-	GH_CHAT_BADGE_YT_MODERATOR	= 8,
-	GH_CHAT_BADGE_YT_VERIFIED	= 9,
-	GH_CHAT_BADGE_YT_MEMBER		= 10,
 };
 
-// Two different bounds, and the difference matters.
-//
-// TWITCH_LAST is the WIRE clamp: that byte arrives over the network from
-// server.dll, and a game server has no business asserting a YouTube role.
-// LAST is the ARRAY bound, because the registry holds both platforms.
+// The wire clamp: that byte arrives over the network from server.dll.
 #define GH_CHAT_BADGE_TWITCH_LAST	GH_CHAT_BADGE_SUBSCRIBER
-#define GH_CHAT_BADGE_LAST			GH_CHAT_BADGE_YT_MEMBER
-
-// How many badges one line may draw.
-//
-// Two, because on YouTube a person can hold two things worth showing at once: a
-// rank (owner or moderator - never both) and a standing (verified, or a channel
-// membership). Twitch stacks far more than two, but a chat line 300px wide has
-// nowhere to put them and the rank is what the reader is looking for.
-#define GH_CHAT_LINE_BADGES_MAX 2
 
 // Twitch's own badge colours, except for staff: that badge is near-black
 // (#200F33) and would be a hole in the chat, so it gets a readable amber of our
