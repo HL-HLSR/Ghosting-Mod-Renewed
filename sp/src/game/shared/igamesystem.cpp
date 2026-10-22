@@ -16,6 +16,7 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "gh_load_profile.h"
 #include "tier0/memdbgon.h"
 
 // Pointer to a member method of IGameSystem
@@ -348,10 +349,18 @@ void IGameSystem::PreClientUpdateAllSystems()
 //-----------------------------------------------------------------------------
 // Invokes a method on all installed game systems in proper order
 //-----------------------------------------------------------------------------
+// gh_load_profile: name the game systems that make a load or frame slow.
+static void GhTimeGameSystem( const char *name, const char *method, double start, float minMs )
+{
+	const double now = Plat_FloatTime();
+	const float ms = (float)( ( now - start ) * 1000.0 );
+	if ( ms >= minMs )
+		Msg( "[GH load] %.4f game system %s %s took %.2f ms\n", now, name ? name : "?", method ? method : "", ms );
+}
+
 void InvokeMethod( GameSystemFunc_t f, char const *timed /*=0*/ )
 {
-	NOTE_UNUSED( timed );
-
+	const bool bProfile = GhLoadProfileOn();
 	int i;
 	int c = s_GameSystems.Count();
 	for ( i = 0; i < c ; ++i )
@@ -360,7 +369,9 @@ void InvokeMethod( GameSystemFunc_t f, char const *timed /*=0*/ )
 
 		MDLCACHE_CRITICAL_SECTION();
 
+		const double start = bProfile ? Plat_FloatTime() : 0.0;
 		(sys->*f)();
+		if ( bProfile ) GhTimeGameSystem( sys->Name(), timed, start, 1.0f );
 	}
 }
 
@@ -369,15 +380,16 @@ void InvokeMethod( GameSystemFunc_t f, char const *timed /*=0*/ )
 //-----------------------------------------------------------------------------
 void InvokePerFrameMethod( PerFrameGameSystemFunc_t f, char const *timed /*=0*/ )
 {
-	NOTE_UNUSED( timed );
-
+	const bool bProfile = GhLoadProfileOn();
 	int i;
 	int c = s_GameSystemsPerFrame.Count();
 	for ( i = 0; i < c ; ++i )
 	{
 		IGameSystemPerFrame *sys  = s_GameSystemsPerFrame[i];
 		MDLCACHE_CRITICAL_SECTION();
+		const double start = bProfile ? Plat_FloatTime() : 0.0;
 		(sys->*f)();
+		if ( bProfile ) GhTimeGameSystem( sys->Name(), timed ? timed : "(per frame)", start, 2.0f );
 	}
 }
 
@@ -388,11 +400,14 @@ void InvokeMethodReverseOrder( GameSystemFunc_t f )
 {
 	int i;
 	int c = s_GameSystems.Count();
+	const bool bProfile = GhLoadProfileOn();
 	for ( i = c; --i >= 0; )
 	{
 		IGameSystem *sys = s_GameSystems[i];
 		MDLCACHE_CRITICAL_SECTION();
+		const double start = bProfile ? Plat_FloatTime() : 0.0;
 		(sys->*f)();
+		if ( bProfile ) GhTimeGameSystem( sys->Name(), "(shutdown)", start, 1.0f );
 	}
 }
 
