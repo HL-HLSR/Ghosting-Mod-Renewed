@@ -24,22 +24,18 @@ bool TrueHL1_Active()
 
 #ifdef GAME_DLL
 
-static bool s_bRestoringFlag = false;
-
-// _gh_truehl1 only mirrors the launch flag. If anything sets it (console,
-// config, server replication) it goes straight back.
+// _gh_truehl1 only mirrors the launch flag and must always read exactly "1" or
+// "0". If anything sets it (console, config, server replication) it goes
+// straight back. The comparison is on the string: "0.5", "1.9" and "1abc" parse
+// to the same int as the flag but are not the value we publish. The restoring
+// SetValue re-enters this callback, finds the string equal and returns.
 static void TrueHL1_FlagChanged( IConVar *var, const char *pOldValue, float flOldValue )
 {
-	if ( s_bRestoringFlag )
+	const char *pszWant = TrueHL1_Active() ? "1" : "0";
+	if ( !Q_strcmp( ConVarRef( var ).GetString(), pszWant ) )
 		return;
 
-	const int iWant = TrueHL1_Active() ? 1 : 0;
-	if ( ConVarRef( var ).GetInt() == iWant )
-		return;
-
-	s_bRestoringFlag = true;
-	var->SetValue( iWant );
-	s_bRestoringFlag = false;
+	var->SetValue( pszWant );	// the string overload: SetValue( int ) returns early when the int value already matches
 }
 
 // Only server.dll carries the callback: when the engine links the two copies it
@@ -58,7 +54,7 @@ static const FnChangeCallback_t s_pfnFlagChanged = NULL;
 // links same-named cvars of two DLLs when both are FCVAR_REPLICATED (otherwise
 // the second copy stays unlinked). The default is the flag itself, so the value
 // is right from registration on.
-static ConVar _gh_truehl1( "_gh_truehl1", TrueHL1_Active() ? "1" : "0",
+static ConVar s_cvTrueHL1( "_gh_truehl1", TrueHL1_Active() ? "1" : "0",
 	FCVAR_REPLICATED | FCVAR_HIDDEN | FCVAR_DONTRECORD,
 	"Mirrors the -truehl1 launch parameter (read-only; for run and demo evidence).",
 	s_pfnFlagChanged );
