@@ -608,6 +608,11 @@ void CHL2_Player::PreThink(void)
 		CheckSuitZoom();
 
 		WaterMove();	
+
+		// -truehl1: no HL1 fall speed from before the vehicle survives it (entered mid-air, the
+		// first landing after leaving it would hurt at that old speed).
+		if ( TrueHL1_Active() )
+			m_flTrueHL1FallVelocity = 0.0f;
 		return;
 	}
 

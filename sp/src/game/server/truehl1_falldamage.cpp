@@ -85,7 +85,12 @@ void TrueHL1_PostThink( CHL2_Player *pPlayer )
 					pPlayer->SetAbsVelocity( vecVelocity );
 
 					// HL1 takes the pitch kick of the damage off again (the roll of the landing,
-					// from pm_shared, stays).
+					// from pm_shared, stays). The velocity half is needed too: the movement folds
+					// m_vecPunchAngleVel into the angle and clears it, but only within its own
+					// tick, and CBasePlayer::PostThink's ItemPostFrame runs after that and before
+					// this, so a weapon's ViewPunch of this tick waits there for the next tick's
+					// fold. HL1's pev->punchangle.x = 0 here takes such a kick off as well (HL1's
+					// PostThink fires the weapons first too).
 					pPlayer->m_Local.m_vecPunchAngle.SetX( 0 );
 					pPlayer->m_Local.m_vecPunchAngleVel.SetX( 0 );
 				}
