@@ -1,6 +1,7 @@
 #pragma once
 
 #include "in_buttons.h"
+#include "truehl1/truehl1.h"	// IN_TH1_DUCKTAP
 
 // Ghost key state.
 //
@@ -62,6 +63,7 @@ enum GhostKeyBit_t
 // there is to see.
 #define IN_GH_WHEELUP	(1 << 26)
 #define IN_GH_WHEELDOWN	(1 << 27)
+// 28 and 29 are -truehl1's cl_autojump / +ducktap intent bits (IN_TH1_*, truehl1/truehl1.h).
 
 #ifdef GAME_DLL
 // A slot1..slot8 command just arrived from the client. Latched briefly, because
@@ -91,5 +93,8 @@ inline unsigned int GhostKeys_FromButtons( int nButtons )
 	if ( nButtons & IN_WALK )			k |= GHOST_KEY_WALK;
 	if ( nButtons & IN_GH_WHEELUP )		k |= GHOST_KEY_WHEELUP;
 	if ( nButtons & IN_GH_WHEELDOWN )	k |= GHOST_KEY_WHEELDOWN;
+	// -truehl1: +ducktap held (the client's live keys and a demo's commands carry it as an
+	// intent bit; the server turns it into IN_DUCK before m_nButtons)
+	if ( nButtons & IN_TH1_DUCKTAP )	k |= GHOST_KEY_DUCK;
 	return k;
 }

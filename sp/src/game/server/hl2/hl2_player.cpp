@@ -1207,6 +1207,11 @@ void CHL2_Player::InitSprinting( void )
 //-----------------------------------------------------------------------------
 bool CHL2_Player::CanSprint()
 {
+	// -truehl1: HL1 has no sprint (+speed is HL1's walk key, applied by the client) and so no
+	// sprint drain on the suit power. The other suit devices (breather, legacy flashlight) stay.
+	if ( TrueHL1_Active() )
+		return false;
+
 	return ( m_bSprintEnabled &&										// Only if sprint is enabled 
 			!IsWalking() &&												// Not if we're walking
 			!( m_Local.m_bDucked && !m_Local.m_bDucking ) &&			// Nor if we're ducking
@@ -1234,6 +1239,10 @@ void CHL2_Player::StartAutoSprint()
 //-----------------------------------------------------------------------------
 void CHL2_Player::StartSprinting( void )
 {
+	// -truehl1: no HL2 sprint (see CanSprint); this also covers the sticky-sprint path.
+	if ( TrueHL1_Active() )
+		return;
+
 	if( m_HL2Local.m_flSuitPower < 10 )
 	{
 		// Don't sprint unless there's a reasonable
@@ -1303,6 +1312,28 @@ void CHL2_Player::EnableSprint( bool bEnable )
 	m_bSprintEnabled = bEnable;
 }
 
+
+//-----------------------------------------------------------------------------
+// -truehl1 dev print (lab tests): the suit power and the speed state, so a test can show
+// that -truehl1 sprints nothing and that HL2 sprint still drains the suit without the flag.
+// Prints only; cheat-protected like gh_truehl1_trace.
+//-----------------------------------------------------------------------------
+CON_COMMAND_F( gh_truehl1_suit, "Dev: prints the player's suit power, active suit devices, sprint/walk state and max speed.", FCVAR_CHEAT )
+{
+	CBasePlayer *pBase = UTIL_GetCommandClient();
+	if ( !pBase )
+		pBase = UTIL_GetLocalPlayer();
+	CHL2_Player *pPlayer = dynamic_cast< CHL2_Player * >( pBase );
+	if ( !pPlayer )
+		return;
+	Msg( "[TH1S] suit=%.3f sprintdev=%d flashdev=%d breathdev=%d sprinting=%d walking=%d maxspeed=%.1f suitequipped=%d\n",
+		 pPlayer->SuitPower_GetCurrentPercentage(),
+		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceSprint ) ? 1 : 0,
+		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceFlashlight ) ? 1 : 0,
+		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceBreather ) ? 1 : 0,
+		 pPlayer->IsSprinting() ? 1 : 0, pPlayer->IsWalking() ? 1 : 0,
+		 pPlayer->MaxSpeed(), pPlayer->IsSuitEquipped() ? 1 : 0 );
+}
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------

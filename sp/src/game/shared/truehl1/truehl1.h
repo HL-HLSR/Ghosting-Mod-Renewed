@@ -20,6 +20,18 @@ bool TrueHL1_Active();
 // so .run files and demos (tracked cvars, GHRD watched cvars) show which
 // physics a run used.
 
+// OpenAG's cl_autojump and +ducktap (spec section 8). The client cannot apply them itself:
+// it builds a command from the last snapshot, and below the 100 tick (several ticks per
+// frame) that state is a tick old, so jumps and ducktaps would land a tick late. It sends
+// the intent instead, in two spare usercmd button bits (the engine's IN_ flags end at
+// IN_ATTACK3 = 1 << 25; the mod's mouse-wheel latch uses 26 and 27, ghost_keys.h), and
+// RunCommand (server, and client prediction) turns them into HL1 jump / duck buttons on
+// the player's exact state at the start of the command: TrueHL1_ApplyInputRules in
+// truehl1_movement.h. The bits never reach m_nButtons; the native demo keeps them.
+#define IN_TH1_AUTOJUMP		( 1 << 28 )	// cl_autojump is on (set in every command while it is)
+#define IN_TH1_DUCKTAP		( 1 << 29 )	// +ducktap is held
+#define IN_TH1_INTENT_MASK	( IN_TH1_AUTOJUMP | IN_TH1_DUCKTAP )
+
 // HL1 values (pm_shared.c / the HL1 client). Gathered here so the movement
 // adapter, fall damage, camera and input code share one set of numbers.
 namespace TrueHL1
