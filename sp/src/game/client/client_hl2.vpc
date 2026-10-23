@@ -94,6 +94,46 @@ $Project "Client (HL2)"
 			$File	"$SRCDIR\game\shared\hl2\hl_gamemovement.h"
 			$File	"$SRCDIR\game\shared\truehl1\truehl1.cpp"
 			$File	"$SRCDIR\game\shared\truehl1\truehl1.h"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1_movement.cpp"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1_movement.h"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1_pmglue.h"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1_pmglue.c"
+			{
+				$Configuration
+				{
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+						$CompileAs						"Compile as C Code (/TC)"
+					}
+				}
+			}
+			$File	"$SRCDIR\game\shared\truehl1\hl1sdk\pm_shared.c"
+			{
+				$Configuration
+				{
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+						$CompileAs						"Compile as C Code (/TC)"
+						$WarningLevel					"Level 3 (/W3)"
+						$TreatWarningsAsErrors			"No (/WX-)"
+					}
+				}
+			}
+			$File	"$SRCDIR\game\shared\truehl1\hl1sdk\pm_math.c"
+			{
+				$Configuration
+				{
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+						$CompileAs						"Compile as C Code (/TC)"
+						$WarningLevel					"Level 3 (/W3)"
+						$TreatWarningsAsErrors			"No (/WX-)"
+					}
+				}
+			}
 			$File	"hl2\hl_in_main.cpp"
 			$File	"hl2\hl_prediction.cpp"
 			$File	"hl2\hud_ammo.cpp"
