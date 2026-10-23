@@ -42,6 +42,7 @@
 #include "fx.h"
 #include "dt_utlvector_recv.h"
 #include "cam_thirdperson.h"
+#include "truehl1/truehl1.h"	// -truehl1: HL1 hull centre for the camera (truehl1_view.cpp)
 #if defined( REPLAY_ENABLED )
 #include "replay/replaycamera.h"
 #include "replay/ireplaysystem.h"
@@ -402,9 +403,23 @@ LINK_ENTITY_TO_CLASS( player, C_BasePlayer );
 // -------------------------------------------------------------------------------- //
 // Functions.
 // -------------------------------------------------------------------------------- //
-C_BasePlayer::C_BasePlayer() : m_iv_vecViewOffset( "C_BasePlayer::m_iv_vecViewOffset" )
+C_BasePlayer::C_BasePlayer() : m_iv_vecViewOffset( "C_BasePlayer::m_iv_vecViewOffset" ),
+	m_iv_flTrueHL1HullOffset( "C_BasePlayer::m_iv_flTrueHL1HullOffset" )
 {
-	AddVar( &m_vecViewOffset, &m_iv_vecViewOffset, LATCH_SIMULATION_VAR );
+	// -truehl1: linear. HL1 moves the view offset in one tick (a ground unduck 30 -> 64, an air
+	// duck 64 -> 30), and Source's Hermite curve through such a jump overshoots it (to 68.7 on an
+	// unduck, then back): the eye would bounce where HL1's does not.
+	AddVar( &m_vecViewOffset, &m_iv_vecViewOffset, LATCH_SIMULATION_VAR | ( TrueHL1_Active() ? INTERPOLATE_LINEAR_ONLY : 0 ) );
+
+	// -truehl1: HL1's hull centre above the feet, latched with the origin (PostDataUpdate) and
+	// interpolated over the same ticks, so the camera's feet + offset never mixes two snapshots.
+	// Linear too: a Hermite curve through 36 -> 18 undershoots below 18 and comes back up, which
+	// the stair-step smoothing would take for a step up.
+	m_flTrueHL1HullOffset = 0.0f;
+	if ( TrueHL1_Active() )
+	{
+		AddVar( &m_flTrueHL1HullOffset, &m_iv_flTrueHL1HullOffset, LATCH_SIMULATION_VAR | INTERPOLATE_LINEAR_ONLY );
+	}
 	
 #ifdef _DEBUG																
 	m_vecLadderNormal.Init();
@@ -826,6 +841,13 @@ void C_BasePlayer::PostDataUpdate( DataUpdateType_t updateType )
 			Vector newVelo = (GetNetworkOrigin() - GetOldOrigin()  ) / flTimeDelta;
 			SetAbsVelocity( newVelo);
 		}
+	}
+
+	// -truehl1: from the flags of this snapshot, before BaseClass latches the interpolation
+	// histories (with the origin it belongs to). HL1's hull centre: feet + 36 / + 18 ducked.
+	if ( TrueHL1_Active() )
+	{
+		m_flTrueHL1HullOffset = ( GetFlags() & FL_DUCKING ) ? 18.0f : 36.0f;
 	}
 
 	BaseClass::PostDataUpdate( updateType );

@@ -21,6 +21,8 @@
 	#include "c_world.h"
 	#include "view.h"
 	#include "client_virtualreality.h"
+	#include "truehl1/truehl1.h"
+	#include "truehl1_view.h"	// -truehl1: HL1 camera (CalcPlayerView)
 	#define CRecipientFilter C_RecipientFilter
 	#include "sourcevr/isourcevirtualreality.h"
 
@@ -1605,16 +1607,36 @@ void CBasePlayer::CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& f
 #endif
 
 #if defined( CLIENT_DLL )
-	if ( !prediction->InPrediction() )
-#endif
+	// -truehl1: HL1's camera (truehl1_view.cpp: V_CalcBob, V_CalcViewRoll, HL1's stair-step
+	// smoothing) instead of Source's stair smoothing and view roll (sv_rollangle 0 in HL2). The
+	// punch below is HL1's already (linear decay, kept by the movement) and is added once.
+	const bool bTrueHL1View = TrueHL1_Active();
+	if ( bTrueHL1View )
+	{
+		if ( !prediction->InPrediction() )
+		{
+			TrueHL1_ApplyView( this, eyeOrigin, eyeAngles );
+		}
+	}
+	else if ( !prediction->InPrediction() )
 	{
 		SmoothViewOnStairs( eyeOrigin );
 	}
+#else
+	{
+		SmoothViewOnStairs( eyeOrigin );
+	}
+#endif
 
 	// Snack off the origin before bob + water offset are applied
 	Vector vecBaseEyePosition = eyeOrigin;
 
-	CalcViewRoll( eyeAngles );
+#if defined( CLIENT_DLL )
+	if ( !bTrueHL1View )
+#endif
+	{
+		CalcViewRoll( eyeAngles );
+	}
 
 	// Apply punch angle
 	VectorAdd( eyeAngles, m_Local.m_vecPunchAngle, eyeAngles );
@@ -1634,6 +1656,11 @@ void CBasePlayer::CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& f
 	GetPredictionErrorSmoothingVector( vSmoothOffset );
 	eyeOrigin += vSmoothOffset;
 	m_flObserverChaseDistance = 0.0;
+
+	if ( bTrueHL1View )
+	{
+		TrueHL1_DebugView( this, eyeOrigin, eyeAngles );	// gh_truehl1_viewdebug
+	}
 #endif
 
 	// calc current FOV

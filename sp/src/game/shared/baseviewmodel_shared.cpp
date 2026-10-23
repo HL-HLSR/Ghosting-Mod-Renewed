@@ -415,6 +415,8 @@ void CBaseViewModel::SendViewModelMatchingSequence( int sequence )
 
 #if defined( CLIENT_DLL )
 #include "ivieweffects.h"
+#include "truehl1/truehl1.h"
+#include "truehl1_view.h"	// -truehl1: HL1 gun placement (CalcViewModelView)
 #endif
 
 void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
@@ -426,6 +428,19 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 	Vector vmorigin = eyePosition;
 
 	CBaseCombatWeapon *pWeapon = m_hWeapon.Get();
+	if ( TrueHL1_Active() )
+	{
+		// -truehl1: HL1's gun (truehl1_view.cpp, V_CalcNormalRefdef): the camera's bob on the
+		// gun with HL1's tilts, instead of the weapon's HL2 bob (AddViewmodelBob) and the HL2
+		// view-model lag / pitch slide (CalcViewModelLag); HL1 has neither.
+		if ( !prediction->InPrediction() )
+		{
+			TrueHL1_ApplyViewModel( vmorigin, vmangles );
+		}
+	}
+	else
+	{
+	// Without -truehl1, as before:
 	//Allow weapon lagging
 	if ( pWeapon != NULL )
 	{
@@ -447,12 +462,17 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 	// Add lag
 	CalcViewModelLag( vmorigin, vmangles, vmangoriginal );
 #endif
+	}
+
+	TrueHL1_DebugViewModel( this, eyePosition, eyeAngles, vmorigin, vmangles );	// gh_truehl1_viewdebug
 
 #if defined( CLIENT_DLL )
 	if ( !prediction->InPrediction() )
 	{
 		// Let the viewmodel shake at about 10% of the amplitude of the player's view
-		vieweffects->ApplyShake( vmorigin, vmangles, 0.1 );	
+		// -truehl1: HL1 gives the gun 0.9 of the camera's shake (V_ApplyShake( view->origin,
+		// view->angles, 0.9 )); the eye it starts from here already has all of it.
+		vieweffects->ApplyShake( vmorigin, vmangles, TrueHL1_Active() ? -0.1f : 0.1 );
 	}
 #endif
 
