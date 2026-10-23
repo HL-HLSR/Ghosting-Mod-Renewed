@@ -39,6 +39,7 @@
 #include "truehl1/truehl1.h"
 #include "c_baseplayer.h"
 #include "baseviewmodel_shared.h"
+#include "igamesystem.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -62,6 +63,11 @@ static bool		s_bViewSmoothing;
 // V_CalcBob's bob time (static double bobtime there), here for the dev print.
 static double	bobtime;
 
+// Level inits seen (CTrueHL1ViewSystem at the end). HL1 keeps the state of V_CalcBob and of the
+// stair-step smoothing in statics for the whole process; here both start over on a new level or a
+// load, where the player's position and the game time jump.
+static int		s_nViewLevel;
+
 //-----------------------------------------------------------------------------
 // HL1 SDK cl_dll/view.cpp V_CalcBob.
 // pparams->time = time, pparams->frametime = gpGlobals->frametime, pparams->simvel =
@@ -76,6 +82,15 @@ float TrueHL1_CalcBob( float time, const Vector &velocity )
 	float	cycle;
 	static float	lasttime;
 	Vector	vel;
+
+	static int		level = -1;	// not HL1: start over on a new level (s_nViewLevel)
+	if ( level != s_nViewLevel )
+	{
+		level = s_nViewLevel;
+		bob = 0;
+		lasttime = 0;
+		bobtime = 0;
+	}
 
 	if ( time == lasttime )
 	{
@@ -163,6 +178,17 @@ void TrueHL1_ApplyView( C_BasePlayer *p, Vector &eyeOrigin, QAngle &eyeAngles )
 	const bool onground = ( pGround != NULL );
 	const bool smoothing = onground && pGround->GetMoveType() != MOVETYPE_NONE;
 
+	// Not HL1: a new level or a load starts the stair smoothing from this eye, and the bob kept for
+	// the air from 0 (V_CalcBob's own state starts over in TrueHL1_CalcBob).
+	static int level = -1;
+	if ( level != s_nViewLevel )
+	{
+		level = s_nViewLevel;
+		oldz = simz;
+		lasttime = time;
+		s_flViewBob = 0.0f;
+	}
+
 	s_angViewAngles = eyeAngles;
 
 	// bob = V_CalcBob ( pparams ): in the air (onground == -1) the old value.
@@ -188,7 +214,12 @@ void TrueHL1_ApplyView( C_BasePlayer *p, Vector &eyeOrigin, QAngle &eyeAngles )
 		steptime = time - lasttime;
 		if (steptime < 0)
 	//FIXME		I_Error ("steptime < 0");
+		{
+			// HL1 stops with an error here. Game time goes back on a load or a level change: that
+			// is a discontinuity, not a step up, so the smoothing starts from the new eye.
+			oldz = simz;
 			steptime = 0;
+		}
 
 		oldz += steptime * 150;
 		if (oldz > simz)
@@ -220,7 +251,8 @@ void TrueHL1_ApplyView( C_BasePlayer *p, Vector &eyeOrigin, QAngle &eyeAngles )
 // (the stair offset is on both, the camera's vieworg[2] += bob is not) and from cl_viewangles
 // (V_CalcViewRoll and the punch go on pparams->viewangles after the gun is placed), so those
 // are taken back first. Without a camera from TrueHL1_ApplyView on this frame (a vehicle, an
-// observer view) the gun sits on the eye with no bob.
+// observer view) there is nothing to take back and no bob: the gun gets no bob and no tilt, only
+// HL1's push of 1 unit down (origin[2] -= 1 below), which HL1 applies to every gun.
 //-----------------------------------------------------------------------------
 void TrueHL1_ApplyViewModel( Vector &origin, QAngle &angles )
 {
@@ -293,3 +325,14 @@ void TrueHL1_DebugViewModel( C_BaseViewModel *vm, const Vector &eyeOrigin, const
 		 eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, eyeAngles.x, eyeAngles.y, eyeAngles.z,
 		 vmOrigin.x, vmOrigin.y, vmOrigin.z, vmAngles.x, vmAngles.y, vmAngles.z );
 }
+
+//-----------------------------------------------------------------------------
+// Counts level inits (a map, a changelevel, a load) for the start-over above.
+//-----------------------------------------------------------------------------
+class CTrueHL1ViewSystem : public CAutoGameSystem
+{
+public:
+	CTrueHL1ViewSystem() : CAutoGameSystem( "TrueHL1ViewSystem" ) {}
+	virtual void LevelInitPreEntity() { s_nViewLevel++; }
+};
+static CTrueHL1ViewSystem s_TrueHL1ViewSystem;

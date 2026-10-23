@@ -472,7 +472,7 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 		// Let the viewmodel shake at about 10% of the amplitude of the player's view
 		// -truehl1: HL1 gives the gun 0.9 of the camera's shake (V_ApplyShake( view->origin,
 		// view->angles, 0.9 )); the eye it starts from here already has all of it.
-		vieweffects->ApplyShake( vmorigin, vmangles, TrueHL1_Active() ? -0.1f : 0.1 );
+		vieweffects->ApplyShake( vmorigin, vmangles, TrueHL1_Active() ? -0.1f : 0.1f );
 	}
 #endif
 

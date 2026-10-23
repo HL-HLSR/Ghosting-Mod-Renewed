@@ -848,6 +848,15 @@ void C_BasePlayer::PostDataUpdate( DataUpdateType_t updateType )
 	if ( TrueHL1_Active() )
 	{
 		m_flTrueHL1HullOffset = ( GetFlags() & FL_DUCKING ) ? 18.0f : 36.0f;
+
+		// -truehl1: the local player's origin is interpolated linearly. HL1 moves it a whole step in
+		// one tick (18 up a stair, the feet 18 up in an air duck, a landing from full speed), and
+		// Source's Hermite curve through such a jump overshoots it by a few units and comes back.
+		if ( updateType == DATA_UPDATE_CREATED && IsLocalPlayer() )
+		{
+			CInterpolatedVar< Vector > &ivOrigin = GetOriginInterpolator();
+			ivOrigin.Setup( const_cast< Vector * >( &GetLocalOrigin() ), ivOrigin.GetType() | INTERPOLATE_LINEAR_ONLY );
+		}
 	}
 
 	BaseClass::PostDataUpdate( updateType );

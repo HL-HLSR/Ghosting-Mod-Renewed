@@ -249,7 +249,7 @@ static ConVar	cl_bobup( "cl_bobup","0.5" );
 // this code uses the HL2_BOB_* constants, not cl_bob. Setting cl_bob 0 has never
 // had any effect on the HL2 viewmodel, which is why this is its own switch.
 static ConVar	viewmodel_bobbing( "viewmodel_bobbing", "1", FCVAR_ARCHIVE,
-	"Sway the weapon model with the walk cycle. 0 holds it still, like Half-Life 1." );
+	"HL2's weapon bob: sway the weapon model with the walk cycle; 0 holds it still. Not used with -truehl1, where HL1's gun bob is always on." );
 
 // Register these cvars if needed for easy tweaking
 static ConVar	v_iyaw_cycle( "v_iyaw_cycle", "2"/*, FCVAR_UNREGISTERED*/ );
