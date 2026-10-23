@@ -1,8 +1,8 @@
-//========= True HL1 (GoldSrc) movement for Ghosting Mod 2013 ================//
+//==== Half-Life 2 with GoldSrc Movement: true HL1 movement for Source SDK 2013 ====//
 //
-// Purpose: HL1's camera and view-model bob for -truehl1 (client, design spec
-//			section 7): V_CalcBob, V_CalcRoll / V_CalcViewRoll, the stair-step
-//			smoothing and the gun placement of V_CalcNormalRefdef, ported from
+// Purpose: HL1's camera and view-model bob for -truehl1 (client): V_CalcBob,
+//			V_CalcRoll / V_CalcViewRoll, the stair-step smoothing and the gun
+//			placement of V_CalcNormalRefdef, ported from
 //			the HL1 SDK cl_dll/view.cpp (see truehl1_view.cpp for the notice).
 //
 //			Only called with -truehl1 (TrueHL1_Active()); without it the camera

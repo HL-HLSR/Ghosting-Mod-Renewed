@@ -1,4 +1,4 @@
-//========= True HL1 (GoldSrc) movement for Ghosting Mod 2013 ================//
+//==== Half-Life 2 with GoldSrc Movement: true HL1 movement for Source SDK 2013 ====//
 //
 // Purpose: the -truehl1 launch flag and its evidence cvar.
 //

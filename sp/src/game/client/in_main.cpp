@@ -149,7 +149,7 @@ kbutton_t	in_ducktoggle;
 static	kbutton_t	in_ducktap;		// -truehl1: OpenAG +ducktap; without the flag it is +duck
 
 //-----------------------------------------------------------------------------
-// -truehl1 (HL1 / GoldSrc movement, design spec sections 7 and 8)
+// -truehl1 (HL1 / GoldSrc movement)
 //
 // HL1 input speeds: cl_forwardspeed / cl_backspeed / cl_sidespeed 400, cl_upspeed 320 and
 // +speed = walk x cl_movespeedkey 0.3 (HL1 SDK cl_dll/input.cpp, CL_CreateMove). They are
@@ -168,7 +168,8 @@ static float TH1_BackSpeed()	{ return TrueHL1_Active() ? TrueHL1::kBackSpeed : c
 // The client only reports the intent: IN_TH1_AUTOJUMP while cl_autojump is on, IN_TH1_DUCKTAP
 // while +ducktap is held (truehl1.h). OpenAG's rules then run in RunCommand on the exact
 // start-of-tick state (TrueHL1_ApplyInputRules, shared/truehl1/truehl1_movement.cpp): built
-// here from the last snapshot, a command below the 100 tick would see the player a tick late.
+// here from the last snapshot, a command of a frame that runs several ticks would see the
+// player a tick late.
 // Without -truehl1 neither bit is sent, +ducktap is plain +duck and cl_autojump does nothing.
 //-----------------------------------------------------------------------------
 ConVar cl_autojump( "cl_autojump", "1", FCVAR_ARCHIVE,

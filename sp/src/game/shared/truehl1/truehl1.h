@@ -1,4 +1,4 @@
-//========= True HL1 (GoldSrc) movement for Ghosting Mod 2013 ================//
+//==== Half-Life 2 with GoldSrc Movement: true HL1 movement for Source SDK 2013 ====//
 //
 // Purpose: the -truehl1 launch flag and the HL1 constants everything else in
 //			shared/truehl1 builds on. Compiled into both client.dll and
@@ -20,9 +20,9 @@ bool TrueHL1_Active();
 // so .run files and demos (tracked cvars, GHRD watched cvars) show which
 // physics a run used.
 
-// OpenAG's cl_autojump and +ducktap (spec section 8). The client cannot apply them itself:
-// it builds a command from the last snapshot, and below the 100 tick (several ticks per
-// frame) that state is a tick old, so jumps and ducktaps would land a tick late. It sends
+// OpenAG's cl_autojump and +ducktap. The client cannot apply them itself: it builds a
+// command from the last snapshot, and when one frame runs several ticks that state is a
+// tick old, so jumps and ducktaps would land a tick late. It sends
 // the intent instead, in two spare usercmd button bits (the engine's IN_ flags end at
 // IN_ATTACK3 = 1 << 25; the mod's mouse-wheel latch uses 26 and 27, ghost_keys.h), and
 // RunCommand (server, and client prediction) turns them into HL1 jump / duck buttons on

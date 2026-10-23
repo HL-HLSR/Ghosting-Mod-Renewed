@@ -690,7 +690,7 @@ void PM_CheckVelocity ()
 
 		// Bound it.
 		/* GH2013: per-axis bound from pmove->movevars->maxvelocity, unchanged code; the callers
-		   (truehl1 adapter, tools/truehl1/harness) set maxvelocity = 2000 (design spec 6.2). */
+		   (truehl1 adapter, tools/truehl1/harness) set maxvelocity = 2000 (see README limitations). */
 		if (pmove->velocity[i] > pmove->movevars->maxvelocity) 
 		{
 			pmove->Con_DPrintf ("PM  Got a velocity too high on %i\n", i);
@@ -2559,7 +2559,7 @@ void PM_Jump (void)
 	// In the air now.
     pmove->onground = -1;
 
-	/* GH2013: no bunny-hop speed cap -- PM_PreventMegaBunnyJumping() is not called (design spec 6.1);
+	/* GH2013: no bunny-hop speed cap -- PM_PreventMegaBunnyJumping() is not called (see README limitations);
 	   the function itself stays above. */
 #if 0
 	PM_PreventMegaBunnyJumping();

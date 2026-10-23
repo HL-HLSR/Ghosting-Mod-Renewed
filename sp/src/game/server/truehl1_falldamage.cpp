@@ -1,4 +1,4 @@
-//========= True HL1 (GoldSrc) movement for Ghosting Mod 2013 ================//
+//==== Half-Life 2 with GoldSrc Movement: true HL1 movement for Source SDK 2013 ====//
 //
 // Purpose: HL1 fall damage for -truehl1. In HL1 the damage is game code, not
 //			part of pm_shared: CBasePlayer::PreThink remembers how fast the
@@ -98,7 +98,7 @@ void TrueHL1_PostThink( CHL2_Player *pPlayer )
 		}
 
 		// A landing that was heard: monsters in range (the volume is the radius) get a
-		// player sound. HL1 only does this in single player, which is all this mod is.
+		// player sound. HL1 only does this in single player, and the HL2 campaign is single player.
 		if ( flFall > 64.0f )
 			CSoundEnt::InsertSound( SOUND_PLAYER, pPlayer->GetAbsOrigin(), (int)flFall, 0.2f, pPlayer );
 	}

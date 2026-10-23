@@ -1319,7 +1319,7 @@ void CHL2_Player::EnableSprint( bool bEnable )
 
 
 //-----------------------------------------------------------------------------
-// -truehl1 dev print (lab tests): the suit power and the speed state, so a test can show
+// -truehl1 dev print (for tests): the suit power and the speed state, so a test can show
 // that -truehl1 sprints nothing and that HL2 sprint still drains the suit without the flag,
 // and the player's buttons (where no [TH1] trace runs, e.g. noclip). Prints only; needs
 // sv_cheats like gh_truehl1_trace.
