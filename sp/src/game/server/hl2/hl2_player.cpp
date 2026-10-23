@@ -61,6 +61,7 @@
 // commands spec_next/spec_prev/spec_mode are routed to it (ClientCommand).
 #include "GhostEngine.h"
 #include "ghost_keys.h"	// GhostKeys_NoteSlotCommand: the number row
+#include "truehl1/truehl1.h"	// -truehl1: TrueHL1_Active (HL1 fall damage hooks in PreThink/PostThink)
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -350,6 +351,7 @@ BEGIN_DATADESC( CHL2_Player )
 
 	DEFINE_FIELD( m_flTimeIgnoreFallDamage, FIELD_TIME ),
 	DEFINE_FIELD( m_bIgnoreFallDamageResetAfterImpact, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_flTrueHL1FallVelocity, FIELD_FLOAT ),
 
 	// Suit power fields
 	DEFINE_FIELD( m_flSuitPowerLoad, FIELD_FLOAT ),
@@ -402,6 +404,8 @@ CHL2_Player::CHL2_Player()
 
 	m_flArmorReductionTime = 0.0f;
 	m_iArmorReductionFrom = 0;
+
+	m_flTrueHL1FallVelocity = 0.0f;
 }
 
 //
@@ -606,6 +610,10 @@ void CHL2_Player::PreThink(void)
 		WaterMove();	
 		return;
 	}
+
+	// -truehl1: HL1's PreThink fall speed. A vehicle driver (above) never falls on foot.
+	if ( TrueHL1_Active() )
+		TrueHL1_PreThink( this );
 
 	// This is an experiment of mine- autojumping! 
 	// only affects you if sv_autojump is nonzero.
@@ -912,6 +920,10 @@ void CHL2_Player::PostThink( void )
 {
 	BaseClass::PostThink();
 
+	// -truehl1: HL1's PostThink landing logic (fall damage). The movement already ran this tick.
+	if ( TrueHL1_Active() && !IsInAVehicle() )
+		TrueHL1_PostThink( this );
+
 	if ( !g_fGameOver && !IsPlayerLockedInPlace() && IsAlive() )
 	{
 		 HandleAdmireGlovesAnimation();
@@ -1141,6 +1153,8 @@ void CHL2_Player::Spawn(void)
 #endif
 
 	BaseClass::Spawn();
+
+	m_flTrueHL1FallVelocity = 0.0f;
 
 	//
 	// Our player movement speed is set once here. This will override the cl_xxxx

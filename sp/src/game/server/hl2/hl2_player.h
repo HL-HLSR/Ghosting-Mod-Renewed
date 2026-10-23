@@ -17,6 +17,13 @@
 
 class CAI_Squad;
 class CPropCombineBall;
+class CHL2_Player;
+
+// -truehl1 (server/truehl1_falldamage.cpp): HL1's fall damage, which lives in HL1's
+// CBasePlayer::PreThink/PostThink. Called from CHL2_Player::PreThink/PostThink only when
+// TrueHL1_Active(); both are friends of the player (they own m_flTrueHL1FallVelocity).
+void TrueHL1_PreThink( CHL2_Player *pPlayer );
+void TrueHL1_PostThink( CHL2_Player *pPlayer );
 
 extern int TrainSpeed(int iSpeed, int iMax);
 extern void CopyToBodyQue( CBaseAnimating *pCorpse );
@@ -333,6 +340,12 @@ private:
 
 	float				m_flTimeIgnoreFallDamage;
 	bool				m_bIgnoreFallDamageResetAfterImpact;
+
+	// -truehl1: HL1's CBasePlayer::m_flFallVelocity, the game-side copy that HL1 keeps apart from
+	// pm_shared's own (which the adapter maps onto m_Local.m_flFallVelocity). Server only.
+	float				m_flTrueHL1FallVelocity;
+	friend void			TrueHL1_PreThink( CHL2_Player *pPlayer );
+	friend void			TrueHL1_PostThink( CHL2_Player *pPlayer );
 
 	// Suit power fields
 	float				m_flSuitPowerLoad;	// net suit power drain (total of all device's drainrates)
