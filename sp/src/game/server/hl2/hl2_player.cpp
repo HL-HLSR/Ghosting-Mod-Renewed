@@ -1315,24 +1315,31 @@ void CHL2_Player::EnableSprint( bool bEnable )
 
 //-----------------------------------------------------------------------------
 // -truehl1 dev print (lab tests): the suit power and the speed state, so a test can show
-// that -truehl1 sprints nothing and that HL2 sprint still drains the suit without the flag.
-// Prints only; cheat-protected like gh_truehl1_trace.
+// that -truehl1 sprints nothing and that HL2 sprint still drains the suit without the flag,
+// and the player's buttons (where no [TH1] trace runs, e.g. noclip). Prints only; needs
+// sv_cheats like gh_truehl1_trace.
 //-----------------------------------------------------------------------------
 CON_COMMAND_F( gh_truehl1_suit, "Dev: prints the player's suit power, active suit devices, sprint/walk state and max speed.", FCVAR_CHEAT )
 {
+	// FCVAR_CHEAT is not enforced for a command typed into a single-player console; check it
+	// the way the stock cheat commands do (CC_Player_NoClip, client.cpp).
+	if ( !sv_cheats->GetBool() )
+		return;
+
 	CBasePlayer *pBase = UTIL_GetCommandClient();
 	if ( !pBase )
 		pBase = UTIL_GetLocalPlayer();
 	CHL2_Player *pPlayer = dynamic_cast< CHL2_Player * >( pBase );
 	if ( !pPlayer )
 		return;
-	Msg( "[TH1S] suit=%.3f sprintdev=%d flashdev=%d breathdev=%d sprinting=%d walking=%d maxspeed=%.1f suitequipped=%d\n",
+	// buttons = m_nButtons of the last command run: after OpenAG's autojump / ducktap rules
+	Msg( "[TH1S] suit=%.3f sprintdev=%d flashdev=%d breathdev=%d sprinting=%d walking=%d maxspeed=%.1f suitequipped=%d buttons=%d\n",
 		 pPlayer->SuitPower_GetCurrentPercentage(),
 		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceSprint ) ? 1 : 0,
 		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceFlashlight ) ? 1 : 0,
 		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceBreather ) ? 1 : 0,
 		 pPlayer->IsSprinting() ? 1 : 0, pPlayer->IsWalking() ? 1 : 0,
-		 pPlayer->MaxSpeed(), pPlayer->IsSuitEquipped() ? 1 : 0 );
+		 pPlayer->MaxSpeed(), pPlayer->IsSuitEquipped() ? 1 : 0, pPlayer->m_nButtons );
 }
 
 //-----------------------------------------------------------------------------

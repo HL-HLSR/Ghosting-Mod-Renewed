@@ -881,7 +881,8 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	ucmd->buttons &= ~( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
 
 	// -truehl1: OpenAG's cl_autojump / +ducktap intent bits -> HL1 jump / duck buttons, as the
-	// server's RunCommand does (player_command.cpp), so the prediction runs the same buttons.
+	// server does first thing in CBasePlayer::PlayerRunCommand, so the prediction runs the same
+	// buttons (the server's forced / disabled buttons are not predicted at all).
 	TrueHL1_ApplyInputRules( player, ucmd );
 
 	// Get button states

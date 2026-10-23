@@ -1314,6 +1314,18 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 		}
 	}
 
+	// -truehl1: GoldSrc sends forwardmove / sidemove / upmove as integers (the engine's usercmd
+	// delta: DT_SIGNED | DT_FLOAT, 12 bits, multiplier 1.0, written as ( int )( value * 1.0 )), so
+	// HL1's server moves with the integer part: +speed forward 400 x 0.3 = 120.0000076 arrives as
+	// 120. Done here, after every client step that sets the move (keys, speed key, mouse,
+	// joystick), so the server, the trace and the demo all see the command GoldSrc would send.
+	if ( TrueHL1_Active() )
+	{
+		cmd->forwardmove	= (float)(int)cmd->forwardmove;
+		cmd->sidemove		= (float)(int)cmd->sidemove;
+		cmd->upmove			= (float)(int)cmd->upmove;
+	}
+
 	m_flLastForwardMove = cmd->forwardmove;
 
 	cmd->random_seed = MD5_PseudoRandom( sequence_number ) & 0x7fffffff;

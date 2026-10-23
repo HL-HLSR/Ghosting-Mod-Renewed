@@ -11,6 +11,7 @@
 #include "c_ai_basenpc.h"
 #include "in_buttons.h"
 #include "collisionutils.h"
+#include "truehl1/truehl1.h"	// -truehl1: no HL2 client-side steering / speed clamp
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -628,7 +629,10 @@ bool C_BaseHLPlayer::CreateMove( float flInputSampleTime, CUserCmd *pCmd )
 {
 	bool bResult = BaseClass::CreateMove( flInputSampleTime, pCmd );
 
-	if ( !IsInAVehicle() )
+	// -truehl1: HL1 has neither the client-side NPC avoidance (it steers the move around nearby
+	// NPCs and clamps it to cl_forwardspeed / cl_sidespeed) nor the NPC speed modifier (a map's
+	// SetSpeedModRadius / SetSpeedModSpeed clamp): the command keeps HL1's input speeds.
+	if ( !IsInAVehicle() && !TrueHL1_Active() )
 	{
 		PerformClientSideObstacleAvoidance( TICK_INTERVAL, pCmd );
 		PerformClientSideNPCSpeedModifiers( TICK_INTERVAL, pCmd );

@@ -15,7 +15,6 @@
 #include "iservervehicle.h"
 #include "tier0/vprof.h"
 #include "ghost_keys.h"	// gh: IN_GH_WHEELUP / IN_GH_WHEELDOWN
-#include "truehl1/truehl1_movement.h"	// -truehl1: OpenAG cl_autojump / +ducktap (TrueHL1_ApplyInputRules)
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -348,6 +347,7 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	}
 
 	// Add and subtract buttons we're forcing on the player
+	// (-truehl1: after OpenAG's autojump / ducktap rules, CBasePlayer::PlayerRunCommand)
 	ucmd->buttons |= player->m_afButtonForced;
 	ucmd->buttons &= ~player->m_afButtonDisabled;
 
@@ -359,12 +359,6 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	// prediction.cpp strips them the same way, so prediction keeps matching.
 	player->m_nGhWheelButtons = ucmd->buttons & ( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
 	ucmd->buttons &= ~( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
-
-	// -truehl1: OpenAG's cl_autojump and +ducktap arrive as two intent bits (truehl1.h). Here, on
-	// the player's exact state at the start of this command, they become the HL1 jump / duck
-	// buttons OpenAG's client would have sent. The bits are stripped always, also without
-	// -truehl1. prediction.cpp does the same.
-	TrueHL1_ApplyInputRules( player, ucmd );
 
 	if ( player->m_bGamePaused )
 	{
