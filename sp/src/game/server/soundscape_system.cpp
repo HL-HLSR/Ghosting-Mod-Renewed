@@ -11,6 +11,7 @@
 #include "KeyValues.h"
 #include "filesystem.h"
 #include "game.h"
+#include "gh_load_profile.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -56,6 +57,10 @@ CON_COMMAND(soundscape_flush, "Flushes the server & client side soundscapes")
 CSoundscapeSystem g_SoundscapeSystem( "CSoundscapeSystem" );
 
 extern ConVar soundscape_debug;
+
+// See gh_fast_load_soundscapes.h.
+static ConVar gh_fast_load_soundscapes( "gh_fast_load_soundscapes", "1", FCVAR_ARCHIVE,
+	"Fast soundscape reload (server): a level init on the same map, with the same soundscape manifest, listed files and map file (by content), keeps the parsed soundscape table instead of reading every file again. 0 parses at every level init (stock)." );
 
 void CSoundscapeSystem::AddSoundscapeFile( const char *filename )
 {
@@ -175,6 +180,7 @@ void CSoundscapeSystem::FlushSoundscapes( void )
 {
 	m_soundscapeCount = 0;
 	m_soundscapes.ClearStrings();
+	GhSoundscapeKey_Forget( m_ghParsedKey );	// soundscape_flush parses without a key
 }
 
 void CSoundscapeSystem::Shutdown()
@@ -191,8 +197,30 @@ void CSoundscapeSystem::Shutdown()
 
 void CSoundscapeSystem::LevelInitPreEntity()
 {
+	// gh_fast_load_soundscapes: keep the table when a new parse would build the same one
+	// (not on the 360, whose per-soundscape sound lists are rebuilt only by a parse).
+	const bool bFast = !IsX360() && gh_fast_load_soundscapes.GetBool();
+	GhSoundscapeKey key;
+	GhSoundscapeKey_Forget( key );
+	if ( bFast )
+	{
+		GhSoundscapeKey_Read( key, m_ghParsedKey, m_ghParsedFiles, STRING( gpGlobals->mapname ), "GAME" );
+		if ( GhSoundscapeKey_Same( m_ghParsedKey, key ) )
+		{
+			// What Shutdown + Init reset besides the parsed table.
+			m_soundscapeEntities.RemoveAll();
+			m_activeIndex = 0;
+			GhLoadMark( "server soundscapes kept" );
+			return;
+		}
+	}
 	g_SoundscapeSystem.Shutdown();
 	g_SoundscapeSystem.Init();
+	if ( bFast )
+	{
+		m_ghParsedKey = key;	// read before the parse; Shutdown forgot the old one
+		GhLoadMark( "server soundscapes parsed" );
+	}
 }
 
 void CSoundscapeSystem::LevelInitPostEntity()
