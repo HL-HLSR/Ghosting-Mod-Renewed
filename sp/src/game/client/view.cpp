@@ -6,6 +6,7 @@
 
 #include "cbase.h"
 #include "gh_demo_client_api.h"
+#include "gh_load_profile.h"
 #include "view.h"
 #include "iviewrender.h"
 #include "iviewrender_beams.h"
@@ -1275,6 +1276,9 @@ void CViewRender::Render( vrect_t *rect )
 
 	    RenderView( view, nClearFlags, flags );
         if (eEye == STEREO_EYE_MONO) GhDemoRenderedFrame();
+        // gh_load_profile: `client first world render` after a load. Logic mark at render
+        // submission (the main view was just handed to the material system), not a presented frame.
+        if (eEye == GetFirstEye()) GhLoadWorldRendered();
 
 		if ( UseVR() )
 		{

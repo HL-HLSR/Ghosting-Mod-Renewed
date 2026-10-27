@@ -31,6 +31,7 @@
 #include "engine/IStaticPropMgr.h"
 #include "particle_parse.h"
 #include "globalstate.h"
+#include "gh_load_profile.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -601,7 +602,12 @@ void CWorld::Precache( void )
 
 	// Only allow precaching between LevelInitPreEntity and PostEntity
 	CBaseEntity::SetAllowPrecache( true );
-	IGameSystem::LevelInitPreEntityAllSystems( STRING( GetModelName() ) );
+	{
+		// gh_load_profile 1: a part of server LevelInit (this runs inside its engine->LoadGameState
+		// or MapEntity_ParseAllEntities); see CServerGameDLL::LevelInit.
+		CGhLoadPart ghPart( "  LevelInit: game systems LevelInitPreEntity" );
+		IGameSystem::LevelInitPreEntityAllSystems( STRING( GetModelName() ) );
+	}
 
 	// Create the player resource
 	g_pGameRules->CreateStandardEntities();

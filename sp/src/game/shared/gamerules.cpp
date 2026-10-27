@@ -27,6 +27,7 @@
 	#include "player_resource.h"
 	#include "tactical_mission.h"
 	#include "gamestats.h"
+	#include "gh_load_profile.h"
 
 #endif
 
@@ -275,15 +276,23 @@ void CGameRules::RefreshSkillData ( bool forceUpdate )
 	// synthesizes EASY and HARD. (sjb)
 	Q_snprintf( szExec,sizeof(szExec), "exec skill_manifest.cfg\n" );
 
-	engine->ServerCommand( szExec );
-	engine->ServerExecute();
+	{
+		// gh_load_profile 1: a part of server LevelInit (the game rules are made in CWorld::Precache,
+		// inside its engine->LoadGameState or MapEntity_ParseAllEntities); see CServerGameDLL::LevelInit.
+		CGhLoadPart ghPart( "  LevelInit: skill cfg exec" );
+		engine->ServerCommand( szExec );
+		engine->ServerExecute();
+	}
 #else
 
 #if !defined( TF_DLL ) && !defined( DOD_DLL )
 	Q_snprintf( szExec,sizeof(szExec), "exec skill%d.cfg\n", GetSkillLevel() );
 
-	engine->ServerCommand( szExec );
-	engine->ServerExecute();
+	{
+		CGhLoadPart ghPart( "  LevelInit: skill cfg exec" );	// gh_load_profile 1, as above
+		engine->ServerCommand( szExec );
+		engine->ServerExecute();
+	}
 #endif // TF_DLL && DOD_DLL
 
 #endif // HL2_DLL
