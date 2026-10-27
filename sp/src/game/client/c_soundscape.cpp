@@ -15,6 +15,8 @@
 #include "view.h"
 #include "engine/ivdebugoverlay.h"
 #include "tier0/icommandline.h"
+#include "gh_fast_load_soundscapes.h"
+#include "gh_load_profile.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -40,6 +42,10 @@ struct loopingsound_t
 };
 
 ConVar soundscape_fadetime( "soundscape_fadetime", "3.0", FCVAR_CHEAT, "Time to crossfade sound effects between soundscapes" );
+
+// See gh_fast_load_soundscapes.h. The server's table has its own switch, gh_fast_load_soundscapes.
+static ConVar gh_fast_load_cl_soundscapes( "gh_fast_load_cl_soundscapes", "1", FCVAR_ARCHIVE,
+	"Fast soundscape reload (client): a level init on the same map, with the same soundscape manifest, listed files and map file (by content), keeps the parsed soundscape scripts instead of reading every file again. 0 parses at every level init (stock)." );
 
 #include "interval.h"
 
@@ -83,6 +89,8 @@ public:
 	C_SoundscapeSystem()
 	{
 		m_nRestoreFrame = -1;
+		GhSoundscapeKey_Forget( m_ghParsedKey );
+		m_pGhKeyBytes = NULL;
 	}
 
 	~C_SoundscapeSystem() {}
@@ -98,8 +106,33 @@ public:
 	// IClientSystem hooks, not needed
 	virtual void LevelInitPreEntity()
 	{
-		Shutdown();
-		Init();
+		// gh_fast_load_cl_soundscapes: keep the parsed scripts when a new parse would build the
+		// same ones. NULL is the path ID of AddSoundScapeFile's LoadFromFile.
+		const bool bFast = gh_fast_load_cl_soundscapes.GetBool();
+		GhSoundscapeKey key;
+		GhSoundscapeKey_Forget( key );
+		CGhSoundscapeBytes bytes;
+		if ( bFast )
+			GhSoundscapeKey_Read( key, m_ghParsedKey, m_ghParsedFiles, MapName(), NULL, &bytes );
+		if ( bFast && GhSoundscapeKey_Same( m_ghParsedKey, key ) )
+		{
+			// What Shutdown + Init reset besides the parsed scripts.
+			StopPlayback();
+			m_loopingSoundId = 0;
+			GhLoadMark( "client soundscapes kept" );
+		}
+		else
+		{
+			Shutdown();
+			m_pGhKeyBytes = bFast ? &bytes : NULL;	// the parse takes the key's bytes, no second read
+			Init();
+			m_pGhKeyBytes = NULL;
+			if ( bFast )
+			{
+				m_ghParsedKey = key;	// read before the parse; Shutdown forgot the old one
+				GhLoadMark( "client soundscapes parsed" );
+			}
+		}
 
 		TouchSoundFiles();
 	}
@@ -216,6 +249,7 @@ private:
 	}
 
 	void	AddSoundScapeFile( const char *filename );
+	void	StopPlayback();
 
 	void		TouchPlayLooping( KeyValues *pAmbient );
 	void		TouchPlayRandom( KeyValues *pPlayRandom );
@@ -235,6 +269,11 @@ private:
 	int							m_loopingSoundId;		// marks when the sound was issued
 	int							m_forcedSoundscapeIndex;// >= 0 if this a "forced" soundscape? i.e. debug mode?
 	float						m_forcedSoundscapeRadius;// distance to spatialized sounds
+	// gh_fast_load_cl_soundscapes: what the scripts above were parsed from, the manifest's file
+	// list, and the bytes the key was read from while Init parses them
+	GhSoundscapeKey				m_ghParsedKey;
+	CUtlVector< CUtlString >	m_ghParsedFiles;
+	const CGhSoundscapeBytes	*m_pGhKeyBytes;
 
 	static ConVar *m_pDSPVolumeVar;
 	static ConVar *m_pSoundMixerVar;
@@ -271,7 +310,10 @@ void C_SoundscapeSystem::AddSoundScapeFile( const char *filename )
 {
 	KeyValues *script = new KeyValues( filename );
 #ifndef _XBOX
-	if ( script->LoadFromFile( filesystem, filename ) )
+	// gh_fast_load_cl_soundscapes: the bytes the parse key just read under this name, if any
+	// (what LoadFromFile would read; it then makes the same LoadFromBuffer call).
+	const char *pKeyBytes = m_pGhKeyBytes ? m_pGhKeyBytes->Find( filename ) : NULL;
+	if ( pKeyBytes ? script->LoadFromBuffer( filename, pKeyBytes, filesystem ) : script->LoadFromFile( filesystem, filename ) )
 #else
 	if ( filesystem->LoadKeyValues( *script, IFileSystem::TYPE_SOUNDSCAPE, filename, "GAME" ) )
 #endif
@@ -375,7 +417,9 @@ const char *C_SoundscapeSystem::SoundscapeNameByIndex( int index )
 	return NULL;
 }
 
-void C_SoundscapeSystem::Shutdown()
+// The part of Shutdown that a kept parse needs too (gh_fast_load_cl_soundscapes):
+// stop and forget the looping and random sounds and the current soundscape.
+void C_SoundscapeSystem::StopPlayback()
 {
 	for ( int i = m_loopingSounds.Count() - 1; i >= 0; --i )
 	{
@@ -389,9 +433,15 @@ void C_SoundscapeSystem::Shutdown()
 	// to flush soundscape data
 	m_loopingSounds.RemoveAll();
 	m_randomSounds.RemoveAll();
-	m_soundscapes.RemoveAll();
 	m_params.ent.Set( NULL );
 	m_params.soundscapeIndex = -1;
+}
+
+void C_SoundscapeSystem::Shutdown()
+{
+	StopPlayback();
+	m_soundscapes.RemoveAll();
+	GhSoundscapeKey_Forget( m_ghParsedKey );	// cl_soundscape_flush parses without a key
 
 	while ( m_SoundscapeScripts.Count() > 0 )
 	{
