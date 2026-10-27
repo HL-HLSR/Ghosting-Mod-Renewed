@@ -198,13 +198,17 @@ void CSoundscapeSystem::Shutdown()
 void CSoundscapeSystem::LevelInitPreEntity()
 {
 	// gh_fast_load_soundscapes: keep the table when a new parse would build the same one
-	// (not on the 360, whose per-soundscape sound lists are rebuilt only by a parse).
+	// (not on the 360, whose per-soundscape sound lists are rebuilt only by a parse). On
+	// another map than the last parse the key is not read: this level init parses anyway,
+	// and the next one on the same map reads it (gh_fast_load_soundscapes.h).
+	const char *pMap = STRING( gpGlobals->mapname );
 	const bool bFast = !IsX360() && gh_fast_load_soundscapes.GetBool();
+	const bool bSameMap = bFast && m_ghParsedMap == pMap;
 	GhSoundscapeKey key;
 	GhSoundscapeKey_Forget( key );
-	if ( bFast )
+	if ( bSameMap )
 	{
-		GhSoundscapeKey_Read( key, m_ghParsedKey, m_ghParsedFiles, STRING( gpGlobals->mapname ), "GAME" );
+		GhSoundscapeKey_Read( key, m_ghParsedKey, m_ghParsedFiles, pMap, "GAME" );
 		if ( GhSoundscapeKey_Same( m_ghParsedKey, key ) )
 		{
 			// What Shutdown + Init reset besides the parsed table.
@@ -218,8 +222,9 @@ void CSoundscapeSystem::LevelInitPreEntity()
 	g_SoundscapeSystem.Init();
 	if ( bFast )
 	{
-		m_ghParsedKey = key;	// read before the parse; Shutdown forgot the old one
-		GhLoadMark( "server soundscapes parsed" );
+		m_ghParsedKey = key;	// read before the parse (none on a new map); Shutdown forgot the old one
+		m_ghParsedMap = pMap;
+		GhLoadMark( bSameMap ? "server soundscapes parsed" : "server soundscapes parsed, map changed" );
 	}
 }
 

@@ -13,18 +13,27 @@
 //   - the manifest, every file it lists, in order, and the map's own file when
 //     the manifest does not list it: each by its bytes (size and CRC32), read
 //     with the name and path ID the parse uses; a missing file counts too.
+// A file whose parse could pull in other files (a KeyValues #include or #base,
+// or UTF-16 text the scan cannot read) or that is there but cannot be read makes
+// no key: such content parses on every level init, as before.
 // The key is read before the parse it describes, so a file edited during a load
 // makes the next load parse again instead of keeping a stale parse. The client
 // parses the very bytes its key was read from.
 //
 // Reading the bytes is what the key costs: the engine's file lookups, not the
-// parse, are most of the old cost. Lab medians, server: a kept table 1.4 ms
-// instead of 3.2-3.4; a level init that parses (the first load, a map change, a
-// changed file) reads the files twice, 4.8-5.1 ms instead of 3.7-3.8. Client: a
-// kept parse 2.5 ms instead of 5.0-5.1; one that parses 5.5-5.6 ms instead of
-// 5.0 (it parses the key's bytes). The flush commands (soundscape_flush,
-// cl_soundscape_flush) forget the key. With a switch at 0 its system runs the
-// stock Shutdown + Init on every level init.
+// parse, are most of the old cost. A server parse after a key read reads the
+// files twice, so the server does not read the key at a level init on another
+// map than its last parse: that one parses anyway, and a level transition is
+// often never reloaded. The next level init on the same map reads the key and
+// parses once more; the reloads after it keep the table. The client parses the
+// key's bytes, so it reads the key at every level init.
+// Lab medians (gh_load_profile 1), stock -> switch on: server warm reload 3.2 ->
+// 1.4 ms, map change 3.2 -> 3.3, the first reload after a map change 3.6 -> 4.9;
+// client warm reload 4.8 -> 2.6, map change 5.0 -> 5.5, first reload after a map
+// change 4.8 -> 2.6.
+// The flush commands (soundscape_flush, cl_soundscape_flush) forget the key.
+// With a switch at 0 its system runs the stock Shutdown + Init on every level
+// init.
 //
 // The key and its comparison are pure (no SDK includes), shared with the unit test
 // tools/saveload_lab/fast_load_soundscapes_tests.cpp. The part that reads files
@@ -34,13 +43,16 @@
 static const int GH_SOUNDSCAPE_KEY_FILES = 64;	// manifest + listed files + the map's own file
 static const int GH_SOUNDSCAPE_KEY_MAP = 128;	// map name buffer, with its NUL
 
+// GhSoundscapeFileId::size of a file the key cannot vouch for (see above).
+static const int GH_SOUNDSCAPE_FILE_UNKNOWN = -2;
+
 struct GhSoundscapeFileId {
-	int size;			// bytes read; -1: missing or unreadable
+	int size;			// bytes read; -1: missing; GH_SOUNDSCAPE_FILE_UNKNOWN
 	unsigned int crc;	// CRC32 of those bytes (0 when missing)
 };
 
 struct GhSoundscapeKey {
-	bool valid;			// false: nothing to keep (no parse yet, flushed, or more than a key holds)
+	bool valid;			// false: nothing to keep (no parse yet, flushed, a file it cannot vouch for, or more than a key holds)
 	char map[GH_SOUNDSCAPE_KEY_MAP];
 	int count;
 	GhSoundscapeFileId files[GH_SOUNDSCAPE_KEY_FILES];	// in the order the parse reads them
@@ -64,7 +76,7 @@ inline void GhSoundscapeKey_Begin(GhSoundscapeKey& key, const char* map) {
 
 // The next file, in the order the parse reads it.
 inline void GhSoundscapeKey_Add(GhSoundscapeKey& key, GhSoundscapeFileId id) {
-	if (key.count >= GH_SOUNDSCAPE_KEY_FILES) {
+	if (key.count >= GH_SOUNDSCAPE_KEY_FILES || id.size == GH_SOUNDSCAPE_FILE_UNKNOWN) {
 		key.valid = false;
 		return;
 	}
@@ -89,6 +101,29 @@ inline bool GhSoundscapeKey_Same(const GhSoundscapeKey& a, const GhSoundscapeKey
 	return true;
 }
 
+// False when the parse of these bytes could pull in other files, which the key
+// does not cover: a KeyValues "#include" or "#base" anywhere, in any case (in a
+// comment or a word like "#basement" it is a false hit that only costs a parse),
+// or UTF-16 text (FF FE), which the parser converts before it reads directives.
+inline bool GhSoundscapeBytes_Describable(const char* data, int len) {
+	if (len >= 2 && (unsigned char)data[0] == 0xFF && (unsigned char)data[1] == 0xFE)
+		return false;
+	static const char* const directives[] = { "#include", "#base" };
+	for (int i = 0; i < len; i++) {
+		if (data[i] != '#')
+			continue;
+		for (int d = 0; d < 2; d++) {
+			const char* w = directives[d];
+			int k = 1;		// '#' matched; the rest are letters: | 0x20 is their lower case
+			while (w[k] && i + k < len && (data[i + k] | 0x20) == w[k])
+				++k;
+			if (!w[k])
+				return false;
+		}
+	}
+	return true;
+}
+
 #if defined( CLIENT_DLL ) || defined( GAME_DLL )
 // ---- the game DLLs: reading the key ------------------------------------------
 #include "filesystem.h"
@@ -107,6 +142,7 @@ inline bool GhSoundscapeKey_Same(const GhSoundscapeKey& a, const GhSoundscapeKey
 class CGhSoundscapeBytes
 {
 public:
+	CGhSoundscapeBytes() {}
 	~CGhSoundscapeBytes() { m_data.PurgeAndDeleteElements(); }
 	void Add( const char *name, CUtlBuffer *data ) { m_names.AddToTail( name ); m_data.AddToTail( data ); }
 	// What was read under exactly this name, or NULL.
@@ -120,6 +156,8 @@ public:
 		return NULL;
 	}
 private:
+	CGhSoundscapeBytes( const CGhSoundscapeBytes & );				// owns its buffers: not copied
+	CGhSoundscapeBytes &operator=( const CGhSoundscapeBytes & );
 	CUtlVector< CUtlString > m_names;
 	CUtlVector< CUtlBuffer * > m_data;
 };
@@ -132,17 +170,22 @@ inline GhSoundscapeFileId GhSoundscapeKey_ReadFile( const char *name, const char
 	CUtlBuffer *buf = new CUtlBuffer;
 	if ( filesystem->ReadFile( name, pathID, *buf ) )
 	{
-		id.size = buf->TellPut();
-		id.crc = CRC32_ProcessSingleBuffer( buf->Base(), buf->TellPut() );
+		const int bytes = buf->TellPut();
+		id.size = GhSoundscapeBytes_Describable( (const char *)buf->Base(), bytes ) ? bytes : GH_SOUNDSCAPE_FILE_UNKNOWN;
+		id.crc = CRC32_ProcessSingleBuffer( buf->Base(), bytes );
 		// An empty file is not kept: LoadFromFile fails on one, and so does the
 		// stock load the parse falls back to.
-		if ( pBytes && id.size > 0 )
+		if ( pBytes && bytes > 0 )
 		{
 			buf->PutChar( 0 );
 			buf->PutChar( 0 );
 			pBytes->Add( name, buf );
 			return id;
 		}
+	}
+	else if ( filesystem->FileExists( name, pathID ) )
+	{
+		id.size = GH_SOUNDSCAPE_FILE_UNKNOWN;	// there, but not read: not the same as missing
 	}
 	delete buf;
 	return id;
@@ -168,12 +211,16 @@ inline void GhSoundscapeKey_ReadList( CUtlVector< CUtlString > &files )
 // loads its files with. `files` is the manifest's file list that goes with
 // `parsed`: it is read again only when the manifest's bytes are not the same.
 // pBytes, if given, keeps the bytes of the listed files and the map's own file.
+// Reading stops as soon as the key can no longer be valid: that level init parses.
 inline void GhSoundscapeKey_Read( GhSoundscapeKey &key, const GhSoundscapeKey &parsed, CUtlVector< CUtlString > &files,
 	const char *map, const char *filePathID, CGhSoundscapeBytes *pBytes = NULL )
 {
 	GhSoundscapeKey_Begin( key, map );
-	const GhSoundscapeFileId manifest = GhSoundscapeKey_ReadFile( GH_SOUNDSCAPE_MANIFEST, "GAME", NULL );
-	GhSoundscapeKey_Add( key, manifest );
+	if ( !key.valid )
+		return;
+	GhSoundscapeKey_Add( key, GhSoundscapeKey_ReadFile( GH_SOUNDSCAPE_MANIFEST, "GAME", NULL ) );
+	if ( !key.valid )
+		return;
 	if ( !parsed.valid || parsed.count < 1 || !GhSoundscapeFileId_Same( parsed.files[0], key.files[0] ) )
 		GhSoundscapeKey_ReadList( files );
 
@@ -184,6 +231,8 @@ inline void GhSoundscapeKey_Read( GhSoundscapeKey &key, const GhSoundscapeKey &p
 	for ( int i = 0; i < files.Count(); i++ )
 	{
 		GhSoundscapeKey_Add( key, GhSoundscapeKey_ReadFile( files[i], filePathID, pBytes ) );
+		if ( !key.valid )
+			return;
 		if ( mapFile[0] && FStrEq( files[i], mapFile ) )
 			mapFile[0] = 0;		// listed: Init() does not load it a second time
 	}

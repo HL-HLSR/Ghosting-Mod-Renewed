@@ -59,9 +59,11 @@ private:
 	CUtlVector<unsigned short>				m_soundscapeIndexList;
 	int										m_activeIndex;
 	CUtlVector< CUtlVector< CUtlString > >	m_soundscapeSounds;
-	// gh_fast_load_soundscapes: what the table above was parsed from, and the manifest's file list
+	// gh_fast_load_soundscapes: what the table above was parsed from, the manifest's file list,
+	// and the map of the last parse while the switch was on
 	GhSoundscapeKey							m_ghParsedKey;
 	CUtlVector< CUtlString >				m_ghParsedFiles;
+	CUtlString								m_ghParsedMap;
 };
 
 extern CSoundscapeSystem g_SoundscapeSystem;
