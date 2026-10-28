@@ -557,7 +557,8 @@ static void GhSprayNet_SendNextChunk( void )
 	else
 	{
 		sf::Packet pack;
-		pack << "p" << GhostOnlineEngine::sessionName()
+		GhostOnlineEngine::beginPacket( pack, "p" );
+		pack << GhostOnlineEngine::sessionName()
 			 << (sf::Int32)s_nLocalCRC << (sf::Int32)s_nLocalBytes
 			 << (sf::Int32)s_nLocalTotal << (sf::Int32)s_nLocalSent
 			 << (sf::Int32)nLen;
@@ -745,7 +746,8 @@ void GhSprayNet_SendStamp( const Vector &vecPos )
 	if ( !s_bSessionStarted || !s_bSentThisSession ) return;
 
 	sf::Packet pack;
-	pack << "q" << GhostOnlineEngine::sessionName() << (sf::Int32)s_nLocalCRC
+	GhostOnlineEngine::beginPacket( pack, "q" );
+	pack << GhostOnlineEngine::sessionName() << (sf::Int32)s_nLocalCRC
 		 << vecPos.x << vecPos.y << vecPos.z;
 	GhostOnlineEngine::sendRaw( pack );
 }
