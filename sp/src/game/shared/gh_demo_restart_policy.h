@@ -47,6 +47,14 @@ inline bool GhDemoRestart_ShouldRestart(bool demoStartSession, bool explicitStar
         && !GhDemoRestartText::Same(firstMap, "d1_trainstation_01");
 }
 
+// Whether the server feeds a level load to the policy: while a run's file is
+// open, with or without native demos. A gh_demo_start session restarts the same
+// way in gh_record_mode 0 and 1; only the session flag limits restarts.
+inline bool GhDemoRestart_FollowsRun(bool runFileOpen, bool demoRecording) {
+    (void)demoRecording; // deliberately not a condition
+    return runFileOpen;
+}
+
 class GhDemoRestartPolicy {
     char m_first[64], m_save[65], m_target[64];
     bool m_active;      // a recorded run is open and its first map is known
