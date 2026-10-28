@@ -5,8 +5,8 @@
 // See gh_image.h for why the launcher cannot do this job. The short version
 // is that a spray has to work in singleplayer with nothing else running.
 //
-// Every decoder here is hand written and depends on nothing but libz, which
-// client_base.vpc already links, and only for PNG. bitmap.lib is deliberately
+// Every decoder here is hand written and depends on nothing but zlib, which
+// client_base.vpc compiles from source, and only for PNG. bitmap.lib is deliberately
 // left alone even though it ships a TGA loader: its objects reference
 // ImageLoader::ConvertToDXT, which needs the ATI_Compress codec classes, and
 // no ATI_Compress library exists in sp/src/lib/public. Pulling TGA out of it
@@ -30,25 +30,15 @@
 #endif
 #pragma warning(pop)
 
+//-----------------------------------------------------------------------------
+// zlib, compiled from source (sp/src/thirdparty/zlib-1.3.2, the "zlib" folder of
+// client_base.vpc) with Z_PREFIX, so uncompress() below links to z_uncompress.
+// One uncompress() call is the entire surface PNG needs.
+//-----------------------------------------------------------------------------
+#include "zlib.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
-
-//-----------------------------------------------------------------------------
-// zlib, declared by hand.
-//
-// libz.lib is linked (client_base.vpc, "$Lib libz") and exports the whole
-// inflate side, but zlib.h and zconf.h are not in the tree - only the binary
-// is. These four lines are the entire surface we need. The exported names
-// carry a single leading underscore and no @N suffix, so they are plain
-// __cdecl.
-//-----------------------------------------------------------------------------
-extern "C"
-{
-	int __cdecl uncompress( unsigned char *pDest, unsigned long *pDestLen,
-							const unsigned char *pSource, unsigned long nSourceLen );
-}
-
-#define GH_Z_OK				0
 
 //-----------------------------------------------------------------------------
 // Big-endian readers. PNG is big endian throughout; BMP and TGA are little
@@ -387,7 +377,7 @@ static bool GhPng_Decode( const unsigned char *pBytes, int nBytes,
 
 	unsigned long nOut = (unsigned long)nRawBytes;
 	const int nZ = uncompress( raw.Base(), &nOut, idat.Base(), (unsigned long)nIdatUsed );
-	if ( nZ != GH_Z_OK || (int)nOut != nRawBytes )
+	if ( nZ != Z_OK || (int)nOut != nRawBytes )
 	{
 		GhImage_Fail( pszErr, nErrLen, "PNG pixel data is corrupt" );
 		return false;
