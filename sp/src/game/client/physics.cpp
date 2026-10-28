@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "gh_hitch_trace.h"
 #include "vcollide_parse.h"
 #include "filesystem.h"
 #include "engine/IStaticPropMgr.h"
@@ -476,6 +477,7 @@ void CPhysicsSystem::PhysicsSimulate()
 
 void PhysicsSimulate()
 {
+	GH_HITCH_SCOPE("client.PhysicsSimulate","");
 	g_PhysicsSystem.PhysicsSimulate();
 }
 

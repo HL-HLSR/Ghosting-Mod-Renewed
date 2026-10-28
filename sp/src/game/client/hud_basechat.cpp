@@ -731,6 +731,23 @@ void CBaseHudChat::ApplySchemeSettings( vgui::IScheme *pScheme )
 	SetBgColor( Color ( cColor.r(), cColor.g(), cColor.b(), CHAT_HISTORY_ALPHA ) );
 
 	GetChatHistory()->SetVerticalScrollbar( false );
+    GhResetIdleAppearance();
+}
+
+void CBaseHudChat::GhResetIdleAppearance()
+{
+#ifndef _XBOX
+    if(m_nMessageMode!=MM_NONE)return;
+    // A restored live world and a demo can both initialize at world time0.
+    // There was no chat entry to fade out: expire its startup presentation
+    // synchronously instead of waiting for the next VGUI OnTick.
+    m_flHistoryFadeTime=gpGlobals->curtime-CHAT_HISTORY_FADE_TIME;
+    FadeChatHistory();
+    SetPaintBackgroundEnabled(false);
+    SetPaintBorderEnabled(false);
+    if(m_pFiltersButton)m_pFiltersButton->SetVisible(false);
+    if(m_pChatInput)m_pChatInput->SetPaintBorderEnabled(false);
+#endif
 }
 
 void CBaseHudChat::Reset( void )
@@ -738,6 +755,7 @@ void CBaseHudChat::Reset( void )
 #ifndef HL1_CLIENT_DLL
 	m_nVisibleHeight = 0;
 	Clear();
+    GhResetIdleAppearance();
 #endif
 }
 
@@ -1746,6 +1764,7 @@ void CBaseHudChat::Clear( void )
 void CBaseHudChat::LevelInit( const char *newmap )
 {
 	Clear();
+    GhResetIdleAppearance();
 
 	//=============================================================================
 	// HPE_BEGIN:

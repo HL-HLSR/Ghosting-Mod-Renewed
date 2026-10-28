@@ -5,6 +5,8 @@
 #include "iclientmode.h"
 #include "gh_hud_color.h"
 #include "view.h"
+#include "gh_demo_client_api.h"
+#include "gh_demo_hud_clock.h"
 
 using namespace vgui;
 
@@ -221,6 +223,8 @@ private:
 	vgui::HFont m_hTimerFont;	// proportional -> same relative size on 1080p/1440p/4K
 	float m_flSecondsTime;
 	float totalTicks;
+	bool m_bHaveTimeMessage;
+	int m_iLastDemoTick,m_iMessageDemoTick;
 	// Paint-time extrapolation: the server composes BlaTimer_Time one server
 	// frame before it is drawn here, so the raw value lags "now" by ~10-20ms
 	// (visible next to LiveSplit in gh_timer_mirror mode). While the clock is
@@ -303,7 +307,7 @@ void CHudTimer::Init()
 	m_bSplitGold = false;
 	m_dTimeRecvStamp = 0.0;
 	m_flTimeRecvGameTime = 0.0f;
-	//Reset();
+	Reset();
 }
 
 // Use a PROPORTIONAL font so the timer keeps the same relative size across
@@ -446,12 +450,25 @@ void CHudTimer::Reset()
 {
 	m_flSecondsTime = 0.0f;
 	totalTicks = 0;
+	m_bHaveTimeMessage = false;
+	m_iLastDemoTick=m_iMessageDemoTick=-1;
+	m_bTimeAdvancing = false;
+	m_nTimeSource = 0;
+	m_bMirroringLiveSplit = false;
+	m_szSplitDelta[0] = 0;
+	m_bSplitGold = false;
 }
 
 
 void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 {
 	float newTicks = msg.ReadFloat();
+	if(msg.IsOverflowed()||!GhInput::SaneNumber(newTicks,1e9f)||newTicks<0) {
+		m_bHaveTimeMessage=false;
+		return;
+	}
+	m_bHaveTimeMessage=true;
+	m_iMessageDemoTick=engine->IsPlayingDemo()?engine->GetDemoPlaybackTick():-1;
 	m_bTimeAdvancing = (newTicks > totalTicks);
 	totalTicks = newTicks;
 	m_dTimeRecvStamp = Plat_FloatTime();
@@ -502,6 +519,12 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 void CHudTimer::Paint(void)
 {
 	ApplyLayoutConVars();
+	const bool playingDemo=engine->IsPlayingDemo();
+	const int demoTick=playingDemo?engine->GetDemoPlaybackTick():-1;
+	if(GhDemoHud::MessageStaleAfterSeek(playingDemo,m_iLastDemoTick,demoTick,m_iMessageDemoTick)) {
+		m_bHaveTimeMessage=false;totalTicks=0;m_bTimeAdvancing=false;
+	}
+	m_iLastDemoTick=demoTick;
 
 	// Tick interval from the engine, not a hardcoded 0.010. The mirror path
 	// divides LiveSplit's seconds by gpGlobals->interval_per_tick on the server
@@ -529,8 +552,6 @@ void CHudTimer::Paint(void)
 		flGameAge > 0.0f && flGameAge < flTick * 2.0f)
 		flExtrap = Min(flGameAge, flTick);
 
-	m_flSecondsTime =(float)((double)totalTicks * dTick) + flExtrap;
-
 	// Decompose from integer milliseconds, ROUNDED.
 	//
 	// The old chain recomputed m_flSecondsTime / 3600.0f three times and
@@ -539,14 +560,20 @@ void CHudTimer::Paint(void)
 	// the very same value to ".41", which read as the display being 1 ms behind.
 	// Integer millisecond arithmetic in double has none of that drift.
 	double dSeconds = (double)totalTicks * dTick + (double)flExtrap;
+	bool recordedLocal=false;
+	if(GhDemoHud::NeedsFallback(playingDemo,m_bHaveTimeMessage,totalTicks)) {
+		float recordedSeconds=0;
+		if(GhDemoGetRecordedHudTime(recordedSeconds)) { dSeconds=recordedSeconds;recordedLocal=true; }
+	}
 	if (dSeconds < 0.0)
 		dSeconds = 0.0;
+	m_flSecondsTime=(float)dSeconds;
 
-	int nTotalMs = (int)(dSeconds * 1000.0 + 0.5);
-	const int hours   = nTotalMs / 3600000; nTotalMs %= 3600000;
-	const int minutes = nTotalMs / 60000;   nTotalMs %= 60000;
-	const int seconds = nTotalMs / 1000;
-	const int millis  = nTotalMs % 1000;
+	int64 nTotalMs = (int64)(dSeconds * 1000.0 + 0.5);
+	const int hours   = (int)(nTotalMs / 3600000); nTotalMs %= 3600000;
+	const int minutes = (int)(nTotalMs / 60000);   nTotalMs %= 60000;
+	const int seconds = (int)(nTotalMs / 1000);
+	const int millis  = (int)(nTotalMs % 1000);
 
 	Q_snprintf(m_pszString, sizeof(m_pszString), "%02d:%02d:%02d.%03d",
 		hours,//hours
@@ -588,7 +615,7 @@ void CHudTimer::Paint(void)
 	// наши собственные часы, и подписи быть не должно: она сообщала бы источник,
 	// которому число не принадлежит. Диагностика молчащего зеркала ушла в
 	// консоль, чтобы не держать на экране постоянную надпись об ошибке.
-	if (m_nTimeSource == 1)
+	if (!recordedLocal && m_nTimeSource == 1)
 	{
 		// ASCII on purpose: this file is UTF-8 without a BOM, and VS2013 reads
 		// such sources in the system ANSI codepage - Cyrillic inside a wide
@@ -636,7 +663,7 @@ void CHudTimer::Paint(void)
 	// Anchored to y0/x0 like the LIVE caption above, so gh_timer_align/_x/_y
 	// move the whole stack as one. Only drawn when the digits themselves came
 	// from LiveSplit: our own clock has nothing to compare against.
-	if (m_nTimeSource == 1 && gh_timer_mirror_splits.GetBool() && m_szSplitDelta[0])
+	if (!recordedLocal && m_nTimeSource == 1 && gh_timer_mirror_splits.GetBool() && m_szSplitDelta[0])
 	{
 		char szDelta[32];
 		bool bAhead = false;

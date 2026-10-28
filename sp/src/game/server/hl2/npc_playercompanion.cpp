@@ -1272,6 +1272,9 @@ void CNPC_PlayerCompanion::PrepareReadinessRemap( void )
 			AddActivityToSR( pActName, (int)ActRemap.mappedActivity );
 		}
 
+		// Runtime translation uses the parsed fields above, not the borrowed KV.
+		// Avoid retaining a pointer after ActivityList_Free retires the cache.
+		ActRemap.SetExtraKeyValueBlock( NULL );
 		m_activityMappings.AddToTail( ActRemap );
 	}
 }

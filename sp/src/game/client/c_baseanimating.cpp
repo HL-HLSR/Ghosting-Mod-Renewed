@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //===========================================================================//
 #include "cbase.h"
+#include "gh_hitch_trace.h"
 #include "c_baseanimating.h"
 #include "c_sprite.h"
 #include "model_types.h"
@@ -2697,6 +2698,7 @@ void C_BaseAnimating::ThreadedBoneSetup()
 
 bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
+	GH_HITCH_DEEP_SCOPE("client.SetupBones",GetClassname());
 	VPROF_BUDGET( "C_BaseAnimating::SetupBones", VPROF_BUDGETGROUP_CLIENT_ANIMATION );
 
 	//=============================================================================

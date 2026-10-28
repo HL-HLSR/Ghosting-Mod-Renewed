@@ -8,6 +8,8 @@
 #include "VGuiMatSurface/IMatSystemSurface.h"
 #include "materialsystem/MaterialSystemUtil.h"
 #include "materialsystem/itexture.h"
+#include "materialsystem/materialsystem_config.h"
+#include "gh_demo_viewer_state.h"
 
 static ConVar gh_demo_seamless("gh_demo_seamless", "1", FCVAR_ARCHIVE | FCVAR_DONTRECORD,
     "Hold the last gameplay frame during automatic demo transitions.");
@@ -27,7 +29,7 @@ static ConVar gh_demo_seamless("gh_demo_seamless", "1", FCVAR_ARCHIVE | FCVAR_DO
 // takes mouse or keyboard input.
 class CGhDemoTransition : public vgui::Panel {
 public:
-    CGhDemoTransition() : vgui::Panel(NULL, "GhDemoTransition"), m_id(-1), m_haveFrame(false), m_holding(false), m_cursorOverride(false), m_settleFrames(0) {
+    CGhDemoTransition() : vgui::Panel(NULL, "GhDemoTransition"), m_id(-1), m_cursorOverride(false),m_restricted(false) {
         SetParent(enginevgui->GetPanel(PANEL_ROOT));
         MakePopup(false, false);
         // Painted after ordinary popups whenever painting is not restricted.
@@ -43,17 +45,25 @@ public:
     ~CGhDemoTransition() {
         Clear();
         if (m_id >= 0) vgui::surface()->DestroyTextureID(m_id);
-        m_material.Shutdown(); m_texture.Shutdown(true);
+        // Detach references; the material system owns the named target's final
+        // deletion. Do not force DeleteIfUnreferenced while queued users may
+        // still be retiring during normal client shutdown.
+        m_material.Shutdown(); m_texture.Shutdown();
     }
     void Capture() {
-        if (m_holding) return; // keep the frozen frame while the new segment settles
+        if(!ThreadInMainThread())return;
+        if(!engine->IsActiveApp())return;
+        if (m_policy.Holding()) return; // keep the frozen frame while the new segment settles
         if (!m_texture.IsValid() || m_texture->IsError() || m_id < 0) return;
         int width, height; engine->GetScreenSize(width, height);
-        CMatRenderContextPtr context(materials);
-        context->CopyRenderTargetToTextureEx(m_texture, 0, NULL, NULL);
-        if (!m_haveFrame) DevMsg("[GH demos] Captured gameplay frame %dx%d.\n", width, height);
-        m_haveFrame = true;
-        BeginFrame();
+        int backWidth=0,backHeight=0;materials->GetBackBufferDimensions(backWidth,backHeight);
+        if(!GhViewer::CaptureAllowed(engine->IsActiveApp(),engine->IsDrawingLoadingImage(),
+            materials->GetCurrentConfigForVideoCard().Resizing(),width,height,backWidth,backHeight,m_policy.Holding()))return;
+        {
+            CMatRenderContextPtr context(materials);
+            context->CopyRenderTargetToTextureEx(m_texture, 0, NULL, NULL);
+        } // EndRender/release before publishing capture state; no VGUI work here.
+        m_policy.Captured(width,height);
     }
     void EnsureResources() {
         if (!m_texture.IsValid()) {
@@ -76,53 +86,73 @@ public:
         }
     }
     void Hold() {
-        if (!m_haveFrame || !gh_demo_seamless.GetBool()) { BeginFrame(); return; }
-        int width, height; engine->GetScreenSize(width, height);
-        SetBounds(0, 0, width, height);
-        SetVisible(true); MoveToFront();
-        m_holding = true;
-        if (!vgui::input()->GetCursorOveride()) {
-            vgui::input()->SetCursorOveride(vgui::dc_none);
-            m_cursorOverride = true;
-        }
-        m_settleFrames = kSettleFrames;
-        vgui::surface()->RestrictPaintToSinglePanel(GetVPanel());
+        if(!ThreadInMainThread())return;
+        if (!gh_demo_seamless.GetBool()) { BeginFrame(); return; }
+        m_policy.Hold();
+        OwnerFrame(false);
     }
-    // A frame of the newly started segment. Its first frames can still show
-    // the view from before the first snapshot (a one-frame flash of another
-    // place), so the hold ends a few frames later.
-    void DemoFrame() {
-        if (m_holding && m_settleFrames > 0) { --m_settleFrames; return; }
-        BeginFrame();
+    void ViewerEscape() {
+        if(!ThreadInMainThread())return;
+        m_policy.Escape();ReleasePresentation();
+    }
+    bool Holding() const { return m_policy.Holding(); }
+    // Only the owner pump changes UI state. Readiness is a current-generation
+    // valid world render, not an arbitrary count of view callbacks.
+    void OwnerFrame(bool ready) {
+        if(!ThreadInMainThread())return;
+        if(!gh_demo_seamless.GetBool()) { BeginFrame();return; }
+        int width,height;engine->GetScreenSize(width,height);
+        const bool loading=engine->IsDrawingLoadingImage();
+        // Escape/console belongs to the viewer. Never re-hide their UI or
+        // reacquire a modal/cursor lease after they interrupt this transition.
+        const bool viewerUI=m_escape.Observe(vgui::input()->IsKeyDown(KEY_ESCAPE),false,engine->Con_IsVisible(),
+            enginevgui&&enginevgui->IsGameUIVisible());
+        if(!m_policy.Update(ready,engine->IsActiveApp(),viewerUI,width,height)) { ReleasePresentation();return; }
+        SetBounds(0,0,width,height);SetVisible(true);MoveToFront();
+        if(!m_cursorOverride&&!vgui::input()->GetCursorOveride()) {
+            vgui::input()->SetCursorOveride(vgui::dc_none);m_cursorOverride=true;
+        }
+        if(!m_restricted||loading) {
+            vgui::surface()->RestrictPaintToSinglePanel(GetVPanel());m_restricted=true;
+            // Paint restriction must never capture input. Escape/console and
+            // menus continue to receive their ordinary engine/VGUI events.
+            if(vgui::input()->GetAppModalSurface()==GetVPanel())vgui::input()->SetAppModalSurface(0);
+        }
     }
     void Clear() {
         BeginFrame();
-        m_haveFrame = false;
+        m_policy.Clear();
     }
     void BeginFrame() {
-        if (m_holding) {
-            m_holding = false;
-            vgui::surface()->RestrictPaintToSinglePanel(0);
-            SetVisible(false);
-        }
-        ReleaseModal();
+        if(!ThreadInMainThread())return;
+        m_policy.Release();ReleasePresentation();
     }
 protected:
     void OnThink() {
-        if (m_holding) {
-            MoveToFront();
-            vgui::surface()->RestrictPaintToSinglePanel(GetVPanel());
-        }
+        // OwnerFrame owns policy; paint/think never steals global input state.
     }
     void Paint() {
-        if (m_id < 0 || !m_haveFrame) return;
         int width, height; GetSize(width, height);
+        if (m_id < 0 || !m_policy.HaveFrame()) {
+            vgui::surface()->DrawSetColor(0,0,0,255);
+            vgui::surface()->DrawFilledRect(0,0,width,height);return;
+        }
         // Capture() stretches the whole back buffer over the whole texture.
         vgui::surface()->DrawSetColor(255, 255, 255, 255);
         vgui::surface()->DrawSetTexture(m_id);
         vgui::surface()->DrawTexturedRect(0, 0, width, height);
     }
 private:
+    void ReleasePresentation() {
+        if(m_restricted) {
+            // RestrictPaintToSinglePanel also installs an app modal surface.
+            // Do not clear a restriction a menu/dialog subsequently took over.
+            const vgui::VPANEL modal=vgui::input()->GetAppModalSurface();
+            if(!modal||modal==GetVPanel())vgui::surface()->RestrictPaintToSinglePanel(0);
+            m_restricted=false;
+        }
+        SetVisible(false);ReleaseModal();
+    }
     // Never keep input captive. (The engine may restrict painting for its own
     // dialogs; only a modal state that is ours is released.)
     void ReleaseModal() {
@@ -134,10 +164,10 @@ private:
         }
     }
 
-    enum { kSettleFrames = 3 };
     int m_id;
-    bool m_haveFrame, m_holding, m_cursorOverride;
-    int m_settleFrames;
+    bool m_cursorOverride,m_restricted;
+    GhViewer::HoldPolicy m_policy;
+    GhViewer::EscapeProvenance m_escape;
     CTextureReference m_texture;
     CMaterialReference m_material;
 };

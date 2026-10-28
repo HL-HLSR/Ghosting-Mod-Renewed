@@ -8,6 +8,10 @@
 #include "basehlcombatweapon_shared.h"
 
 #include "hl2_player_shared.h"
+#ifdef CLIENT_DLL
+#include "gh_viewmodel_trace.h"
+#include "baseviewmodel_shared.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -271,11 +275,15 @@ float CBaseHLCombatWeapon::CalcViewmodelBob( void )
 	
 	CBasePlayer *player = ToBasePlayer( GetOwner() );
 	//Assert( player );
+	CBaseViewModel *ghVM = GhViewModelTraceActive(0, player) ? player->GetViewModel(0) : NULL;
+	const bool ghTrace = ghVM != NULL;
+	if ( ghTrace ) { const float v[] = { lastbobtime, bobtime, g_verticalBob, g_lateralBob }; GhViewModelTraceRecord("bob_enter", ghVM->entindex(), ghVM, 0, v, ARRAYSIZE(v)); }
 
 	//NOTENOTE: For now, let this cycle continue when in the air, because it snaps badly without it
 
 	if ( ( !gpGlobals->frametime ) || ( player == NULL ) )
 	{
+		if ( ghTrace ) GhViewModelTraceRecord("bob_skipped", ghVM->entindex(), ghVM, 0, NULL, 0);
 		//NOTENOTE: We don't use this return value in our case (need to restructure the calculation function setup!)
 		return 0.0f;// just use old value
 	}
@@ -327,6 +335,7 @@ float CBaseHLCombatWeapon::CalcViewmodelBob( void )
 	g_lateralBob = speed*0.005f;
 	g_lateralBob = g_lateralBob*0.3 + g_lateralBob*0.7*sin(cycle);
 	g_lateralBob = clamp( g_lateralBob, -7.0f, 4.0f );
+	if ( ghTrace ) { const float v[] = { lastbobtime, bobtime, speed, bob_offset, g_verticalBob, g_lateralBob }; GhViewModelTraceRecord("bob_exit", ghVM->entindex(), ghVM, 0, v, ARRAYSIZE(v)); }
 	
 	//NOTENOTE: We don't use this return value in our case (need to restructure the calculation function setup!)
 	return 0.0f;

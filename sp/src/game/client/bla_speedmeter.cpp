@@ -14,6 +14,7 @@
 #include "usercmd.h"
 #include "gh_hud_color.h"
 #include "gh_keyshud.h"
+#include "gh_demo_viewer_state.h"
 #include "ghost_keys.h"
 #include "c_ghost_animating.h"
 #include "inputsystem/iinputsystem.h"
@@ -480,11 +481,17 @@ int GhKeys_WheelBits()
 // machine's keyboard, which during playback belongs to the viewer, not the
 // runner. The sequence number is handed over by CHLClient::DecodeUserCmdFromBuffer
 // (cdll_client_int.cpp), right after CInput decodes the command.
-static int s_nGhDemoUserCmd = -1;
+static GhViewer::RecordedInput s_GhDemoInput;
+static unsigned s_nGhDemoInputEpoch=0;
+
+void GhKeys_ResetDemoInput() { s_GhDemoInput.Reset();++s_nGhDemoInputEpoch; }
+bool GhKeys_DemoInputReady() { return s_GhDemoInput.Ready(); }
 
 void GhKeys_NoteDemoUserCmd( int nSequenceNumber )
 {
-	s_nGhDemoUserCmd = nSequenceNumber;
+    if(!engine||!engine->IsPlayingDemo()||!::input)return;
+    const CUserCmd* cmd=::input->GetUserCmd(nSequenceNumber);
+    if(cmd)s_GhDemoInput.Note(nSequenceNumber,(unsigned)cmd->buttons,cmd->viewangles.x,cmd->viewangles.y);
 }
 
 // True while a demo plays; nButtons is then the recorded usercmd's buttons
@@ -495,16 +502,10 @@ static bool GhKeys_DemoButtons( int &nButtons )
 	nButtons = 0;
 	if ( !engine || !engine->IsPlayingDemo() )
 	{
-		s_nGhDemoUserCmd = -1;	// the next demo starts clean
+        s_GhDemoInput.Reset();
 		return false;
 	}
-	if ( s_nGhDemoUserCmd >= 0 && ::input )
-	{
-		// GetUserCmd checks command_number, so a stale number reads as NULL.
-		CUserCmd *pCmd = ::input->GetUserCmd( s_nGhDemoUserCmd );
-		if ( pCmd )
-			nButtons = pCmd->buttons;
-	}
+    nButtons=(int)s_GhDemoInput.Buttons();
 	return true;
 }
 
@@ -948,8 +949,8 @@ void CHudKeystrokes::PrintStatus()
 	{
 		int nButtons = 0;
 		GhKeys_DemoButtons(nButtons);
-		if (s_nGhDemoUserCmd >= 0)
-			Msg("  source: the demo's recorded usercmd #%d (buttons 0x%08x)\n", s_nGhDemoUserCmd, nButtons);
+        if (s_GhDemoInput.Ready())
+            Msg("  source: the demo's recorded usercmd #%d (buttons 0x%08x)\n", s_GhDemoInput.Sequence(), nButtons);
 		else
 			Msg("  source: the demo's recorded usercmds - none decoded yet, so nothing lights\n");
 		return;
@@ -1336,8 +1337,18 @@ void CHudKeystrokes::Paint()
 	// Follow whatever the keys are following: the ghost's own view while
 	// watching one, so the dot and the cells describe the same person.
 	QAngle ang;
+    static unsigned s_lastDemoInputEpoch=0;
+    if(s_lastDemoInputEpoch!=s_nGhDemoInputEpoch) {
+        m_bHaveLast=false;m_flMouseX=m_flMouseY=0;s_lastDemoInputEpoch=s_nGhDemoInputEpoch;
+    }
 	if (pWatched)
 		ang = pWatched->EyeAngles();
+    else if(engine->IsPlayingDemo()) {
+        // A free camera changes engine view angles. The runner overlay always
+        // follows the copied dem_usercmd, independently of viewer controls.
+        ang.Init(s_GhDemoInput.Pitch(),s_GhDemoInput.Yaw(),0);
+        if(!s_GhDemoInput.Ready())m_bHaveLast=false;
+    }
 	else
 		engine->GetViewAngles(ang);
 

@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "gh_hitch_trace.h"
 #include <ctype.h>
 #include <KeyValues.h>
 #include "engine/IEngineSound.h"
@@ -1439,6 +1440,7 @@ bool CBaseEntity::GetParametersForSound( const char *soundname, HSOUNDSCRIPTHAND
 
 HSOUNDSCRIPTHANDLE CBaseEntity::PrecacheScriptSound( const char *soundname )
 {
+	GH_HITCH_SCOPE("shared.PrecacheScriptSound",soundname);
 #if !defined( CLIENT_DLL )
 	return g_SoundEmitterSystem.PrecacheScriptSound( soundname );
 #else

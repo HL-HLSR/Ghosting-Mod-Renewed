@@ -279,7 +279,7 @@ void CGameRules::RefreshSkillData ( bool forceUpdate )
 	{
 		// gh_load_profile 1: a part of server LevelInit (the game rules are made in CWorld::Precache,
 		// inside its engine->LoadGameState or MapEntity_ParseAllEntities); see CServerGameDLL::LevelInit.
-		CGhLoadPart ghPart( "  LevelInit: skill cfg exec" );
+		CGhLoadPart ghPart( "  LevelInit: skill cfg exec" , __FILE__, __LINE__ );
 		engine->ServerCommand( szExec );
 		engine->ServerExecute();
 	}
@@ -289,7 +289,7 @@ void CGameRules::RefreshSkillData ( bool forceUpdate )
 	Q_snprintf( szExec,sizeof(szExec), "exec skill%d.cfg\n", GetSkillLevel() );
 
 	{
-		CGhLoadPart ghPart( "  LevelInit: skill cfg exec" );	// gh_load_profile 1, as above
+		CGhLoadPart ghPart( "  LevelInit: skill cfg exec" , __FILE__, __LINE__ );	// gh_load_profile 1, as above
 		engine->ServerCommand( szExec );
 		engine->ServerExecute();
 	}

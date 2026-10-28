@@ -1272,6 +1272,25 @@ CSoundEnvelopeController &CSoundEnvelopeController::GetController( void )
 class CSoundPatchSaveRestoreOps : public CClassPtrSaveRestoreOps
 {
 public:
+	// This field owns the patch. Restore's EmptyFields must retire a sound
+	// created by Spawn before clearing its only entity-owned pointer.
+	virtual void MakeEmpty( const SaveRestoreFieldInfo_t &fieldInfo )
+	{
+		CSoundPatch** patches = (CSoundPatch**)fieldInfo.pField;
+		const int count = fieldInfo.pTypeDesc->fieldSize;
+		for ( int i = 0; i < count; ++i )
+		{
+			CSoundPatch* patch = patches[i];
+			if ( !patch ) continue;
+			// Shallow aliases within one array do not create a second owner.
+			for ( int j = i + 1; j < count; ++j )
+				if ( patches[j] == patch ) patches[j] = NULL;
+			patches[i] = NULL;
+			// Transfer ownership to the local before callbacks can reenter.
+			g_Controller.SoundDestroy( patch );
+		}
+	}
+
 	virtual void Save( const SaveRestoreFieldInfo_t &fieldInfo, ISave *pSave )
 	{
 		pSave->StartBlock();

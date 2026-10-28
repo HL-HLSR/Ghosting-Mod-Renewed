@@ -3,6 +3,7 @@
 // The rules and the pure decision are in gh_fast_reconnect.h.
 #include "cbase.h"
 #include "gh_fast_reconnect.h"
+#include "sgt_host_bridge.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -107,6 +108,9 @@ static void GhFr_Run(GhFrPoint point) {
 }
 
 static void GhFastReconnectChanged(IConVar* var, const char* pOldValue, float flOldValue) {
+#if defined(SGT_INTEGRATION_BUILD)
+	GhOptimizeBridge_LegacyChanged(SGT_SETTING_RECONNECT);
+#else
 	if (gh_fast_reconnect.GetBool()) {
 		// Turned on again (off -> on only; ConVar also calls back for a set to
 		// the same value): an explicit request, so a value the user changed
@@ -119,15 +123,22 @@ static void GhFastReconnectChanged(IConVar* var, const char* pOldValue, float fl
 	}
 	if (s_GhFrOwned)
 		GhFr_Run(GH_FR_AT_DISABLE);
+#endif
 }
 
 void GhFastReconnect_LevelInit(bool dedicated, int maxClients) {
+#if !defined(SGT_INTEGRATION_BUILD)
 	s_GhFrDedicated = dedicated;
 	s_GhFrMaxClients = maxClients;
 	GhFr_Run(GH_FR_AT_LEVELINIT);
+#else
+	(void)dedicated; (void)maxClients;
+#endif
 }
 
 void GhFastReconnect_DLLShutdown() {
+#if !defined(SGT_INTEGRATION_BUILD)
 	if (s_GhFrOwned)
 		GhFr_Run(GH_FR_AT_SHUTDOWN);
+#endif
 }

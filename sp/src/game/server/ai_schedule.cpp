@@ -48,7 +48,12 @@ void CAI_SchedulesManager::CreateStringRegistries( void )
 	CAI_BaseNPC::gm_SquadSlotNamespace.Clear();
 
 	CAI_BaseNPC::m_pActivitySR = new CStringRegistry();
+	// Retire the old generation only after the original replacement completes.
+	// Do not change the event counter or free borrowed names during entity teardown.
+	CStringRegistry* previousEventSR = CAI_BaseNPC::m_pEventSR;
 	CAI_BaseNPC::m_pEventSR = new CStringRegistry();
+	if ( previousEventSR != CAI_BaseNPC::m_pEventSR )
+		delete previousEventSR;
 }
 
 //-----------------------------------------------------------------------------

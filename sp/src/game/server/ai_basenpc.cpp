@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "gh_hitch_trace.h"
 
 #include "ai_basenpc.h"
 #include "fmtstr.h"
@@ -3900,6 +3901,7 @@ bool CAI_BaseNPC::CheckPVSCondition()
 
 void CAI_BaseNPC::NPCThink( void )
 {
+	GH_HITCH_DEEP_SCOPE("server.NPCThink",GetClassname());
 	if ( m_bCheckContacts )
 	{
 		CheckPhysicsContacts();

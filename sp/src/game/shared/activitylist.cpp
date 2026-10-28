@@ -49,10 +49,31 @@ void ActivityList_Init( void )
 	g_HighestActivity = 0;
 }
 
+// The cache owns the deep copies; entries and NPC preparation only borrow them.
+// Do not add a destructor to CActivityRemap: it is shallow-copied in several places.
+static void ActivityList_FreeRemapExtraBlocks()
+{
+	CUtlVector< KeyValues* > blocks;
+	for ( int i = m_ActivityRemapDatabase.First(); i != m_ActivityRemapDatabase.InvalidIndex(); i = m_ActivityRemapDatabase.Next( i ) )
+	{
+		CUtlVector< CActivityRemap >& entries = m_ActivityRemapDatabase[i].m_cachedActivityRemaps;
+		for ( int j = 0; j < entries.Count(); ++j )
+		{
+			KeyValues* block = entries[j].GetExtraKeyValueBlock();
+			if ( block && blocks.Find( block ) == blocks.InvalidIndex() )
+				blocks.AddToTail( block );
+			entries[j].SetExtraKeyValueBlock( NULL );
+		}
+	}
+	for ( int i = 0; i < blocks.Count(); ++i )
+		blocks[i]->deleteThis();
+}
+
 void ActivityList_Free( void )
 {
 	g_ActivityStrings.ClearStrings();
 	g_ActivityList.Purge();
+	ActivityList_FreeRemapExtraBlocks();
 	m_ActivityRemapDatabase.Purge();
 
 	// So studiohdrs can reindex activity indices
@@ -2361,6 +2382,7 @@ void UTIL_LoadActivityRemapFile( const char *filename, const char *section, CUtl
 	}
 
 	KeyValues *pkvFile = new KeyValues( section );
+	KeyValues::AutoDelete deleteFile( pkvFile ); // both load success and failure
 
 	if ( pkvFile->LoadFromFile( filesystem, filename, NULL ) )
 	{
@@ -2399,6 +2421,10 @@ void UTIL_LoadActivityRemapFile( const char *filename, const char *section, CUtl
 					}
 					else if ( !stricmp( pKeyName, "extra" ) )
 					{
+						// A repeated extra block replaces the earlier one, as before,
+						// but the superseded deep copy has no remaining borrower.
+						KeyValues* previous = actMap.GetExtraKeyValueBlock();
+						if ( previous ) previous->deleteThis();
 						actMap.SetExtraKeyValueBlock( pRemapKey->MakeCopy() );
 					}
 

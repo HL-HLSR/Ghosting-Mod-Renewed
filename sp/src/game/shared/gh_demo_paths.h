@@ -1,0 +1,76 @@
+#pragma once
+// Portable filename contract shared by the SDK host, provider and fixtures.
+// No ABI structs, engine objects or filesystem search paths cross this helper.
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <limits.h>
+
+namespace GhDemoPath {
+inline bool Identifier(const char* p, size_t max) {
+    if(!p||!*p||strlen(p)>max||strstr(p,".."))return false;
+    for(;*p;++p)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='_'||*p=='-'||*p=='.'))return false;
+    return true;
+}
+inline bool SafeStem(const char* p) { return Identifier(p,64); }
+inline unsigned Digits(const char* p, unsigned n) {
+    unsigned v=0;for(unsigned i=0;i<n;++i){if(p[i]<'0'||p[i]>'9')return UINT_MAX;v=v*10+(unsigned)(p[i]-'0');}return v;
+}
+inline bool DatedStem(const char* p) {
+    if(!p)return false;const size_t n=strlen(p);if(n<23||n>28)return false;
+    if(p[4]!='-'||p[7]!='-'||p[10]!='_'||p[13]!='-'||p[16]!='-'||p[19]!='-')return false;
+    const unsigned year=Digits(p,4),month=Digits(p+5,2),day=Digits(p+8,2);
+    if(year<1000||year>9999||month<1||month>12||day<1)return false;
+    const unsigned days[]={31,28,31,30,31,30,31,31,30,31,30,31};
+    const unsigned leap=(year%4==0&&(year%100!=0||year%400==0))?1u:0u;
+    if(day>days[month-1]+(month==2?leap:0))return false;
+    if(Digits(p+11,2)>23||Digits(p+14,2)>59||Digits(p+17,2)>59||Digits(p+20,3)>999)return false;
+    if(n==23)return true;
+    if(p[23]!='-'||n==24||p[24]=='0')return false;
+    const unsigned suffix=Digits(p+24,(unsigned)n-24);return suffix>=2&&suffix<=9999;
+}
+inline bool SegmentLeaf(const char* p) {
+    if(!p||strncmp(p,"segment",7))return false;
+    p+=7;const char* first=p;while(*p>='0'&&*p<='9')++p;
+    const unsigned n=(unsigned)(p-first);if(n<3||n>4)return false;
+    const unsigned segment=Digits(first,n);if(!segment||segment>4096||(segment<1000?n!=3:n!=4))return false;
+    if(*p=='_') {
+        first=++p;if(*p=='0')return false;unsigned split=0;
+        while(*p>='0'&&*p<='9'){const unsigned digit=(unsigned)(*p-'0');if(split>(UINT_MAX-digit)/10)return false;split=split*10+digit;++p;}
+        if(p==first||split<2)return false;
+    }
+    return !strcmp(p,".dem");
+}
+inline bool SafeFile(const char* p) {
+    if(!p||strncmp(p,"demos/",6))return false;
+    const char* leaf=p+6;const size_t n=strlen(leaf);if(n<=4||n>=150)return false;
+    const char* slash=strchr(leaf,'/');
+    if(!slash)return Identifier(leaf,149)&&!strcmp(leaf+n-4,".dem");
+    const size_t folder=(size_t)(slash-leaf);if(folder>=65)return false;
+    char stem[65];memcpy(stem,leaf,folder);stem[folder]=0;
+    return DatedStem(stem)&&SegmentLeaf(slash+1);
+}
+inline bool SegmentName(const char* stem, unsigned segment, char* out, size_t capacity) {
+    if(!out||!capacity)return false;out[0]=0;if(!SafeStem(stem)||!segment||segment>4096)return false;
+    // Source bans CRT printf formatting through platform.h macros. Assemble
+    // the exact bounded path without depending on SDK or CRT format symbols.
+    char digits[10];size_t count=0;
+    do { digits[count++]=(char)('0'+segment%10);segment/=10; } while(segment);
+    while(count<3)digits[count++]='0';
+    const char* middle=DatedStem(stem)?"/segment":"_seg";
+    const size_t stemLength=strlen(stem),middleLength=strlen(middle);
+    const size_t length=6+stemLength+middleLength+count;
+    if(length>=capacity)return false;
+    memcpy(out,"demos/",6);memcpy(out+6,stem,stemLength);memcpy(out+6+stemLength,middle,middleLength);
+    for(size_t i=0;i<count;++i)out[6+stemLength+middleLength+i]=digits[count-1-i];
+    out[length]=0;return true;
+}
+inline bool PlaylistName(const char* stem, char* out, size_t capacity) {
+    if(!out||!capacity)return false;out[0]=0;if(!SafeStem(stem))return false;
+    const char* suffix=DatedStem(stem)?"/run.ghplaylist":".ghplaylist";
+    const size_t stemLength=strlen(stem),suffixLength=strlen(suffix),length=6+stemLength+suffixLength;
+    if(length>=capacity)return false;
+    memcpy(out,"demos/",6);memcpy(out+6,stem,stemLength);memcpy(out+6+stemLength,suffix,suffixLength+1);
+    return true;
+}
+}

@@ -17,6 +17,7 @@
 #include "tier0/icommandline.h"
 #include "gh_fast_load_soundscapes.h"
 #include "gh_load_profile.h"
+#include "sgt_host_bridge.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -44,8 +45,11 @@ struct loopingsound_t
 ConVar soundscape_fadetime( "soundscape_fadetime", "3.0", FCVAR_CHEAT, "Time to crossfade sound effects between soundscapes" );
 
 // See gh_fast_load_soundscapes.h. The server's table has its own switch, gh_fast_load_soundscapes.
+static void GhOptimizeClientSoundscapesChanged(IConVar*, const char*, float) {
+	GhOptimizeBridge_LegacyChanged(SGT_SETTING_CL_SOUNDSCAPES);
+}
 static ConVar gh_fast_load_cl_soundscapes( "gh_fast_load_cl_soundscapes", "1", FCVAR_ARCHIVE,
-	"Fast soundscape reload (client): a level init on the same map, with the same soundscape manifest, listed files and map file (by content), keeps the parsed soundscape scripts instead of reading every file again. 0 parses at every level init (stock)." );
+	"Fast soundscape reload (client): a level init on the same map, with the same soundscape manifest, listed files and map file (by content), keeps the parsed soundscape scripts instead of reading every file again. 0 parses at every level init (stock).", GhOptimizeClientSoundscapesChanged );
 
 #include "interval.h"
 
@@ -108,13 +112,21 @@ public:
 	{
 		// gh_fast_load_cl_soundscapes: keep the parsed scripts when a new parse would build the
 		// same ones. NULL is the path ID of AddSoundScapeFile's LoadFromFile.
+#if defined(SGT_INTEGRATION_BUILD)
+		const bool bFast = GhOptimizeBridge_SoundscapeEnabled();
+#else
 		const bool bFast = gh_fast_load_cl_soundscapes.GetBool();
+#endif
 		GhSoundscapeKey key;
 		GhSoundscapeKey_Forget( key );
 		CGhSoundscapeBytes bytes;
 		if ( bFast )
 			GhSoundscapeKey_Read( key, m_ghParsedKey, m_ghParsedFiles, MapName(), NULL, &bytes );
+#if defined(SGT_INTEGRATION_BUILD)
+		if ( bFast && GhOptimizeBridge_SoundscapeKeep(key) )
+#else
 		if ( bFast && GhSoundscapeKey_Same( m_ghParsedKey, key ) )
+#endif
 		{
 			// What Shutdown + Init reset besides the parsed scripts.
 			StopPlayback();
@@ -130,6 +142,7 @@ public:
 			if ( bFast )
 			{
 				m_ghParsedKey = key;	// read before the parse; Shutdown forgot the old one
+				GhOptimizeBridge_SoundscapeRemember(key);
 				GhLoadMark( "client soundscapes parsed" );
 			}
 		}
@@ -442,6 +455,7 @@ void C_SoundscapeSystem::Shutdown()
 	StopPlayback();
 	m_soundscapes.RemoveAll();
 	GhSoundscapeKey_Forget( m_ghParsedKey );	// cl_soundscape_flush parses without a key
+	GhOptimizeBridge_SoundscapeForget();
 
 	while ( m_SoundscapeScripts.Count() > 0 )
 	{

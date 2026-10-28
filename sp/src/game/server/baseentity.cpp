@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "gh_hitch_trace.h"
 #include "globalstate.h"
 #include "isaverestore.h"
 #include "client.h"
@@ -4906,6 +4907,7 @@ void CBaseEntity::PrecacheModelComponents( int nModelIndex )
 //-----------------------------------------------------------------------------
 int CBaseEntity::PrecacheModel( const char *name, bool bPreload )
 {
+	GH_HITCH_SCOPE("server.PrecacheModel",name);
 	if ( !name || !*name )
 	{
 		Msg( "Attempting to precache model, but model name is NULL\n");

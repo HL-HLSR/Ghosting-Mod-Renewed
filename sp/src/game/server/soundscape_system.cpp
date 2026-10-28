@@ -12,6 +12,7 @@
 #include "filesystem.h"
 #include "game.h"
 #include "gh_load_profile.h"
+#include "sgt_host_bridge.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -59,8 +60,11 @@ CSoundscapeSystem g_SoundscapeSystem( "CSoundscapeSystem" );
 extern ConVar soundscape_debug;
 
 // See gh_fast_load_soundscapes.h.
+static void GhOptimizeSoundscapesChanged(IConVar*, const char*, float) {
+	GhOptimizeBridge_LegacyChanged(SGT_SETTING_SOUNDSCAPES);
+}
 static ConVar gh_fast_load_soundscapes( "gh_fast_load_soundscapes", "1", FCVAR_ARCHIVE,
-	"Fast soundscape reload (server): a level init on the same map, with the same soundscape manifest, listed files and map file (by content), keeps the parsed soundscape table instead of reading every file again. 0 parses at every level init (stock)." );
+	"Fast soundscape reload (server): a level init on the same map, with the same soundscape manifest, listed files and map file (by content), keeps the parsed soundscape table instead of reading every file again. 0 parses at every level init (stock).", GhOptimizeSoundscapesChanged );
 
 void CSoundscapeSystem::AddSoundscapeFile( const char *filename )
 {
@@ -181,6 +185,7 @@ void CSoundscapeSystem::FlushSoundscapes( void )
 	m_soundscapeCount = 0;
 	m_soundscapes.ClearStrings();
 	GhSoundscapeKey_Forget( m_ghParsedKey );	// soundscape_flush parses without a key
+	GhOptimizeBridge_SoundscapeForget();
 }
 
 void CSoundscapeSystem::Shutdown()
@@ -202,14 +207,22 @@ void CSoundscapeSystem::LevelInitPreEntity()
 	// another map than the last parse the key is not read: this level init parses anyway,
 	// and the next one on the same map reads it (gh_fast_load_soundscapes.h).
 	const char *pMap = STRING( gpGlobals->mapname );
+#if defined(SGT_INTEGRATION_BUILD)
+	const bool bFast = !IsX360() && GhOptimizeBridge_SoundscapeEnabled();
+#else
 	const bool bFast = !IsX360() && gh_fast_load_soundscapes.GetBool();
+#endif
 	const bool bSameMap = bFast && m_ghParsedMap == pMap;
 	GhSoundscapeKey key;
 	GhSoundscapeKey_Forget( key );
 	if ( bSameMap )
 	{
 		GhSoundscapeKey_Read( key, m_ghParsedKey, m_ghParsedFiles, pMap, "GAME" );
+#if defined(SGT_INTEGRATION_BUILD)
+		if ( GhOptimizeBridge_SoundscapeKeep(key) )
+#else
 		if ( GhSoundscapeKey_Same( m_ghParsedKey, key ) )
+#endif
 		{
 			// What Shutdown + Init reset besides the parsed table.
 			m_soundscapeEntities.RemoveAll();
@@ -224,6 +237,7 @@ void CSoundscapeSystem::LevelInitPreEntity()
 	{
 		m_ghParsedKey = key;	// read before the parse (none on a new map); Shutdown forgot the old one
 		m_ghParsedMap = pMap;
+		GhOptimizeBridge_SoundscapeRemember(key);
 		GhLoadMark( bSameMap ? "server soundscapes parsed" : "server soundscapes parsed, map changed" );
 	}
 }

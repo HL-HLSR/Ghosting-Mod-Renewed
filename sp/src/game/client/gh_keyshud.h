@@ -23,3 +23,5 @@ int GhKeys_WheelBits();
 // CHLClient::DecodeUserCmdFromBuffer; the key panel reads that command's
 // buttons instead of this machine's keyboard while a demo plays.
 void GhKeys_NoteDemoUserCmd( int nSequenceNumber );
+void GhKeys_ResetDemoInput();
+bool GhKeys_DemoInputReady();

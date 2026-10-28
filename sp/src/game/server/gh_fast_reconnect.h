@@ -62,8 +62,10 @@ inline bool GhFastReconnect_IsLocalSP(bool dedicated, int maxClients) {
 }
 
 inline bool GhFastReconnect_Same(float a, float b) {
-	const float d = a - b;
-	return d < 0.001f && d > -0.001f;
+	// These are the floats actually stored by ConVar, not measurements. The
+	// target 20 is exactly representable: an epsilon would lose ownership of
+	// a successful near-target write, or overwrite a user's later near value.
+	return a == b;
 }
 
 // What to do at one decision point. Pure: no engine, no cvars, no globals.

@@ -318,6 +318,7 @@ protected:
 	// gh: the second half of ChatPrintf - everything from the first side effect
 	// onwards.
 	void					GhEmitChatLine( const char *pmsg, int iPlayerIndex, bool bSound, int nSource );
+	void                    GhResetIdleAppearance();
 	int					m_iFontHeight;
 
 	CHudChatHistory			*m_pChatHistory;

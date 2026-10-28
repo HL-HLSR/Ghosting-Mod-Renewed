@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "gh_hitch_trace.h"
 #include "gh_demo_client_api.h"
 #include "gh_load_profile.h"
 #include "view.h"
@@ -1074,6 +1075,7 @@ void CViewRender::SetUpOverView()
 //-----------------------------------------------------------------------------
 void CViewRender::Render( vrect_t *rect )
 {
+	GH_HITCH_SCOPE("client.main_view_render","");
     GhDemoBeginFrame();
 	Assert(s_DbgSetupOrigin == m_View.origin);
 	Assert(s_DbgSetupAngles == m_View.angles);

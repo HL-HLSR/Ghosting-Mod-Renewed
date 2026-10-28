@@ -605,7 +605,7 @@ void CWorld::Precache( void )
 	{
 		// gh_load_profile 1: a part of server LevelInit (this runs inside its engine->LoadGameState
 		// or MapEntity_ParseAllEntities); see CServerGameDLL::LevelInit.
-		CGhLoadPart ghPart( "  LevelInit: game systems LevelInitPreEntity" );
+		CGhLoadPart ghPart( "  LevelInit: game systems LevelInitPreEntity" , __FILE__, __LINE__ );
 		IGameSystem::LevelInitPreEntityAllSystems( STRING( GetModelName() ) );
 	}
 

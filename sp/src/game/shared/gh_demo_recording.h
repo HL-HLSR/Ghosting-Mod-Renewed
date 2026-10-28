@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gh_input_validation.h"
+#include "gh_demo_paths.h"
 
 // Private, local recorder interface. Playback separately accepts validated local
 // filenames, never arbitrary external paths. Both game DLLs must match.
@@ -30,14 +31,8 @@ struct GhDemoClock {
 };
 
 namespace GhDemo {
-inline bool SafeStem(const char* name) { return GhInput::SafeIdentifier(name, 64); }
-inline bool SafeFile(const char* name) {
-    if (!name || strncmp(name, "demos/", 6)) return false;
-    const char* leaf = name + 6;
-    const size_t length = strlen(leaf);
-    return length > 4 && length < 150 && GhInput::SafeIdentifier(leaf, 149) &&
-        strcmp(leaf + length - 4, ".dem") == 0;
-}
+inline bool SafeStem(const char* name) { return GhDemoPath::SafeStem(name); }
+inline bool SafeFile(const char* name) { return GhDemoPath::SafeFile(name); }
 inline bool NativeFooter(const unsigned char* tail, int bytes, const unsigned char* tick, int protocol) {
     if (!tail || !tick || (protocol != 3 && protocol != 4)) return false;
     const int full = protocol == 3 ? 5 : 6;
@@ -54,7 +49,7 @@ inline bool NativeFooter(const unsigned char* tail, int bytes, const unsigned ch
 // Segment n of a session (1-based). The engine lower-cases recorded names, so
 // stems are lower case too and manifests match the files exactly.
 inline void SegmentName(const char* stem, int segment, char* out, size_t size) {
-    Q_snprintf(out, size, "demos/%s_seg%03d", stem, segment);
+    GhDemoPath::SegmentName(stem, (unsigned)segment, out, size);
 }
 }
 

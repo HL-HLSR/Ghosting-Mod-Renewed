@@ -9,6 +9,7 @@
 
 
 #include "cbase.h"
+#include "gh_hitch_trace.h"
 #include "coordsize.h"
 #include "entitylist.h"
 #include "vcollide_parse.h"
@@ -1670,6 +1671,7 @@ void PortalPhysFrame( float deltaTime ) //small wrapper for PhysFrame that simul
 // Advance physics by time (in seconds)
 void PhysFrame( float deltaTime )
 {
+	GH_HITCH_SCOPE("server.PhysFrame","");
 	static int lastObjectCount = 0;
 	entitem_t *pItem;
 

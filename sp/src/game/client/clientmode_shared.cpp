@@ -25,6 +25,7 @@
 #include "vgui_int.h"
 #include "hud_macros.h"
 #include "gh_keyshud.h"
+#include "gh_demo_client_api.h"
 #include "ghost_keys.h"
 #include "hltvcamera.h"
 #include "particlemgr.h"
@@ -501,7 +502,7 @@ void ClientModeShared::OverrideMouseInput( float *x, float *y )
 //-----------------------------------------------------------------------------
 bool ClientModeShared::ShouldDrawViewModel()
 {
-	return true;
+    return true;
 }
 
 bool ClientModeShared::ShouldDrawDetailObjects( )
@@ -535,7 +536,7 @@ HeadtrackMovementMode_t ClientModeShared::ShouldOverrideHeadtrackControl()
 //-----------------------------------------------------------------------------
 bool ClientModeShared::ShouldDrawCrosshair( void )
 {
-	return true;
+    return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -583,6 +584,8 @@ void ClientModeShared::PostRender()
 
 void ClientModeShared::PostRenderVGui()
 {
+    // Publish the completed current HUD pass; no UI or engine mutation here.
+    GhDemoHudPainted();
 }
 
 //-----------------------------------------------------------------------------
@@ -638,6 +641,7 @@ void ClientModeShared::ProcessInput(bool bActive)
 //-----------------------------------------------------------------------------
 int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
 {
+    if(down&&keynum==KEY_ESCAPE)GhDemoViewerEscape();
 	if ( engine->Con_IsVisible() )
 		return 1;
 

@@ -18,6 +18,9 @@
 #include "tools/bonelist.h"
 #include <KeyValues.h>
 #include "hltvcamera.h"
+#include "gh_viewmodel_trace.h"
+#include "gh_viewmodel_restore_state.h"
+#include "tier0/threadtools.h"
 
 #if defined( REPLAY_ENABLED )
 #include "replay/replaycamera.h"
@@ -31,6 +34,57 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+static ConVar gh_optimize_viewmodel_restore( "gh_optimize_viewmodel_restore", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Initialize empty client viewmodel facing history before weapon lag after creation or restore." );
+bool GhOptimizeViewModelRestoreEnabled() { return gh_optimize_viewmodel_restore.GetBool(); }
+
+// The bounded research trace is developer-only. Release builds expose no trace commands.
+#if defined(GH_DEVELOPER_VIEWMODEL_TRACE)
+namespace {
+struct GhVMTraceRow {
+	unsigned sequence, flags, bits[16], curtime, frametime;
+	int frame, tick, entity, count; double realtime; const void *identity; const char *stage;
+};
+static GhVMTraceRow s_vmTrace[4096];
+static unsigned s_vmTraceRows = 0, s_vmTraceOverflows = 0;
+static bool s_vmTraceEnabled = false;
+}
+bool GhViewModelTraceActive( int slot, const void *owner ) {
+	return s_vmTraceEnabled && ThreadInMainThread() && slot == 0 && owner && owner == C_BasePlayer::GetLocalPlayer();
+}
+void GhViewModelTraceRecord( const char *stage, int entity, const void *identity, unsigned flags, const float *values, int count ) {
+	if ( !s_vmTraceEnabled || !ThreadInMainThread() ) return;
+	GhVMTraceRow &r = s_vmTrace[s_vmTraceRows % ARRAYSIZE(s_vmTrace)];
+	memset(&r, 0, sizeof(r)); r.sequence = s_vmTraceRows++; r.stage = stage; r.entity = entity; r.identity = identity; r.flags = flags;
+	r.frame = gpGlobals->framecount; r.tick = gpGlobals->tickcount; r.realtime = Plat_FloatTime(); r.count = clamp(count, 0, 16);
+	memcpy(&r.curtime, &gpGlobals->curtime, 4); memcpy(&r.frametime, &gpGlobals->frametime, 4);
+	if ( r.count ) memcpy(r.bits, values, r.count * sizeof(float));
+	if ( s_vmTraceRows > ARRAYSIZE(s_vmTrace) ) ++s_vmTraceOverflows;
+}
+CON_COMMAND( gh_optimize_viewmodel_trace_begin, "Begin bounded passive local slot-0 viewmodel trace (diagnostic)." ) {
+	if ( !ThreadInMainThread() ) return;
+	s_vmTraceRows = s_vmTraceOverflows = 0; s_vmTraceEnabled = true;
+	Msg("[GH vm] begin version=1 capacity=4096 float_encoding=ieee754_hex\n");
+}
+CON_COMMAND( gh_optimize_viewmodel_trace_end, "Stop viewmodel trace without dumping." ) {
+	if ( ThreadInMainThread() ) s_vmTraceEnabled = false;
+}
+CON_COMMAND( gh_optimize_viewmodel_trace_dump, "Freeze and dump bounded viewmodel trace (after capture only)." ) {
+	if ( !ThreadInMainThread() ) return;
+	s_vmTraceEnabled = false;
+	Msg("[GH vm] dump version=1 rows=%u overwritten=%u schema=seq,frame,tick,realtime,curtime_hex,frametime_hex,stage,entity,identity,flags,count,v0..v15_hex\n", s_vmTraceRows, s_vmTraceOverflows);
+	const unsigned first = s_vmTraceRows > ARRAYSIZE(s_vmTrace) ? s_vmTraceRows - ARRAYSIZE(s_vmTrace) : 0;
+	for ( unsigned i = first; i < s_vmTraceRows; ++i ) {
+		const GhVMTraceRow &r = s_vmTrace[i % ARRAYSIZE(s_vmTrace)];
+		char line[768]; int n = Q_snprintf(line, sizeof(line), "[GH vm] row %u %d %d %.9f %08x %08x %s %d %p %u %d", r.sequence, r.frame, r.tick, r.realtime, r.curtime, r.frametime, r.stage, r.entity, r.identity, r.flags, r.count);
+		for ( int j = 0; j < 16; ++j ) n += Q_snprintf(line+n, sizeof(line)-n, " %08x", r.bits[j]);
+		Msg("%s\n", line);
+	}
+	Msg("[GH vm] end\n");
+}
+
+#endif // GH_DEVELOPER_VIEWMODEL_TRACE
 
 #if defined( CSTRIKE_DLL ) || defined( HL2_CLIENT_DLL )
 	// gh: opened up to HL2. Everything the flip needs was already here and
@@ -177,6 +231,7 @@ bool C_BaseViewModel::Interpolate( float currentTime )
 	}
 
 	// Prediction errors?	
+	if ( GhViewModelTraceActive(ViewModelIndex(), GetOwner()) ) { const float v[] = { elapsed_time, m_flAnimTime, currentTime, float(GetPredictable()), float(GetSequence()), GetCycle(), float(m_nOldAnimationParity), float(m_nAnimationParity), gpGlobals->interpolation_amount }; GhViewModelTraceRecord("interp_elapsed", entindex(), this, 0, v, ARRAYSIZE(v)); }
 	if ( elapsed_time < 0 )
 	{
 		elapsed_time = 0;
@@ -196,6 +251,7 @@ bool C_BaseViewModel::Interpolate( float currentTime )
 	}
 
 	SetCycle( dt );
+	if ( GhViewModelTraceActive(ViewModelIndex(), GetOwner()) ) GhViewModelTraceRecord("interp_cycle", entindex(), this, 0, &dt, 1);
 	return bret;
 }
 
@@ -288,7 +344,9 @@ bool C_BaseViewModel::ShouldDraw()
 #endif
 	else
 	{
-		return BaseClass::ShouldDraw();
+		const bool result = BaseClass::ShouldDraw();
+		if ( GhViewModelTraceActive(ViewModelIndex(), GetOwner()) ) { const float v[] = { float(result), float(GetEffects()), float(GetModelIndex()), float(GetRenderMode()), float(IsDormant()), float(IsDynamicModelLoading()) }; GhViewModelTraceRecord("should_draw", entindex(), this, 0, v, ARRAYSIZE(v)); }
+		return result;
 	}
 }
 
@@ -298,17 +356,26 @@ bool C_BaseViewModel::ShouldDraw()
 //-----------------------------------------------------------------------------
 int C_BaseViewModel::DrawModel( int flags )
 {
+	const bool ghTrace = GhViewModelTraceActive(ViewModelIndex(), GetOwner());
+	if ( ghTrace ) { const float v[] = { float(m_bReadyToDraw), float(GetSequence()), GetCycle(), float(m_nOldAnimationParity), float(m_nAnimationParity), m_flAnimTime, float(GetEffects()), float(GetModelIndex()) }; GhViewModelTraceRecord("draw_enter", entindex(), this, flags, v, ARRAYSIZE(v)); }
 	if ( !m_bReadyToDraw )
+	{
+		if ( ghTrace ) GhViewModelTraceRecord("draw_not_ready", entindex(), this, flags, NULL, 0);
 		return 0;
+	}
 
 	if ( flags & STUDIO_RENDER )
 	{
 		// Determine blending amount and tell engine
 		float blend = (float)( GetFxBlend() / 255.0f );
+		if ( ghTrace ) GhViewModelTraceRecord("draw_blend", entindex(), this, flags, &blend, 1);
 
 		// Totally gone
 		if ( blend <= 0.0f )
+		{
+			if ( ghTrace ) GhViewModelTraceRecord("draw_no_blend", entindex(), this, flags, NULL, 0);
 			return 0;
+		}
 
 		// Tell engine
 		render->SetBlend( blend );
@@ -349,6 +416,7 @@ int C_BaseViewModel::DrawModel( int flags )
 		}
 	}
 
+	if ( ghTrace ) { const float v[] = { float(ret), GetCycle(), float(m_nOldAnimationParity), float(m_nAnimationParity) }; GhViewModelTraceRecord("draw_exit", entindex(), this, flags, v, ARRAYSIZE(v)); }
 	return ret;
 }
 
@@ -453,6 +521,7 @@ void C_BaseViewModel::UpdateAnimationParity( void )
 	// tells us if we need to reset the animation.
 	if ( m_nOldAnimationParity != m_nAnimationParity && !GetPredictable() )
 	{
+		if ( GhViewModelTraceActive(ViewModelIndex(), GetOwner()) ) { const float v[] = { float(m_nOldAnimationParity), float(m_nAnimationParity), GetCycle(), m_flAnimTime }; GhViewModelTraceRecord("parity_reset", entindex(), this, 0, v, ARRAYSIZE(v)); }
 		float curtime = (pPlayer && IsIntermediateDataAllocated()) ? pPlayer->GetFinalPredictedTime() : gpGlobals->curtime;
 		// FIXME: this is bad
 		// Simulate a networked m_flAnimTime and m_flCycle
@@ -470,6 +539,7 @@ void C_BaseViewModel::OnDataChanged( DataUpdateType_t updateType )
 {
 	SetPredictionEligible( true );
 	BaseClass::OnDataChanged(updateType);
+	if ( GhViewModelTraceActive(ViewModelIndex(), GetOwner()) ) { const float v[] = { float(GetSequence()), GetCycle(), float(m_nOldAnimationParity), float(m_nAnimationParity), m_flAnimTime }; GhViewModelTraceRecord(updateType == DATA_UPDATE_CREATED ? "created" : "data_changed", entindex(), this, GetEffects(), v, ARRAYSIZE(v)); }
 }
 
 void C_BaseViewModel::PostDataUpdate( DataUpdateType_t updateType )
@@ -487,6 +557,7 @@ void C_BaseViewModel::AddEntity( void )
 	// Server says don't interpolate this frame, so set previous info to new info.
 	if ( IsNoInterpolationFrame() )
 	{
+		if ( GhViewModelTraceActive(ViewModelIndex(), GetOwner()) ) GhViewModelTraceRecord("reset_latched", entindex(), this, GetEffects(), NULL, 0);
 		ResetLatched();
 	}
 }

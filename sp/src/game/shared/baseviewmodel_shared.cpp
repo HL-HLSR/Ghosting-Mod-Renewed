@@ -9,6 +9,8 @@
 #include "datacache/imdlcache.h"
 
 #if defined( CLIENT_DLL )
+#include "gh_viewmodel_trace.h"
+#include "gh_viewmodel_restore_state.h"
 #include "iprediction.h"
 #include "prediction.h"
 #include "client_virtualreality.h"
@@ -483,6 +485,7 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 
 	SetLocalOrigin( vmorigin );
 	SetLocalAngles( vmangles );
+	if ( GhViewModelTraceActive(ViewModelIndex(), GetOwner()) ) { const float v[] = { eyePosition.x, eyePosition.y, eyePosition.z, vmorigin.x, vmorigin.y, vmorigin.z, vmangles.x, vmangles.y, vmangles.z, eyeAngles.x, eyeAngles.y, eyeAngles.z }; GhViewModelTraceRecord("calc_final", entindex(), this, prediction->InPrediction(), v, ARRAYSIZE(v)); }
 
 #ifdef SIXENSE
 	if( g_pSixenseInput->IsEnabled() && (owner->GetObserverMode()==OBS_MODE_NONE) && !UseVR() )
@@ -527,6 +530,11 @@ void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& o
 	// Calculate our drift
 	Vector	forward;
 	AngleVectors( angles, &forward, NULL, NULL );
+#ifdef CLIENT_DLL
+	const bool ghTrace = GhViewModelTraceActive(ViewModelIndex(), GetOwner());
+	if ( ghTrace ) { const float v[] = { forward.x, forward.y, forward.z, m_vecLastFacing.x, m_vecLastFacing.y, m_vecLastFacing.z, origin.x, origin.y, origin.z, angles.x, angles.y, angles.z }; GhViewModelTraceRecord("lag_enter", entindex(), this, prediction->InPrediction(), v, ARRAYSIZE(v)); }
+	GhViewModelRestoreSeedFacing( m_vecLastFacing.Base(), forward.Base(), GhOptimizeViewModelRestoreEnabled() );
+#endif
 
 	if ( gpGlobals->frametime != 0.0f )
 	{
@@ -572,6 +580,9 @@ void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& o
 	VectorMA( origin, -pitch * 0.035f,	forward,	origin );
 	VectorMA( origin, -pitch * 0.03f,		right,	origin );
 	VectorMA( origin, -pitch * 0.02f,		up,		origin);
+#ifdef CLIENT_DLL
+	if ( ghTrace ) { const float v[] = { m_vecLastFacing.x, m_vecLastFacing.y, m_vecLastFacing.z, origin.x, origin.y, origin.z }; GhViewModelTraceRecord("lag_exit", entindex(), this, prediction->InPrediction(), v, ARRAYSIZE(v)); }
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -598,6 +609,7 @@ static void RecvProxy_Weapon( const CRecvProxyData *pData, void *pStruct, void *
 	CBaseCombatWeapon *pNewWeapon = pViewModel->GetOwningWeapon();
 	if ( pNewWeapon != pOldWeapon )
 	{
+		if ( GhViewModelTraceActive(pViewModel->ViewModelIndex(), pViewModel->GetOwner()) ) { const float v[] = { pViewModel->GetCycle(), pViewModel->m_flAnimTime }; GhViewModelTraceRecord("weapon_reset", pViewModel->entindex(), pViewModel, 0, v, ARRAYSIZE(v)); }
 		// Restart animation at frame 0
 		pViewModel->SetCycle( 0 );
 		pViewModel->m_flAnimTime = gpGlobals->curtime;
@@ -680,6 +692,7 @@ void RecvProxy_SequenceNum( const CRecvProxyData *pData, void *pStruct, void *pO
 	CBaseViewModel *model = (CBaseViewModel *)pStruct;
 	if (pData->m_Value.m_Int != model->GetSequence())
 	{
+		if ( GhViewModelTraceActive(model->ViewModelIndex(), model->GetOwner()) ) { const float v[] = { float(model->GetSequence()), float(pData->m_Value.m_Int), model->GetCycle(), model->m_flAnimTime }; GhViewModelTraceRecord("sequence_reset", model->entindex(), model, 0, v, ARRAYSIZE(v)); }
 		MDLCACHE_CRITICAL_SECTION();
 
 		model->SetSequence(pData->m_Value.m_Int);
