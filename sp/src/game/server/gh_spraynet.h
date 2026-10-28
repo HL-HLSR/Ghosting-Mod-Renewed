@@ -2,34 +2,26 @@
 //
 // Purpose: Moving sprays between players over the ghost server.
 //
-// This module carries bytes and nothing else. It does not know what a VTF is,
-// does not decompress anything and never looks inside a payload - and that is
-// the security design, not an accident of layering.
+// This module carries bytes. It builds no texture and parses no image format;
+// the one thing it does with a stranger's blob before writing it to disk is
+// GhSprayBlob_Check (game/shared/gh_spray_blob.cpp, unit-tested on its own):
+// magic, declared size, a bounded inflate (zlib 1.3.2) into a fixed buffer,
+// the VTF header compared byte for byte with the golden header, and the pixel
+// CRC. Those are comparisons and a hash over bytes, never a structure read
+// from them. A blob that fails is never written, and its sender's stamps are
+// not passed on.
 //
-// Everything that could be dangerous about a picture arriving from a stranger
-// lives in client.dll's gh_spray.cpp instead: the inflate, the bounds, the
-// header whitelist and the CRC check. There are two reasons for putting it
-// there rather than here.
-//
-//   The code that builds a texture from bytes is already in client.dll, and it
-//   is the code the local spray path has been using and testing all along.
-//   Duplicating a second, less-exercised validator in server.dll would mean two
-//   places to get it wrong.
-//
-//   server.dll runs the listen server. Making it parse hostile image data would
-//   put an attacker's bytes in front of the half of the process that owns the
-//   game state.
-//
-// So the split is: server.dll counts bytes, checks sizes and writes a file
-// whose name it computed itself; client.dll decides whether that file is a
-// picture. If client.dll says no, nothing has been rendered and nothing has
-// been trusted.
+// client.dll's gh_spray.cpp keeps its own, older check against its own writer
+// as a second line, and is still the side that decides whether the file on
+// disk becomes a texture. If it says no, nothing has been rendered and nothing
+// has been trusted.
 //
 // The names: our own blob is gh_<crc>.ghs, written by client.dll. Somebody
-// else's is gh_<crc>_<blob crc>.ghs, the second CRC taken over the bytes we
-// received, and a GhSprayStamp carries both so client.dll opens exactly the
-// file this sender delivered. The two DLLs ship together; the host's wire
-// format does not change.
+// else's is remote/gh_<crc>_<blob crc>.ghs (GH_SPRAY_REMOTE_DIR), the second
+// CRC taken over the bytes we received, and a GhSprayStamp carries both so
+// client.dll opens exactly the file this sender delivered. The two DLLs ship
+// together; the host's wire format does not change. client.dll empties the
+// remote folder once at startup.
 //
 // The handover in both directions is a file on disk, exactly as in CS:S, and
 // for the same reason: a usermessage carries at most MAX_USER_MSG_DATA (255)

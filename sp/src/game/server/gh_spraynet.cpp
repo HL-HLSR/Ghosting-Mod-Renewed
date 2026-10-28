@@ -15,14 +15,19 @@
 #include "tier1/utlbuffer.h"
 #include "tier1/checksum_crc.h"
 #include "player.h"
+#include "gh_spray_blob.h"
 
 #include "SFML\include\SFML\Network.hpp"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-// Where the blobs live, next to the textures client.dll builds from them.
+// Where our own blob lives, next to the texture client.dll built it from.
+// Other players' blobs go to GH_SPRAY_REMOTE_DIR (gh_spray_blob.h) instead.
 #define GH_SPRAY_DIR	"materials/vgui/logos"
+
+// The check and this module have to agree on the largest blob.
+COMPILE_TIME_ASSERT( GH_SPRAY_MAX_BYTES == GH_SPRAY_BLOB_LIMIT );
 
 //-----------------------------------------------------------------------------
 // A spray arriving in pieces.
@@ -120,10 +125,14 @@ static void GhSprayNet_BlobPath( unsigned int nCRC, char *pszOut, int nOutLen )
 // With the bytes in the name a stranger's upload can only ever land in a file
 // of its own. GhSpray_LoadRemote (client.dll) reads the same name, checks the
 // blob CRC again and deletes a file that fails.
+//
+// In remote/, apart from our own files: client.dll deletes everything there
+// that GhSprayBlob_IsRemoteFileName accepts once at startup, so a stranger's
+// picture does not stay on this disk past the run it arrived in.
 //-----------------------------------------------------------------------------
 static void GhSprayNet_RemoteBlobPath( unsigned int nCRC, unsigned int nBlobCRC, char *pszOut, int nOutLen )
 {
-	Q_snprintf( pszOut, nOutLen, "%s/gh_%08x_%08x.ghs", GH_SPRAY_DIR, nCRC, nBlobCRC );
+	Q_snprintf( pszOut, nOutLen, "%s/gh_%08x_%08x.ghs", GH_SPRAY_REMOTE_DIR, nCRC, nBlobCRC );
 }
 
 //-----------------------------------------------------------------------------
@@ -225,6 +234,29 @@ static void GhSprayNet_Publish( const char *pszName, unsigned int nCRC, unsigned
 	pEntry->nBlobCRC = nBlobCRC;
 	pEntry->nSerial = ++s_nPublishedSerial;
 	pEntry->bUsed = true;
+}
+
+//-----------------------------------------------------------------------------
+// Senders whose blob GhSprayBlob_Check refused this session, so the console
+// gets one dev line per sender rather than one per upload a hostile host can
+// repeat. Main thread only; emptied with the session. Once full it stops
+// saying anything - the refusals themselves go on regardless.
+//-----------------------------------------------------------------------------
+static char		s_szRefusedSaid[GH_SPRAY_MAX_PUBLISHED][GH_SPRAY_NAME_LEN];
+static int		s_nRefusedSaid = 0;
+
+static void GhSprayNet_SayRefused( const char *pszName, GhSprayBlobResult eResult )
+{
+	for ( int i = 0; i < s_nRefusedSaid; i++ )
+	{
+		if ( !Q_stricmp( s_szRefusedSaid[i], pszName ) )
+			return;
+	}
+	if ( s_nRefusedSaid >= GH_SPRAY_MAX_PUBLISHED )
+		return;
+	Q_strncpy( s_szRefusedSaid[s_nRefusedSaid++], pszName, GH_SPRAY_NAME_LEN );
+	DevMsg( "gh_spray: refused the spray %s sent, before writing it: %s (%d)\n",
+			pszName, GhSprayBlob_ResultName( eResult ), (int)eResult );
 }
 
 
@@ -391,9 +423,9 @@ static void GhSprayNet_TellClient( const char *pszName, unsigned int nCRC, const
 {
 	// Only a picture this session actually delivered from this sender, and only
 	// the one their stamp names. A stamp for anything else (a picture still on
-	// its way, or one refused by GhSprayNet_StoreRemoteBlob) is not drawn: no
-	// file is named for it, and guessing one is what let a stranger's upload be
-	// drawn as somebody else's spray.
+	// its way, or one refused by GhSprayBlob_Check or GhSprayNet_StoreRemoteBlob)
+	// is not drawn: no file is named for it, and guessing one is what let a
+	// stranger's upload be drawn as somebody else's spray.
 	const GhSprayPublished_t *pPub = GhSprayNet_FindPublished( pszName );
 	if ( !pPub || pPub->nCRC != nCRC )
 		return;
@@ -430,7 +462,8 @@ static void GhSprayNet_TellClient( const char *pszName, unsigned int nCRC, const
 
 //-----------------------------------------------------------------------------
 // Stores somebody else's finished blob under its content name. The name is
-// ours, the bytes are not, and nothing here pretends to know what they mean.
+// ours and the bytes are not; the caller has already run GhSprayBlob_Check on
+// them, so only a blob that is one of our own sprays gets this far.
 //
 // Returns true when the file on disk now holds exactly these bytes - the only
 // case in which a stamp may point client.dll at it.
@@ -502,7 +535,7 @@ static bool GhSprayNet_StoreRemoteBlob( unsigned int nCRC, unsigned int nBlobCRC
 	}
 	s_nWritten++;
 
-	g_pFullFileSystem->CreateDirHierarchy( GH_SPRAY_DIR, "DEFAULT_WRITE_PATH" );
+	g_pFullFileSystem->CreateDirHierarchy( GH_SPRAY_REMOTE_DIR, "DEFAULT_WRITE_PATH" );
 
 	CUtlBuffer buf( 0, nBytes, 0 );
 	buf.Put( pData, nBytes );
@@ -599,8 +632,10 @@ void GhSprayNet_Think( void )
 	//
 	// One blob per frame, deliberately. Draining every finished upload in one
 	// pass would let a host that floods completed sprays turn a frame into
-	// sixteen file writes; at one a frame the disk cost is bounded by the frame
-	// rate and a genuine lobby still fills in well under a second.
+	// sixteen checks and file writes; at one a frame the cost (a bounded inflate
+	// and a CRC, about 1-2 ms for the largest picture, then at most one write)
+	// is bounded by the frame rate and a genuine lobby still fills in well
+	// under a second.
 	{
 		unsigned int nCRC = 0;
 		int nBytes = 0;
@@ -633,13 +668,27 @@ void GhSprayNet_Think( void )
 
 		if ( bHave )
 		{
-			// The blob's own CRC, computed here from the bytes that will be on
-			// disk - never taken from the wire. See GhSprayNet_RemoteBlobPath.
-			const unsigned int nBlobCRC = (unsigned int)CRC32_ProcessSingleBuffer( s_scratch, nBytes );
-			if ( GhSprayNet_StoreRemoteBlob( nCRC, nBlobCRC, s_scratch, nBytes ) )
-				GhSprayNet_Publish( szName, nCRC, nBlobCRC );
-			else
+			// Checked before anything touches the disk: a blob that is not one
+			// of our own sprays, showing the picture its pixel CRC names, is
+			// never written. The inflate lands in a buffer of our own, sized for
+			// the largest legal VTF; nothing is done with it but compare and hash.
+			static unsigned char s_vtf[GH_SPRAY_BLOB_SCRATCH];
+			const GhSprayBlobResult eCheck = GhSprayBlob_Check( s_scratch, nBytes, nCRC, s_vtf, sizeof( s_vtf ) );
+			if ( eCheck != GH_BLOB_OK )
+			{
 				GhSprayNet_Unpublish( szName );	// their stamps must not reach an older picture
+				GhSprayNet_SayRefused( szName, eCheck );
+			}
+			else
+			{
+				// The blob's own CRC, computed here from the bytes that will be on
+				// disk - never taken from the wire. See GhSprayNet_RemoteBlobPath.
+				const unsigned int nBlobCRC = (unsigned int)CRC32_ProcessSingleBuffer( s_scratch, nBytes );
+				if ( GhSprayNet_StoreRemoteBlob( nCRC, nBlobCRC, s_scratch, nBytes ) )
+					GhSprayNet_Publish( szName, nCRC, nBlobCRC );
+				else
+					GhSprayNet_Unpublish( szName );	// their stamps must not reach an older picture
+			}
 		}
 	}
 
@@ -764,6 +813,9 @@ void GhSprayNet_Reset( void )
 	// everybody's picture again. s_Claimed stays: it is about files and cached
 	// textures, which outlive the session.
 	Q_memset( s_Published, 0, sizeof( s_Published ) );
+
+	// A sender refused in the last session gets their one dev line again.
+	s_nRefusedSaid = 0;
 
 	// Main-thread upload state: the next session starts its upload again
 	// (GhSprayNet_OnSessionStart). Left as it was, a reconnect without a level

@@ -8,9 +8,10 @@
 // pixels over the named pipe - the decoding has to happen here.
 //
 // Formats, and what each one costs:
-//   - PNG needs a decoder but no new library. libz.lib is already linked
-//     (client_base.vpc), so PNG is chunk walking, one uncompress() call and
-//     un-filtering. That is the bulk of gh_image.cpp.
+//   - PNG needs a decoder but no new library. zlib 1.3.2 is compiled from
+//     sp/src/thirdparty/zlib-1.3.2 with Z_PREFIX (client_base.vpc), so PNG is
+//     chunk walking, one uncompress() call and un-filtering. That is the bulk
+//     of gh_image.cpp.
 //   - BMP and TGA are about a hundred lines each and depend on nothing.
 //   - JPEG is the one format with no answer here. There is no libjpeg binary
 //     in the tree (public/jpeglib/*.h are orphan headers with nothing behind
