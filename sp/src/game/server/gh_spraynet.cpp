@@ -590,7 +590,10 @@ static void GhSprayNet_SendNextChunk( void )
 	else
 	{
 		sf::Packet pack;
-		GhostOnlineEngine::beginPacket( pack, "p" );
+		// Not while the host's version is unknown (Ruling 16): the piece stays
+		// due and is tried again at the next interval.
+		if ( !GhostOnlineEngine::beginPacket( pack, "p" ) )
+			return;
 		pack << GhostOnlineEngine::sessionName()
 			 << (sf::Int32)s_nLocalCRC << (sf::Int32)s_nLocalBytes
 			 << (sf::Int32)s_nLocalTotal << (sf::Int32)s_nLocalSent
@@ -795,7 +798,8 @@ void GhSprayNet_SendStamp( const Vector &vecPos )
 	if ( !s_bSessionStarted || !s_bSentThisSession ) return;
 
 	sf::Packet pack;
-	GhostOnlineEngine::beginPacket( pack, "q" );
+	if ( !GhostOnlineEngine::beginPacket( pack, "q" ) )
+		return;	// the host's version is not known yet (Ruling 16)
 	pack << GhostOnlineEngine::sessionName() << (sf::Int32)s_nLocalCRC
 		 << vecPos.x << vecPos.y << vecPos.z;
 	GhostOnlineEngine::sendRaw( pack );
