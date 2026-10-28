@@ -446,17 +446,17 @@ void CHudTimer::ApplyLayoutConVars()
 		SetPos(x, y);
 }
 
+// Runs on every ResetHUD (each load) as well as from Init. Live, it clears only
+// the seconds and ticks, as it always did: the mirror source, the split delta
+// and its gold mark stay until the next BlaTimer_Time replaces them (clearing
+// them blanked the LIVE caption and the delta after every load, and re-printed
+// the "LiveSplit is not answering" warning). The rest is demo playback state.
 void CHudTimer::Reset()
 {
 	m_flSecondsTime = 0.0f;
 	totalTicks = 0;
 	m_bHaveTimeMessage = false;
 	m_iLastDemoTick=m_iMessageDemoTick=-1;
-	m_bTimeAdvancing = false;
-	m_nTimeSource = 0;
-	m_bMirroringLiveSplit = false;
-	m_szSplitDelta[0] = 0;
-	m_bSplitGold = false;
 }
 
 
