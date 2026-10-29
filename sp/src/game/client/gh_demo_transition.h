@@ -122,7 +122,10 @@ public:
         if(m_escape.Observe(vgui::input()->IsKeyDown(KEY_ESCAPE),false))m_policy.Escape();
         const bool loading=engine->IsDrawingLoadingImage();
         const GhViewer::ModalOwner modal=Modal(loading);
-        const bool viewerUI=engine->Con_IsVisible()||GhViewer::ForeignDialog(modal)||(m_policy.Holding()&&LoadError(loading));
+        // Popups are walked only during a transition or a demo's playback (to
+        // learn the dialog that closes after a good load), never in live play.
+        const bool loadError=(m_policy.Holding()||(engine->IsPlayingDemo()&&!loading))&&LoadError(loading);
+        const bool viewerUI=engine->Con_IsVisible()||GhViewer::ForeignDialog(modal)||loadError;
         if(!m_policy.Update(ready,engine->IsActiveApp(),viewerUI,width,height)) { ReleasePresentation();return; }
         SetBounds(0,0,width,height);SetVisible(true);MoveToFront();
         if(!m_cursorOverride&&!vgui::input()->GetCursorOveride()) {
@@ -171,18 +174,17 @@ private:
         return GhViewer::ClassifyModal(!modal,modal==GetVPanel(),name&&!Q_strcmp(name,"LoadingDialog"),loading);
     }
     // A failed segment load: GameUI shows its error in the loading dialog, whose
-    // own restriction the hold's refused (GhViewer::LoadingErrorShown). Popups
-    // are walked only while a transition holds.
+    // own restriction the hold's refused. A dialog still fading out after a good
+    // load is told apart by its handle (GhViewer::LoadingDialogWatch).
     bool LoadError(bool loading) {
-        if(loading||engine->IsPlayingDemo())return false;
-        bool visible=false;
-        for(int i=0,count=vgui::surface()->GetPopupCount();i<count&&!visible;++i) {
+        size_t dialogs[8];int count=0;
+        for(int i=0,popups=vgui::surface()->GetPopupCount();i<popups&&count<8;++i) {
             const vgui::VPANEL popup=vgui::surface()->GetPopup(i);
             if(!popup||popup==GetVPanel()||!vgui::ipanel()->IsVisible(popup))continue;
             const char* name=vgui::ipanel()->GetName(popup);
-            visible=name&&!Q_strcmp(name,"LoadingDialog");
+            if(name&&!Q_strcmp(name,"LoadingDialog"))dialogs[count++]=(size_t)popup;
         }
-        return GhViewer::LoadingErrorShown(visible,loading,engine->IsPlayingDemo());
+        return m_loadingDialogs.Observe(dialogs,count,loading,engine->IsPlayingDemo());
     }
     // Restricts paint to this panel; with no modal panel the surface also makes
     // it app-modal, which is what keeps the loading dialog out (ClaimPaint).
@@ -220,6 +222,7 @@ private:
     bool m_cursorOverride,m_restricted;
     GhViewer::HoldPolicy m_policy;
     GhViewer::EscapeProvenance m_escape;
+    GhViewer::LoadingDialogWatch m_loadingDialogs;
     CTextureReference m_texture;
     CMaterialReference m_material;
 };

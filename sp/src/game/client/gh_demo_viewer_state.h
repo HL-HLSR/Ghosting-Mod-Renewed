@@ -134,15 +134,31 @@ inline PaintClaim ClaimPaint(ModalOwner modal) {
 }
 // Any other modal panel is a dialog for the viewer: the hold steps aside.
 inline bool ForeignDialog(ModalOwner modal) { return modal==MODAL_OTHER; }
-// A segment that failed to load: GameUI turns the loading dialog into its error
-// display (CLoadingDialog::DisplayGenericError). Its own paint restriction is
-// refused while the hold is restricted and modal, so it is neither modal nor
-// painted; the hold must step aside for it. A visible "LoadingDialog" after the
-// load with no demo playing is that error; during the load it is the progress
-// dialog, and with the demo playing it is closing after a good load.
-inline bool LoadingErrorShown(bool loadingDialogVisible,bool loading,bool playingDemo) {
-    return loadingDialogVisible&&!loading&&!playingDemo;
-}
+// A segment that failed to load: GameUI turns that load's loading dialog into its
+// error display (CGameUI::StopProgressBar -> DisplayGenericError). Its own paint
+// restriction is refused while the hold is restricted and modal, so it is neither
+// modal nor painted; the hold must step aside for it. But after a good load
+// GameUI closes the dialog and it fades out for Frame.TransitionEffectTime
+// (0.3 s): still visible, same name, and a segment shorter than that ends with
+// nothing loading and no demo playing either. The handle tells them apart: a
+// dialog seen while a demo plays and nothing loads is closing after a good load,
+// and every load opens a new dialog. Handles are forgotten once their dialog is
+// gone, so a later dialog at a reused address is judged afresh.
+class LoadingDialogWatch {
+public:
+    LoadingDialogWatch() : m_closing(0) {}
+    // dialogs: every visible popup named "LoadingDialog". True: an error display.
+    bool Observe(const size_t* dialogs,int count,bool loading,bool playingDemo) {
+        bool closingShown=false,other=false;
+        for(int i=0;i<count;++i) { if(dialogs[i]==m_closing)closingShown=true;else other=true; }
+        if(!closingShown)m_closing=0;
+        if(loading)return false;
+        if(playingDemo) { if(count)m_closing=dialogs[count-1];return false; }
+        return other;
+    }
+private:
+    size_t m_closing;
+};
 // Our restriction is lifted on release even when a dialog became modal over the
 // hold (it would otherwise stay hidden behind our invisible panel). Only the
 // loading dialog keeps what it took: it restricts paint to itself and lifts that
