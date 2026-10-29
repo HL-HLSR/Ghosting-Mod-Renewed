@@ -19,14 +19,20 @@ static ConVar gh_demo_seamless("gh_demo_seamless", "1", FCVAR_ARCHIVE | FCVAR_DO
 //
 // While the engine loads, its loading dialog restricts painting to itself, so
 // covering the loading screen needs ISurface::RestrictPaintToSinglePanel. The
-// material-system surface also makes the restricted panel the app-modal
-// surface and does NOT undo that when the restriction is lifted: the panel
-// therefore releases that modal state itself the moment it stops holding.
-// (Before, it never did, so every later click, menu button and the console
-// went to this hidden panel - input was dead during and after playback.)
-// While holding it overrides the cursor with "none" (the loading dialog would
+// material-system surface refuses a restriction while another restricted panel
+// is app-modal, and makes a newly restricted panel app-modal when none is. So
+// while presenting, the panel is restricted AND app-modal: the loading dialog's
+// own restriction is then refused for the whole load (GhViewer::ClaimPaint), and
+// the panel re-asserts it from OnThink, which VGUI still runs during the
+// synchronous load while the game-system Update that drives OwnerFrame does not
+// (dc544fdf). The surface does NOT undo the modal state when the restriction is
+// lifted: the panel releases it itself the moment it stops presenting, and every
+// viewer action (Esc, gameui_activate, the console) stops presenting at once.
+// (Once, it never did, so every later click, menu button and the console went
+// to this hidden panel - input was dead during and after playback.)
+// While presenting it overrides the cursor with "none" (the loading dialog would
 // show an arrow) and releases that override with the modal state; it never
-// takes mouse or keyboard input.
+// takes mouse or keyboard input itself.
 class CGhDemoTransition : public vgui::Panel {
 public:
     CGhDemoTransition() : vgui::Panel(NULL, "GhDemoTransition"), m_id(-1), m_cursorOverride(false),m_restricted(false) {
@@ -91,33 +97,37 @@ public:
         m_policy.Hold();
         OwnerFrame(false);
     }
+    // Esc or gameui_activate: the viewer interrupted this transition; its load
+    // shows raw to the end. The next transition holds again.
     void ViewerEscape() {
         if(!ThreadInMainThread())return;
         m_policy.Escape();ReleasePresentation();
     }
+    // toggleconsole/showconsole: step aside at once, before the console takes
+    // focus. Not a latch: OwnerFrame holds again once the console is closed.
+    void ViewerConsole() {
+        if(!ThreadInMainThread())return;
+        ReleasePresentation();
+    }
     bool Holding() const { return m_policy.Holding(); }
-    // Only the owner pump changes UI state. Readiness is a current-generation
-    // valid world render, not an arbitrary count of view callbacks.
+    // Only the owner pump changes the hold policy. Readiness is a
+    // current-generation valid world render, not an arbitrary count of view
+    // callbacks.
     void OwnerFrame(bool ready) {
         if(!ThreadInMainThread())return;
         if(!gh_demo_seamless.GetBool()) { BeginFrame();return; }
         int width,height;engine->GetScreenSize(width,height);
-        const bool loading=engine->IsDrawingLoadingImage();
-        // Escape/console belongs to the viewer. Never re-hide their UI or
-        // reacquire a modal/cursor lease after they interrupt this transition.
-        const bool viewerUI=m_escape.Observe(vgui::input()->IsKeyDown(KEY_ESCAPE),false,engine->Con_IsVisible(),
-            enginevgui&&enginevgui->IsGameUIVisible());
+        // A fresh Esc press belongs to this transition only. The console, or a
+        // dialog of the viewer's, means "not while it is open".
+        if(m_escape.Observe(vgui::input()->IsKeyDown(KEY_ESCAPE),false))m_policy.Escape();
+        const GhViewer::ModalOwner modal=Modal(engine->IsDrawingLoadingImage());
+        const bool viewerUI=engine->Con_IsVisible()||GhViewer::ForeignDialog(modal);
         if(!m_policy.Update(ready,engine->IsActiveApp(),viewerUI,width,height)) { ReleasePresentation();return; }
         SetBounds(0,0,width,height);SetVisible(true);MoveToFront();
         if(!m_cursorOverride&&!vgui::input()->GetCursorOveride()) {
             vgui::input()->SetCursorOveride(vgui::dc_none);m_cursorOverride=true;
         }
-        if(!m_restricted||loading) {
-            vgui::surface()->RestrictPaintToSinglePanel(GetVPanel());m_restricted=true;
-            // Paint restriction must never capture input. Escape/console and
-            // menus continue to receive their ordinary engine/VGUI events.
-            if(vgui::input()->GetAppModalSurface()==GetVPanel())vgui::input()->SetAppModalSurface(0);
-        }
+        Claim(modal);
     }
     void Clear() {
         BeginFrame();
@@ -128,8 +138,17 @@ public:
         m_policy.Release();ReleasePresentation();
     }
 protected:
+    // Paint-time only (demos I3, as before the add-on): during the synchronous
+    // segment load VGUI still thinks while the game-system Update that runs
+    // OwnerFrame does not. VGUI thinks this panel only while it is visible.
     void OnThink() {
-        // OwnerFrame owns policy; paint/think never steals global input state.
+        if(!ThreadInMainThread()||!m_policy.Presenting())return;
+        const GhViewer::ModalOwner modal=Modal(engine->IsDrawingLoadingImage());
+        // The console or a dialog appeared over the hold: never hide it.
+        // OwnerFrame keeps the hold off while it is open.
+        if(engine->Con_IsVisible()||GhViewer::ForeignDialog(modal)) { ReleasePresentation();return; }
+        MoveToFront();
+        Claim(modal);
     }
     void Paint() {
         int width, height; GetSize(width, height);
@@ -143,12 +162,29 @@ protected:
         vgui::surface()->DrawTexturedRect(0, 0, width, height);
     }
 private:
+    GhViewer::ModalOwner Modal(bool loading) {
+        const vgui::VPANEL modal=vgui::input()->GetAppModalSurface();
+        const char* name=modal?vgui::ipanel()->GetName(modal):NULL;
+        // GameUI's CLoadingDialog is a Frame named "LoadingDialog".
+        return GhViewer::ClassifyModal(!modal,modal==GetVPanel(),name&&!Q_strcmp(name,"LoadingDialog"),loading);
+    }
+    // Restricts paint to this panel; with no modal panel the surface also makes
+    // it app-modal, which is what keeps the loading dialog out (ClaimPaint).
+    void Claim(GhViewer::ModalOwner modal) {
+        const GhViewer::PaintClaim claim=GhViewer::ClaimPaint(modal);
+        if(claim==GhViewer::CLAIM_YIELD)return;
+        // The loading dialog got the screen first; it is modal only because it
+        // restricted paint to itself. Its close lifts our restriction, and the
+        // next think takes it back.
+        if(claim==GhViewer::CLAIM_TAKE_OVER)vgui::input()->SetAppModalSurface(0);
+        vgui::surface()->RestrictPaintToSinglePanel(GetVPanel());m_restricted=true;
+    }
     void ReleasePresentation() {
         if(m_restricted) {
-            // RestrictPaintToSinglePanel also installs an app modal surface.
-            // Do not clear a restriction a menu/dialog subsequently took over.
-            const vgui::VPANEL modal=vgui::input()->GetAppModalSurface();
-            if(!modal||modal==GetVPanel())vgui::surface()->RestrictPaintToSinglePanel(0);
+            // Ours by our own bookkeeping: lifted even when a dialog became modal
+            // over the hold (demos M7). Only the loading dialog keeps what it
+            // took; it lifts its restriction itself when it closes.
+            if(GhViewer::LiftOnRelease(Modal(engine->IsDrawingLoadingImage())))vgui::surface()->RestrictPaintToSinglePanel(0);
             m_restricted=false;
         }
         SetVisible(false);ReleaseModal();

@@ -7,24 +7,42 @@
 namespace GhViewer {
 class PresentationState {
 public:
-    PresentationState() : m_ready(false) {}
-    void Clear() { m_ready=false; }
-    void Observe(bool ready) { if(ready)m_ready=true; }
+    // A segment whose recorded usercmds never decode (no usercmd frames, a
+    // command-number mismatch) must not keep the frozen frame over its whole
+    // playback: once its world has rendered for kFallbackFrames frames and about
+    // a second, it presents without input. (HEAD released after 3 demo frames.)
+    enum { kFallbackFrames=3 };
+    static double FallbackSeconds() { return 1.0; }
+    PresentationState() { Clear(); }
+    void Clear() { m_ready=false;m_worldFrames=0;m_worldSince=0; }
+    // ready: every presentation condition of the current segment holds.
+    // world: the current segment has rendered a valid world frame.
+    // now: a monotonic clock in seconds.
+    void Observe(bool ready,bool world,double now) {
+        if(ready) { m_ready=true;return; }
+        if(!world)return;
+        if(!m_worldFrames)m_worldSince=now;
+        if(m_worldFrames<kFallbackFrames)++m_worldFrames;
+        if(m_worldFrames>=kFallbackFrames&&now-m_worldSince>=FallbackSeconds())m_ready=true;
+    }
     bool Ready() const { return m_ready; }
     unsigned ResetHud(unsigned generation,unsigned previousReset,unsigned input) {
-        m_ready=false;
+        m_ready=false;m_worldFrames=0;m_worldSince=0;
         return generation&&previousReset==generation&&input==generation?input:0;
     }
 private:
-    bool m_ready;
+    bool m_ready;int m_worldFrames;double m_worldSince;
 };
 class EscapeProvenance {
 public:
     EscapeProvenance() : m_down(false) {}
-    bool Observe(bool down,bool explicitCommand,bool consoleVisible,bool) {
+    // True on a fresh Esc press or an explicit escape command: the viewer
+    // interrupted the current transition. Console or GameUI visibility is not an
+    // escape (GameUI also opens by itself at demo EOF); an open console is
+    // HoldPolicy::Update's viewerUI, "not while it is open", never a latch.
+    bool Observe(bool down,bool explicitCommand) {
         const bool edge=down&&!m_down;m_down=down;
-        // GameUI visibility alone is also produced automatically at demo EOF.
-        return edge||explicitCommand||consoleVisible;
+        return edge||explicitCommand;
     }
 private:
     bool m_down;
@@ -66,22 +84,62 @@ private:
 class HoldPolicy {
 public:
     HoldPolicy() { Clear(); }
-    void Clear() { m_holding=m_have=m_escaped=false;m_width=m_height=0; }
+    void Clear() { m_holding=m_have=m_escaped=m_presenting=false;m_width=m_height=0; }
     void Captured(int width,int height) { if(!m_holding&&width>0&&height>0){m_have=true;m_width=width;m_height=height;} }
-    void Hold() { m_holding=true; }
-    void Release() { m_holding=false; }
-    void Escape() { m_escaped=true; }
+    // A transition starts holding. An Esc belongs to one transition: one from an
+    // earlier transition, or from normal playback in between, never carries over.
+    // Repeated Hold calls of the same transition (stop, level shutdown, playdemo)
+    // keep that transition's Esc.
+    void Hold() { if(!m_holding)m_escaped=false;m_holding=true; }
+    void Release() { m_holding=m_presenting=false; }
+    // The viewer interrupted the current transition: show its raw load to the end.
+    void Escape() { m_escaped=true;m_presenting=false; }
+    // viewerUI: the viewer's console (or a dialog) is open right now. The hold
+    // steps aside while it is and comes back when it closes, if the transition is
+    // still running; it is not a latch.
     bool Update(bool ready,bool focused,bool viewerUI,int width,int height) {
         if(ready)m_holding=false;
         if(!focused||width!=m_width||height!=m_height)m_have=false;
-        if(m_holding&&viewerUI)m_escaped=true;
-        return m_holding&&focused&&!m_escaped&&width>0&&height>0;
+        m_presenting=m_holding&&focused&&!m_escaped&&!viewerUI&&width>0&&height>0;
+        return m_presenting;
     }
     bool Holding() const { return m_holding; }
+    // The last Update's decision; paint-time code re-asserts only while it holds.
+    bool Presenting() const { return m_presenting; }
     bool HaveFrame() const { return m_have; }
 private:
-    bool m_holding,m_have,m_escaped;int m_width,m_height;
+    bool m_holding,m_have,m_escaped,m_presenting;int m_width,m_height;
 };
+// The hold and VGUI's paint restriction. The material-system surface refuses
+// RestrictPaintToSinglePanel while another restricted panel is app-modal, and
+// makes a newly restricted panel app-modal when none is (vguimatsurface,
+// CMatSystemSurface::RestrictPaintToSinglePanel). The engine loading dialog
+// restricts paint to itself when it opens (GameUI CLoadingDialog::
+// HideOtherDialogs), during the synchronous map load. So while the hold presents
+// it is restricted AND app-modal: the loading dialog's restriction is then
+// refused for the whole load, which is HEAD's lab-verified state (dc544fdf). Every
+// way the hold stops presenting gives the modal state back.
+enum ModalOwner { MODAL_NONE,MODAL_OURS,MODAL_LOADING_DIALOG,MODAL_OTHER };
+// loadingDialog: the modal panel is GameUI's "LoadingDialog"; loading: the engine
+// draws its loading image. After the load that dialog shows errors: the viewer's.
+inline ModalOwner ClassifyModal(bool none,bool ours,bool loadingDialog,bool loading) {
+    return none?MODAL_NONE:ours?MODAL_OURS:(loadingDialog&&loading)?MODAL_LOADING_DIALOG:MODAL_OTHER;
+}
+enum PaintClaim { CLAIM_YIELD,CLAIM_RESTRICT,CLAIM_TAKE_OVER };
+// CLAIM_TAKE_OVER: the load began before the hold could present (the console was
+// open, the game was unfocused); the loading dialog is modal only because it
+// restricted paint to itself, so its modal state is cleared before restricting.
+inline PaintClaim ClaimPaint(ModalOwner modal) {
+    return modal==MODAL_NONE||modal==MODAL_OURS?CLAIM_RESTRICT:modal==MODAL_LOADING_DIALOG?CLAIM_TAKE_OVER:CLAIM_YIELD;
+}
+// Any other modal panel is a dialog for the viewer: the hold steps aside.
+inline bool ForeignDialog(ModalOwner modal) { return modal==MODAL_OTHER; }
+// Our restriction is lifted on release even when a dialog became modal over the
+// hold (it would otherwise stay hidden behind our invisible panel). Only the
+// loading dialog keeps what it took: it restricts paint to itself and lifts that
+// when it closes. Lifting another dialog's own restriction leaves it modal and on
+// top; keeping ours over a dialog would leave a blank, input-dead screen.
+inline bool LiftOnRelease(ModalOwner modal) { return modal!=MODAL_LOADING_DIALOG; }
 class RecordedInput {
 public:
     RecordedInput() { Reset(); }
@@ -140,6 +198,32 @@ inline bool ManifestCandidate(const char* canonical,char* out,size_t capacity) {
         const size_t base=length-(sizeof(suffix)-1);memcpy(stem,leaf,base);stem[base]=0;
     }
     return GhDemoPath::PlaylistName(stem,out,capacity);
+}
+inline char LowerAscii(char c) { return c>='A'&&c<='Z'?(char)(c+('a'-'A')):c; }
+inline bool SameNoCase(const char* a,const char* b,size_t n) {
+    for(size_t i=0;i<n;++i)if(LowerAscii(a[i])!=LowerAscii(b[i]))return false;
+    return true;
+}
+// `gh_playdemo <name>`: a run's file as GhostUtils::generateFileName writes it,
+// <name>_NNN.run (at least 3 digits). The number, or -1 for any other file.
+inline long RunNumber(const char* found,const char* base) {
+    if(!found||!base||!*base)return -1;
+    const size_t baseLength=strlen(base);
+    if(strlen(found)<=baseLength||!SameNoCase(found,base,baseLength)||found[baseLength]!='_')return -1;
+    const char* p=found+baseLength+1;long value=0;size_t digits=0;
+    for(;*p>='0'&&*p<='9';++p,++digits) { if(digits>=9)return -1;value=value*10+(*p-'0'); }
+    if(digits<3||strlen(p)!=4||!SameNoCase(p,".run",4))return -1;
+    return value;
+}
+// `gh_playdemo <date>.ghplaylist`: an alias of the dated folder's playlist,
+// demos/<date>/run.ghplaylist.
+inline bool DatedPlaylistAlias(const char* leaf,char* out,size_t capacity) {
+    if(!out||!capacity)return false;out[0]=0;
+    static const char kExtension[]=".ghplaylist";const size_t extension=sizeof(kExtension)-1;
+    if(!leaf)return false;const size_t length=strlen(leaf);
+    if(length<=extension||length-extension>=65||!SameNoCase(leaf+length-extension,kExtension,extension))return false;
+    char stem[65];memcpy(stem,leaf,length-extension);stem[length-extension]=0;
+    return GhDemoPath::DatedStem(stem)&&GhDemoPath::PlaylistName(stem,out,capacity);
 }
 inline bool FirstMember(const char* requested,const char* first) {
     char a[160],b[160];return DemoRequest(requested,a,sizeof(a))&&DemoRequest(first,b,sizeof(b))&&!strcmp(a,b);

@@ -13,6 +13,35 @@ inline bool Identifier(const char* p, size_t max) {
     return true;
 }
 inline bool SafeStem(const char* p) { return Identifier(p,64); }
+// A file name for the run copy beside its demos, for any player name: every byte
+// Identifier() refuses (brackets, '!', spaces, UTF-8 or code-page letters) becomes
+// '_', and so does every dot of the name before the extension, so ".." cannot
+// form. The extension is kept; a long name is cut to 149 characters before it.
+inline bool CleanLeaf(const char* leaf, char* out, size_t capacity) {
+    if(!out||!capacity)return false;out[0]=0;
+    if(!leaf||!*leaf)return false;
+    const char* dot=strrchr(leaf,'.');
+    const size_t total=strlen(leaf),extension=dot?strlen(dot):0;
+    if(extension>16)return false;
+    const size_t limit=149;size_t base=total-extension;
+    const bool empty=base==0;if(empty)base=3; // "run"
+    if(base+extension>limit)base=limit-extension;
+    if(base+extension>=capacity)return false;
+    size_t n=0;
+    for(size_t i=0;i<base;++i) {
+        const char c=empty?"run"[i]:leaf[i];
+        const bool keep=(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-';
+        out[n++]=keep?c:'_';
+    }
+    for(size_t i=0;i<extension;++i) {
+        const char c=dot[i];
+        const bool keep=(i==0&&c=='.')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-';
+        out[n++]=keep?c:'_';
+    }
+    out[n]=0;
+    if(!Identifier(out,limit)) { out[0]=0;return false; }
+    return true;
+}
 inline unsigned Digits(const char* p, unsigned n) {
     unsigned v=0;for(unsigned i=0;i<n;++i){if(p[i]<'0'||p[i]>'9')return UINT_MAX;v=v*10+(unsigned)(p[i]-'0');}return v;
 }

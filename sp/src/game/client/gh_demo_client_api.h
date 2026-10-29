@@ -16,5 +16,3 @@ void GhDemoCancelPlayback();
 // Client display only: held, validated recorded local seconds, never a clock
 // written back to the server. False until a timer-bearing record is available.
 bool GhDemoGetRecordedHudTime(float& seconds);
-// Explicit segment navigation starts a fresh honest mid-run verification view.
-void GhDemoResetRecordedHudClock();
