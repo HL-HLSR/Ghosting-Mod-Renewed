@@ -1,0 +1,367 @@
+//========= Ghosting Mod ==================================================//
+//
+// Purpose: The crash window: "Oops! Ghosting Mod Renewed just crashed!", the
+// headline, the real paths of the .txt and the .dmp in read-only edits, and
+// the Open folder and Close buttons.
+//
+// A Win32 dialog from an in-memory template (DialogBoxIndirectParamW): no
+// resources, no comctl32, no owner window (like the MessageBoxA it replaces),
+// topmost. CrashHandler.cpp shows it where that MessageBoxA ran: on the
+// faulting thread, or on the stack overflow reporter thread.
+//
+// The crash path: everything this file keeps is static (the template, the
+// paths, the command line); this code allocates nothing. Explorer is started
+// only from the Open folder button (ruling R8), never waited for.
+//
+// No cbase.h and no precompiled header: the scratch harness that shows the
+// window on a hidden desktop compiles this file as it is.
+//
+//=========================================================================//
+
+#include <windows.h>
+#include <string.h>
+
+#include "gh_crash_text.h"		// GhCrash_BuildSelectCommand
+#include "gh_crash_dialog.h"
+
+// The dialog's own instance (no resources are loaded from it).
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+
+// Control ids. 1010 and 1011 are fixed: the lab reads them.
+#define GH_CRASHDLG_ID_OPEN		1001
+#define GH_CRASHDLG_ID_ICON		1002
+#define GH_CRASHDLG_ID_HEADING	1003
+#define GH_CRASHDLG_ID_HEADLINE	1004
+#define GH_CRASHDLG_ID_MESSAGE	1005
+#define GH_CRASHDLG_ID_TXTLABEL	1006
+#define GH_CRASHDLG_ID_DMPLABEL	1007
+#define GH_CRASHDLG_ID_TXT		1010
+#define GH_CRASHDLG_ID_DMP		1011
+
+#define GH_CRASHDLG_TITLE		"Ghosting Mod Renewed"
+#define GH_CRASHDLG_HEADING		"Oops! Ghosting Mod Renewed just crashed!"
+#define GH_CRASHDLG_MSG_TXT		"A crash log was saved. Please send the .txt file to us on Discord - drag it from the folder into the chat."
+#define GH_CRASHDLG_MSG_DMP		"The crash log could not be written. A minidump was saved - please send it to us on Discord."
+#define GH_CRASHDLG_MSG_NONE	"No crash files could be written."
+#define GH_CRASHDLG_NOT_WRITTEN	"not written"
+
+#define GH_CRASHDLG_WIDE2(s)	L##s
+#define GH_CRASHDLG_WIDE(s)		GH_CRASHDLG_WIDE2(s)
+
+// Paths come from CrashHandler.cpp's MAX_PATH * 2 byte buffers: in the ANSI code page one byte or
+// more per character, so as many wide characters always suffice.
+#define GH_CRASHDLG_PATH_CHARS	(MAX_PATH * 2)
+
+//---------------------------------------------------------------
+// The template (dialog units, MS Shell Dlg 8):
+//
+//   [!]  Oops! Ghosting Mod Renewed just crashed!
+//        <headline, up to two lines>
+//        <message, up to three lines>
+//        Crash log:  [1010 .txt path, read-only               ]
+//        Minidump:   [1011 .dmp path, read-only               ]
+//                                         [Open folder] [Close]
+//
+// Tab order is template order: the two edits, Open folder, Close.
+//---------------------------------------------------------------
+#define GH_CRASHDLG_CX			380
+#define GH_CRASHDLG_CY			129
+
+#define GH_CRASHDLG_BUTTON		0x0080
+#define GH_CRASHDLG_EDIT		0x0081
+#define GH_CRASHDLG_STATIC		0x0082
+
+struct GhCrashDialogItem
+{
+	DWORD style;
+	short x, y, cx, cy;
+	WORD id;
+	WORD cls;
+	const wchar_t* text;
+};
+
+static const GhCrashDialogItem s_aItems[] =
+{
+	{ SS_ICON, 7, 7, 21, 20, GH_CRASHDLG_ID_ICON, GH_CRASHDLG_STATIC, L"" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 7, 333, 9, GH_CRASHDLG_ID_HEADING, GH_CRASHDLG_STATIC, GH_CRASHDLG_WIDE(GH_CRASHDLG_HEADING) },
+	{ SS_LEFT | SS_NOPREFIX, 40, 20, 333, 17, GH_CRASHDLG_ID_HEADLINE, GH_CRASHDLG_STATIC, L"" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 40, 333, 25, GH_CRASHDLG_ID_MESSAGE, GH_CRASHDLG_STATIC, L"" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 72, 40, 8, GH_CRASHDLG_ID_TXTLABEL, GH_CRASHDLG_STATIC, L"Crash log:" },
+	{ ES_LEFT | ES_READONLY | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 70, 291, 12, GH_CRASHDLG_ID_TXT,
+		GH_CRASHDLG_EDIT, L"" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 88, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
+	{ ES_LEFT | ES_READONLY | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 86, 291, 12, GH_CRASHDLG_ID_DMP,
+		GH_CRASHDLG_EDIT, L"" },
+	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 108, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
+	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 108, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
+};
+
+// DLGTEMPLATE and the DLGITEMTEMPLATEs after it; DWORD elements, so DWORD-aligned.
+static DWORD s_aTemplate[1024];
+
+struct GhCrashDialogWriter
+{
+	WORD* p;
+	WORD* end;
+	bool bFull;
+};
+
+static void Tpl_Word(GhCrashDialogWriter& w, WORD value)
+{
+	if (w.p < w.end)
+		*w.p++ = value;
+	else
+		w.bFull = true;
+}
+
+static void Tpl_Dword(GhCrashDialogWriter& w, DWORD value)
+{
+	Tpl_Word(w, LOWORD(value));
+	Tpl_Word(w, HIWORD(value));
+}
+
+static void Tpl_Text(GhCrashDialogWriter& w, const wchar_t* s)
+{
+	for (; *s; ++s)
+		Tpl_Word(w, (WORD)*s);
+	Tpl_Word(w, 0);
+}
+
+// Every DLGITEMTEMPLATE starts on a DWORD boundary.
+static void Tpl_Align(GhCrashDialogWriter& w)
+{
+	if (((size_t)w.p) & 2)
+		Tpl_Word(w, 0);
+}
+
+static bool GhCrashDialog_BuildTemplate()
+{
+	GhCrashDialogWriter w;
+	w.p = (WORD*)s_aTemplate;
+	w.end = (WORD*)(s_aTemplate + ARRAYSIZE(s_aTemplate));
+	w.bFull = false;
+
+	// DLGTEMPLATE
+	Tpl_Dword(w, DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+	Tpl_Dword(w, WS_EX_TOPMOST);
+	Tpl_Word(w, (WORD)ARRAYSIZE(s_aItems));
+	Tpl_Word(w, 0);		// x, y: DS_CENTER places it
+	Tpl_Word(w, 0);
+	Tpl_Word(w, GH_CRASHDLG_CX);
+	Tpl_Word(w, GH_CRASHDLG_CY);
+	Tpl_Word(w, 0);		// no menu
+	Tpl_Word(w, 0);		// the standard dialog class
+	Tpl_Text(w, GH_CRASHDLG_WIDE(GH_CRASHDLG_TITLE));
+	Tpl_Word(w, 8);		// DS_SETFONT: point size, then the face
+	Tpl_Text(w, L"MS Shell Dlg");
+
+	for (int k = 0; k < (int)ARRAYSIZE(s_aItems); k++)
+	{
+		const GhCrashDialogItem& item = s_aItems[k];
+		Tpl_Align(w);
+		Tpl_Dword(w, item.style | WS_CHILD | WS_VISIBLE);
+		Tpl_Dword(w, 0);
+		Tpl_Word(w, (WORD)item.x);
+		Tpl_Word(w, (WORD)item.y);
+		Tpl_Word(w, (WORD)item.cx);
+		Tpl_Word(w, (WORD)item.cy);
+		Tpl_Word(w, item.id);
+		Tpl_Word(w, 0xFFFF);	// a predefined class by atom
+		Tpl_Word(w, item.cls);
+		Tpl_Text(w, item.text);
+		Tpl_Word(w, 0);			// no creation data
+	}
+	return !w.bFull;
+}
+
+//---------------------------------------------------------------
+// What the window shows, set before it is created. Static: one crash per
+// process, and nothing on the crashed thread's stack beyond a frame or two.
+//---------------------------------------------------------------
+struct GhCrashDialogState
+{
+	wchar_t wszHeadline[512];
+	wchar_t wszTxt[GH_CRASHDLG_PATH_CHARS];
+	wchar_t wszDmp[GH_CRASHDLG_PATH_CHARS];
+	wchar_t wszCommand[MAX_PATH + GH_CRASHDLG_PATH_CHARS + 64];
+	wchar_t wszProgram[MAX_PATH + 16];
+	const wchar_t* pwszOpen;		// the file Open folder selects: the .txt, else the .dmp, else NULL
+	const wchar_t* pwszMessage;
+	WNDPROC apfnEdit[2];			// the edits' own procedures (1010, 1011)
+	bool bEnded;					// closed by Close, Esc or the title-bar X
+};
+static GhCrashDialogState s_Dlg;
+static char s_szFallback[4096];
+
+// An ANSI string as shown: CP_ACP, like every path the crash handler builds. "" when absent.
+static void GhCrashDialog_Widen(const char* psz, wchar_t* pwszOut, int nOutChars)
+{
+	pwszOut[0] = 0;
+	if (!psz || !psz[0])
+		return;
+	if (!MultiByteToWideChar(CP_ACP, 0, psz, -1, pwszOut, nOutChars))
+		pwszOut[0] = 0;
+}
+
+// Ctrl+A arrives as WM_CHAR 1; not every version of the edit control selects all on it. Copying
+// (Ctrl+C) is the edit's own and works while it is read-only.
+static LRESULT CALLBACK GhCrashDialog_EditProc(HWND hEdit, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	if (msg == WM_CHAR && wParam == 1)
+	{
+		SendMessageW(hEdit, EM_SETSEL, 0, -1);
+		return 0;
+	}
+	const WNDPROC pfnEdit = s_Dlg.apfnEdit[GetDlgCtrlID(hEdit) == GH_CRASHDLG_ID_DMP ? 1 : 0];
+	if (!pfnEdit)
+		return DefWindowProcW(hEdit, msg, wParam, lParam);
+	return CallWindowProcW(pfnEdit, hEdit, msg, wParam, lParam);
+}
+
+static void GhCrashDialog_Subclass(HWND hDlg, int id, int k)
+{
+	s_Dlg.apfnEdit[k] = NULL;
+	HWND hEdit = GetDlgItem(hDlg, id);
+	if (hEdit)
+		s_Dlg.apfnEdit[k] = (WNDPROC)(LONG_PTR)SetWindowLongPtrW(hEdit, GWLP_WNDPROC, (LONG_PTR)GhCrashDialog_EditProc);
+}
+
+static void GhCrashDialog_Init(HWND hDlg)
+{
+	HICON hIcon = LoadIcon(NULL, IDI_WARNING);
+	if (hIcon)
+		SendDlgItemMessageW(hDlg, GH_CRASHDLG_ID_ICON, STM_SETICON, (WPARAM)hIcon, 0);
+	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_HEADLINE, s_Dlg.wszHeadline);
+	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_MESSAGE, s_Dlg.pwszMessage);
+	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_TXT, s_Dlg.wszTxt[0] ? s_Dlg.wszTxt : GH_CRASHDLG_WIDE(GH_CRASHDLG_NOT_WRITTEN));
+	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_DMP, s_Dlg.wszDmp[0] ? s_Dlg.wszDmp : GH_CRASHDLG_WIDE(GH_CRASHDLG_NOT_WRITTEN));
+	EnableWindow(GetDlgItem(hDlg, GH_CRASHDLG_ID_OPEN), s_Dlg.pwszOpen ? TRUE : FALSE);
+	GhCrashDialog_Subclass(hDlg, GH_CRASHDLG_ID_TXT, 0);
+	GhCrashDialog_Subclass(hDlg, GH_CRASHDLG_ID_DMP, 1);
+	// Enter and the first focus are Close's: nothing starts without a deliberate click.
+	SendMessageW(hDlg, DM_SETDEFID, IDCANCEL, 0);
+	SetFocus(GetDlgItem(hDlg, IDCANCEL));
+	SetForegroundWindow(hDlg);
+}
+
+// Ruling R8: "<windows dir>\explorer.exe" /select,"<path>" with the .txt (else the .dmp) selected; the
+// command and its quoting are GhCrash_BuildSelectCommand's, which refuses a relative path, a '"' or a
+// trailing '\'. No wait, both handles closed. When anything fails the window stays as it is.
+static void GhCrashDialog_OpenFolder()
+{
+	if (!s_Dlg.pwszOpen)
+		return;		// the button is disabled then; a stray WM_COMMAND starts nothing
+	wchar_t wszWindows[MAX_PATH];
+	const UINT n = GetSystemWindowsDirectoryW(wszWindows, MAX_PATH);
+	if (!n || n >= MAX_PATH)
+		return;
+	if (!GhCrash_BuildSelectCommand(wszWindows, s_Dlg.pwszOpen, s_Dlg.wszCommand, (int)ARRAYSIZE(s_Dlg.wszCommand)))
+		return;
+	// The program is the command's first token, between its first two quotes.
+	int k = 0;
+	const wchar_t* p = s_Dlg.wszCommand + 1;
+	while (*p && *p != L'"' && k < (int)ARRAYSIZE(s_Dlg.wszProgram) - 1)
+		s_Dlg.wszProgram[k++] = *p++;
+	s_Dlg.wszProgram[k] = 0;
+	if (*p != L'"')
+		return;
+
+	STARTUPINFOW si;
+	memset(&si, 0, sizeof(si));
+	si.cb = sizeof(si);
+	PROCESS_INFORMATION pi;
+	memset(&pi, 0, sizeof(pi));
+	if (CreateProcessW(s_Dlg.wszProgram, s_Dlg.wszCommand, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+	{
+		CloseHandle(pi.hThread);
+		CloseHandle(pi.hProcess);
+	}
+}
+
+static void GhCrashDialog_End(HWND hDlg)
+{
+	s_Dlg.bEnded = true;
+	EndDialog(hDlg, IDCANCEL);
+}
+
+// Whatever faults in here (Open folder on a corrupt heap, say) leaves the window open as it was.
+static INT_PTR CALLBACK GhCrashDialog_Proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	(void)lParam;
+	__try
+	{
+		switch (msg)
+		{
+		case WM_INITDIALOG:
+			GhCrashDialog_Init(hDlg);
+			return FALSE;	// the focus is set (Close)
+		case WM_COMMAND:
+			switch (LOWORD(wParam))
+			{
+			case GH_CRASHDLG_ID_OPEN:
+				if (HIWORD(wParam) == BN_CLICKED)
+					GhCrashDialog_OpenFolder();
+				return TRUE;
+			case IDOK:
+			case IDCANCEL:		// Close, Enter, Esc
+				GhCrashDialog_End(hDlg);
+				return TRUE;
+			}
+			break;
+		case WM_CLOSE:			// the title-bar X
+			GhCrashDialog_End(hDlg);
+			return TRUE;
+		}
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+	}
+	return FALSE;
+}
+
+static void GhCrashDialog_Add(int& used, const char* s)
+{
+	while (s && *s && used < (int)sizeof(s_szFallback) - 1)
+		s_szFallback[used++] = *s++;
+	s_szFallback[used] = 0;
+}
+
+void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* dmpPath)
+{
+	memset(&s_Dlg, 0, sizeof(s_Dlg));
+	GhCrashDialog_Widen(headline, s_Dlg.wszHeadline, (int)ARRAYSIZE(s_Dlg.wszHeadline));
+	GhCrashDialog_Widen(txtPath, s_Dlg.wszTxt, (int)ARRAYSIZE(s_Dlg.wszTxt));
+	GhCrashDialog_Widen(dmpPath, s_Dlg.wszDmp, (int)ARRAYSIZE(s_Dlg.wszDmp));
+	const bool bTxt = s_Dlg.wszTxt[0] != 0;
+	const bool bDmp = s_Dlg.wszDmp[0] != 0;
+	s_Dlg.pwszOpen = bTxt ? s_Dlg.wszTxt : (bDmp ? s_Dlg.wszDmp : NULL);
+	s_Dlg.pwszMessage = bTxt ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_TXT)
+		: (bDmp ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_DMP) : GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_NONE));
+
+	if (GhCrashDialog_BuildTemplate())
+	{
+		__try
+		{
+			DialogBoxIndirectParamW((HINSTANCE)&__ImageBase, (LPCDLGTEMPLATEW)s_aTemplate, NULL, GhCrashDialog_Proc, 0);
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+		}
+	}
+	if (s_Dlg.bEnded)
+		return;
+
+	// No window, or it went away without Close: the same text in a message box.
+	int used = 0;
+	s_szFallback[0] = 0;
+	GhCrashDialog_Add(used, GH_CRASHDLG_HEADING "\n\n");
+	GhCrashDialog_Add(used, headline);
+	GhCrashDialog_Add(used, "\n\n");
+	GhCrashDialog_Add(used, bTxt ? GH_CRASHDLG_MSG_TXT : (bDmp ? GH_CRASHDLG_MSG_DMP : GH_CRASHDLG_MSG_NONE));
+	GhCrashDialog_Add(used, "\n\nCrash log: ");
+	GhCrashDialog_Add(used, bTxt ? txtPath : GH_CRASHDLG_NOT_WRITTEN);
+	GhCrashDialog_Add(used, "\nMinidump: ");
+	GhCrashDialog_Add(used, bDmp ? dmpPath : GH_CRASHDLG_NOT_WRITTEN);
+	GhCrashDialog_Add(used, "\n");
+	MessageBoxA(NULL, s_szFallback, GH_CRASHDLG_TITLE, MB_OK | MB_ICONEXCLAMATION | MB_SETFOREGROUND | MB_TOPMOST);
+}
