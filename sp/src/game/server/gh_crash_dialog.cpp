@@ -243,15 +243,16 @@ static void GhCrashDialog_Subclass(HWND hDlg, int id, int k)
 		s_Dlg.apfnEdit[k] = (WNDPROC)(LONG_PTR)SetWindowLongPtrW(hEdit, GWLP_WNDPROC, (LONG_PTR)GhCrashDialog_EditProc);
 }
 
-// C15: a launcher's STARTUPINFO show value (STARTF_USESHOWWINDOW: hidden, minimized) replaces the
-// first ShowWindow(SW_SHOWNORMAL) of the process's top-level windows, once. The game window does not
-// always use it up, and then the dialog manager's own show of this window took it: the window stayed
-// hidden or minimized while the process waited for Close. So the window is shown here, a second time
-// when the first call was the replaced one, then put on top and in front (SWP_SHOWWINDOW is not
+// C15: a launcher's STARTUPINFO show value (STARTF_USESHOWWINDOW: hidden, minimized, maximized)
+// replaces the first ShowWindow(SW_SHOWNORMAL) of the process's top-level windows, once. The game
+// window does not always use it up, and then the dialog manager's own show of this window took it: the
+// window stayed hidden or minimized while the process waited for Close. So the window is shown here, a
+// second time when the first call was the replaced one (C18: a maximized one too, so it is not left
+// full-screen with its controls in a corner), then put on top and in front (SWP_SHOWWINDOW is not
 // replaced). bFocusClose: the first time only, so later re-checks never move the player's focus.
 static void GhCrashDialog_MakeVisible(HWND hDlg, bool bFocusClose)
 {
-	for (int k = 0; k < 2 && (!IsWindowVisible(hDlg) || IsIconic(hDlg)); k++)
+	for (int k = 0; k < 2 && (!IsWindowVisible(hDlg) || IsIconic(hDlg) || IsZoomed(hDlg)); k++)
 		ShowWindow(hDlg, SW_SHOWNORMAL);
 	SetWindowPos(hDlg, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 	SetForegroundWindow(hDlg);
@@ -341,7 +342,7 @@ static INT_PTR CALLBACK GhCrashDialog_Proc(HWND hDlg, UINT msg, WPARAM wParam, L
 				break;
 			if (++s_Dlg.nShowTicks >= GH_CRASHDLG_TIMER_TICKS)
 				KillTimer(hDlg, GH_CRASHDLG_TIMER);
-			if (!IsWindowVisible(hDlg) || IsIconic(hDlg))
+			if (!IsWindowVisible(hDlg) || IsIconic(hDlg) || IsZoomed(hDlg))
 				GhCrashDialog_MakeVisible(hDlg, false);
 			return TRUE;
 		case WM_COMMAND:
