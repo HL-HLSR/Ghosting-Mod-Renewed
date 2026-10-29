@@ -58,14 +58,19 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 //   [!]  Oops! Ghosting Mod Renewed just crashed!
 //        <headline, up to two lines>
 //        <message, up to three lines>
-//        Crash log:  [1010 .txt path, read-only               ]
-//        Minidump:   [1011 .dmp path, read-only               ]
+//        Crash log:  [1010 .txt path, read-only, wrapped      ]
+//                    [  over two lines                        ]
+//        Minidump:   [1011 .dmp path, read-only, wrapped      ]
+//                    [  over two lines                        ]
 //                                         [Open folder] [Close]
 //
-// Tab order is template order: the two edits, Open folder, Close.
+// Tab order is template order: the two edits, Open folder, Close. The edits
+// are multi-line so a long path wraps and its file name stays in view (C12);
+// a path longer than two lines scrolls with the caret (ES_AUTOVSCROLL, no
+// scroll bar).
 //---------------------------------------------------------------
 #define GH_CRASHDLG_CX			380
-#define GH_CRASHDLG_CY			129
+#define GH_CRASHDLG_CY			143
 
 #define GH_CRASHDLG_BUTTON		0x0080
 #define GH_CRASHDLG_EDIT		0x0081
@@ -87,13 +92,13 @@ static const GhCrashDialogItem s_aItems[] =
 	{ SS_LEFT | SS_NOPREFIX, 40, 20, 333, 17, GH_CRASHDLG_ID_HEADLINE, GH_CRASHDLG_STATIC, L"" },
 	{ SS_LEFT | SS_NOPREFIX, 40, 40, 333, 25, GH_CRASHDLG_ID_MESSAGE, GH_CRASHDLG_STATIC, L"" },
 	{ SS_LEFT | SS_NOPREFIX, 40, 72, 40, 8, GH_CRASHDLG_ID_TXTLABEL, GH_CRASHDLG_STATIC, L"Crash log:" },
-	{ ES_LEFT | ES_READONLY | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 70, 291, 12, GH_CRASHDLG_ID_TXT,
-		GH_CRASHDLG_EDIT, L"" },
-	{ SS_LEFT | SS_NOPREFIX, 40, 88, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
-	{ ES_LEFT | ES_READONLY | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 86, 291, 12, GH_CRASHDLG_ID_DMP,
-		GH_CRASHDLG_EDIT, L"" },
-	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 108, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
-	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 108, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
+	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 70, 291, 20,
+		GH_CRASHDLG_ID_TXT, GH_CRASHDLG_EDIT, L"" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 96, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
+	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 94, 291, 20,
+		GH_CRASHDLG_ID_DMP, GH_CRASHDLG_EDIT, L"" },
+	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 122, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
+	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 122, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
 };
 
 // DLGTEMPLATE and the DLGITEMTEMPLATEs after it; DWORD elements, so DWORD-aligned.
@@ -204,7 +209,9 @@ static void GhCrashDialog_Widen(const char* psz, wchar_t* pwszOut, int nOutChars
 }
 
 // Ctrl+A arrives as WM_CHAR 1; not every version of the edit control selects all on it. Copying
-// (Ctrl+C) is the edit's own and works while it is read-only.
+// (Ctrl+C) is the edit's own and works while it is read-only. A multi-line edit asks the dialog for
+// every key (DLGC_WANTALLKEYS) and for Tab; these are read-only, so Enter (Close, the default),
+// Esc (Close) and Tab (the next control) stay the dialog's.
 static LRESULT CALLBACK GhCrashDialog_EditProc(HWND hEdit, UINT msg, WPARAM wParam, LPARAM lParam)
 {
 	if (msg == WM_CHAR && wParam == 1)
@@ -215,7 +222,10 @@ static LRESULT CALLBACK GhCrashDialog_EditProc(HWND hEdit, UINT msg, WPARAM wPar
 	const WNDPROC pfnEdit = s_Dlg.apfnEdit[GetDlgCtrlID(hEdit) == GH_CRASHDLG_ID_DMP ? 1 : 0];
 	if (!pfnEdit)
 		return DefWindowProcW(hEdit, msg, wParam, lParam);
-	return CallWindowProcW(pfnEdit, hEdit, msg, wParam, lParam);
+	const LRESULT result = CallWindowProcW(pfnEdit, hEdit, msg, wParam, lParam);
+	if (msg == WM_GETDLGCODE)
+		return result & ~(LRESULT)(DLGC_WANTALLKEYS | DLGC_WANTTAB);
+	return result;
 }
 
 static void GhCrashDialog_Subclass(HWND hDlg, int id, int k)
@@ -337,6 +347,11 @@ void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* d
 	s_Dlg.pwszOpen = bTxt ? s_Dlg.wszTxt : (bDmp ? s_Dlg.wszDmp : NULL);
 	s_Dlg.pwszMessage = bTxt ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_TXT)
 		: (bDmp ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_DMP) : GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_NONE));
+
+	// A WM_QUIT already waiting on this thread (a crash while the game quits) would end the modal
+	// loop at once (C12); the process is going away, so it is not posted again.
+	MSG quit;
+	PeekMessageW(&quit, NULL, WM_QUIT, WM_QUIT, PM_REMOVE);
 
 	if (GhCrashDialog_BuildTemplate())
 	{
