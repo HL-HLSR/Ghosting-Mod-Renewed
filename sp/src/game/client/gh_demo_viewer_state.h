@@ -134,12 +134,38 @@ inline PaintClaim ClaimPaint(ModalOwner modal) {
 }
 // Any other modal panel is a dialog for the viewer: the hold steps aside.
 inline bool ForeignDialog(ModalOwner modal) { return modal==MODAL_OTHER; }
+// A segment that failed to load: GameUI turns the loading dialog into its error
+// display (CLoadingDialog::DisplayGenericError). Its own paint restriction is
+// refused while the hold is restricted and modal, so it is neither modal nor
+// painted; the hold must step aside for it. A visible "LoadingDialog" after the
+// load with no demo playing is that error; during the load it is the progress
+// dialog, and with the demo playing it is closing after a good load.
+inline bool LoadingErrorShown(bool loadingDialogVisible,bool loading,bool playingDemo) {
+    return loadingDialogVisible&&!loading&&!playingDemo;
+}
 // Our restriction is lifted on release even when a dialog became modal over the
 // hold (it would otherwise stay hidden behind our invisible panel). Only the
 // loading dialog keeps what it took: it restricts paint to itself and lifts that
 // when it closes. Lifting another dialog's own restriction leaves it modal and on
 // top; keeping ours over a dialog would leave a blank, input-dead screen.
 inline bool LiftOnRelease(ModalOwner modal) { return modal!=MODAL_LOADING_DIALOG; }
+// GHRD HEARTBEAT records carry the run clock and the HUD timer, which only move
+// forward during a run (loads freeze them): going back means the clock was reset
+// mid-run. The baseline belongs to one position in the chain: a new playback, a
+// run start (TIMER_START) and a jump to another segment (gh_demo_next/prev) all
+// start over, or an earlier segment's first heartbeat would look like a reset.
+class HeartbeatWatch {
+public:
+    HeartbeatWatch() { Reset(); }
+    void Reset() { m_known=false;m_t=m_timer=0; }
+    // True when this heartbeat goes back against the previous one.
+    bool Observe(float t,float timer) {
+        const bool back=m_known&&(t+0.5f<m_t||timer+0.5f<m_timer);
+        m_t=t;m_timer=timer;m_known=true;return back;
+    }
+private:
+    bool m_known;float m_t,m_timer;
+};
 class RecordedInput {
 public:
     RecordedInput() { Reset(); }
@@ -214,6 +240,20 @@ inline long RunNumber(const char* found,const char* base) {
     for(;*p>='0'&&*p<='9';++p,++digits) { if(digits>=9)return -1;value=value*10+(*p-'0'); }
     if(digits<3||strlen(p)!=4||!SameNoCase(p,".run",4))return -1;
     return value;
+}
+// The newest candidate `usable` accepts, trying them by number from the highest
+// down and at most `limit` of them (each try reads a run's public block); the
+// same number found twice (two search paths) is tried once. Index, or -1.
+template<class Usable> int NewestUsable(const long* numbers,int count,int limit,Usable& usable) {
+    long below=0;bool first=true;
+    for(int tried=0;tried<limit;++tried) {
+        int best=-1;
+        for(int i=0;i<count;++i)if((first||numbers[i]<below)&&(best<0||numbers[i]>numbers[best]))best=i;
+        if(best<0)return -1;
+        if(usable(best))return best;
+        below=numbers[best];first=false;
+    }
+    return -1;
 }
 // `gh_playdemo <date>.ghplaylist`: an alias of the dated folder's playlist,
 // demos/<date>/run.ghplaylist.

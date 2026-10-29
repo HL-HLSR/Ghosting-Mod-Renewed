@@ -120,8 +120,9 @@ public:
         // A fresh Esc press belongs to this transition only. The console, or a
         // dialog of the viewer's, means "not while it is open".
         if(m_escape.Observe(vgui::input()->IsKeyDown(KEY_ESCAPE),false))m_policy.Escape();
-        const GhViewer::ModalOwner modal=Modal(engine->IsDrawingLoadingImage());
-        const bool viewerUI=engine->Con_IsVisible()||GhViewer::ForeignDialog(modal);
+        const bool loading=engine->IsDrawingLoadingImage();
+        const GhViewer::ModalOwner modal=Modal(loading);
+        const bool viewerUI=engine->Con_IsVisible()||GhViewer::ForeignDialog(modal)||(m_policy.Holding()&&LoadError(loading));
         if(!m_policy.Update(ready,engine->IsActiveApp(),viewerUI,width,height)) { ReleasePresentation();return; }
         SetBounds(0,0,width,height);SetVisible(true);MoveToFront();
         if(!m_cursorOverride&&!vgui::input()->GetCursorOveride()) {
@@ -143,10 +144,11 @@ protected:
     // OwnerFrame does not. VGUI thinks this panel only while it is visible.
     void OnThink() {
         if(!ThreadInMainThread()||!m_policy.Presenting())return;
-        const GhViewer::ModalOwner modal=Modal(engine->IsDrawingLoadingImage());
-        // The console or a dialog appeared over the hold: never hide it.
-        // OwnerFrame keeps the hold off while it is open.
-        if(engine->Con_IsVisible()||GhViewer::ForeignDialog(modal)) { ReleasePresentation();return; }
+        const bool loading=engine->IsDrawingLoadingImage();
+        const GhViewer::ModalOwner modal=Modal(loading);
+        // The console, a dialog or a failed load's error appeared over the hold:
+        // never hide it. OwnerFrame keeps the hold off while it is open.
+        if(engine->Con_IsVisible()||GhViewer::ForeignDialog(modal)||LoadError(loading)) { ReleasePresentation();return; }
         MoveToFront();
         Claim(modal);
     }
@@ -167,6 +169,20 @@ private:
         const char* name=modal?vgui::ipanel()->GetName(modal):NULL;
         // GameUI's CLoadingDialog is a Frame named "LoadingDialog".
         return GhViewer::ClassifyModal(!modal,modal==GetVPanel(),name&&!Q_strcmp(name,"LoadingDialog"),loading);
+    }
+    // A failed segment load: GameUI shows its error in the loading dialog, whose
+    // own restriction the hold's refused (GhViewer::LoadingErrorShown). Popups
+    // are walked only while a transition holds.
+    bool LoadError(bool loading) {
+        if(loading||engine->IsPlayingDemo())return false;
+        bool visible=false;
+        for(int i=0,count=vgui::surface()->GetPopupCount();i<count&&!visible;++i) {
+            const vgui::VPANEL popup=vgui::surface()->GetPopup(i);
+            if(!popup||popup==GetVPanel()||!vgui::ipanel()->IsVisible(popup))continue;
+            const char* name=vgui::ipanel()->GetName(popup);
+            visible=name&&!Q_strcmp(name,"LoadingDialog");
+        }
+        return GhViewer::LoadingErrorShown(visible,loading,engine->IsPlayingDemo());
     }
     // Restricts paint to this panel; with no modal panel the surface also makes
     // it app-modal, which is what keeps the loading dialog out (ClaimPaint).

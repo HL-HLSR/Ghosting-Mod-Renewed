@@ -74,8 +74,8 @@ public:
     // then go through the command buffer (gh_demo_commands.h), as before the add-on.
     virtual bool SynchronousNativeCommands() = 0;
 };
-// The text of a failed Begin, printed and kept as the run's demo issue (160
-// bytes). providerSha: the loaded sourceghostingtool.dll's SHA-256 (64 hex), ""
+// The text of a failed Begin, printed on the server console (never written into
+// the run). providerSha: the loaded sourceghostingtool.dll's SHA-256 (64 hex), ""
 // when it is loaded but could not be hashed, NULL when it is not loaded. No CRT
 // printf: Source's platform.h bans it in game code.
 inline void GhDemoBeginFailureText(int result, const char* providerSha, char* out, size_t capacity) {
