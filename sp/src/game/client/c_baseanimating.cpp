@@ -2698,7 +2698,10 @@ void C_BaseAnimating::ThreadedBoneSetup()
 
 bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
-	GH_HITCH_DEEP_SCOPE("client.SetupBones",GetClassname());
+	// The detail is only evaluated while tracing is on. Threaded bone setup
+	// calls this from worker threads, whose scopes the trace provider drops:
+	// they skip GetClassname(), whose static buffer they would race on.
+	GH_HITCH_DEEP_SCOPE("client.SetupBones",ThreadInMainThread()?GetClassname():"");
 	VPROF_BUDGET( "C_BaseAnimating::SetupBones", VPROF_BUDGETGROUP_CLIENT_ANIMATION );
 
 	//=============================================================================

@@ -20,6 +20,8 @@
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "tier0/vprof.h"
 #include "gamerules.h"
+#include "utlrbtree.h"
+#include "gh_sound_patch_fields.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -228,6 +230,11 @@ END_DATADESC()
 
 
 #include "tier0/memdbgoff.h"
+class CSoundPatch;
+// gh: tells the controller a patch was created or deleted, so a restore can
+// tell a patch a field owns from a stale pointer (gh_sound_patch_fields.h).
+static void GhSoundPatchLifetime( CSoundPatch *pPatch, bool bAlive );
+
 // This is the a basic sound controller, a "patch"
 // It has envelopes for pitch and volume and can manage state changes to those
 class CSoundPatch
@@ -242,10 +249,12 @@ public:
 		m_iszSoundName = NULL_STRING;
 		m_iszSoundScriptName = NULL_STRING;
 		m_flCloseCaptionDuration = soundpatch_captionlength.GetFloat();
+		GhSoundPatchLifetime( this, true );
 	}
 	~CSoundPatch()
 	{
 		g_SoundPatchCount--;
+		GhSoundPatchLifetime( this, false );
 	}
 
 	void	Init( IRecipientFilter *pFilter, CBaseEntity *pEnt, int channel, const char *pSoundName, 
@@ -693,6 +702,10 @@ bool SoundCommandLessFunc( const SOUNDCOMMANDPTR &lhs, const SOUNDCOMMANDPTR &rh
 }
 
 
+// gh: false once g_Controller is destroyed at DLL unload, so a patch deleted
+// after that cannot touch its (gone) set of live patches.
+static bool s_bGhSoundControllerAlive = false;
+
 // This implements the sound controller
 class CSoundControllerImp : public CSoundEnvelopeController, public CAutoGameSystemPerFrame
 {
@@ -703,6 +716,12 @@ public:
 	CSoundControllerImp( void ) : CAutoGameSystemPerFrame( "CSoundControllerImp" )
 	{
 		m_commandList.SetLessFunc( SoundCommandLessFunc );
+		m_livePatches.SetLessFunc( DefLessFunc( CSoundPatch * ) );
+		s_bGhSoundControllerAlive = true;
+	}
+	~CSoundControllerImp( void )
+	{
+		s_bGhSoundControllerAlive = false;
 	}
 
 	void ProcessCommand( SoundCommand_t *pCmd );
@@ -711,6 +730,16 @@ public:
 	void RestoreSoundPatch( CSoundPatch **ppSound, IRestore *pRestore );
 
 	virtual void	OnRestore();
+
+	// gh: patch ownership for CSoundPatchSaveRestoreOps::MakeEmpty
+	// (gh_sound_patch_fields.h). Every patch alive in this DLL is in
+	// m_livePatches; a retired one is out of it and waits in m_retiredPatches
+	// until DestroyRetired, which only runs after a restore (OnRestore, the next
+	// SystemUpdate, or SystemReset) - never while fields are being emptied.
+	bool			Owns( CSoundPatch *pSound ) const { return m_livePatches.Find( pSound ) != m_livePatches.InvalidIndex(); }
+	void			Retire( CSoundPatch *pSound );
+	void			PatchLifetime( CSoundPatch *pSound, bool bAlive );
+	void			DestroyRetired( void );
 
 	//-----------------------------------------------------------------------------
 	// external interface functions (from CSoundEnvelopeController)
@@ -771,7 +800,37 @@ private:
 	CUtlVector<CSoundPatch *>			m_soundList;
 	CUtlPriorityQueue<SoundCommand_t *>	m_commandList;
 	float				m_flLastTime;
+	CUtlRBTree<CSoundPatch *, int>		m_livePatches;		// gh: see Owns
+	CUtlVector<CSoundPatch *>			m_retiredPatches;	// gh: see Owns
 };
+
+void CSoundControllerImp::Retire( CSoundPatch *pSound )
+{
+	m_livePatches.Remove( pSound );
+	m_retiredPatches.AddToTail( pSound );
+}
+
+void CSoundControllerImp::PatchLifetime( CSoundPatch *pSound, bool bAlive )
+{
+	if ( bAlive )
+	{
+		m_livePatches.InsertIfNotFound( pSound );
+		return;
+	}
+	m_livePatches.Remove( pSound );
+	// Destroyed by its other holder before DestroyRetired came to it.
+	m_retiredPatches.FindAndRemove( pSound );
+}
+
+void CSoundControllerImp::DestroyRetired( void )
+{
+	while ( m_retiredPatches.Count() )
+	{
+		CSoundPatch *pSound = m_retiredPatches.Tail();
+		m_retiredPatches.RemoveMultipleFromTail( 1 );
+		SoundDestroy( pSound );
+	}
+}
 
 // Execute a command from the list
 // currently only 3 commands 
@@ -862,6 +921,9 @@ void CSoundControllerImp::CommandAdd( CSoundPatch *pSound, float executeDeltaTim
 // Reset the whole system (level change, etc.)
 void CSoundControllerImp::SystemReset( void )
 {
+	// gh: retired patches have no owner left to delete them.
+	DestroyRetired();
+
 	for ( int i = m_soundList.Count()-1; i >=0; i-- )
 	{
 		CSoundPatch *pNode = m_soundList[i];
@@ -884,6 +946,11 @@ void CSoundControllerImp::SystemReset( void )
 void CSoundControllerImp::SystemUpdate( void )
 {
 	VPROF( "CSoundControllerImp::SystemUpdate" );
+
+	// gh: patches a restore retired (empty unless gh_optimize_restore_memory is 1).
+	if ( m_retiredPatches.Count() )
+		DestroyRetired();
+
 	float time = g_pEffects->Time();
 	float deltaTime = time - m_flLastTime;
 	
@@ -1245,6 +1312,9 @@ void CSoundControllerImp::CheckLoopingSoundsForPlayer( CBasePlayer *pPlayer )
 //-----------------------------------------------------------------------------
 void CSoundControllerImp::OnRestore()
 {
+	// gh: the restore is over; stop and delete the patches it retired.
+	DestroyRetired();
+
 	for ( int i = m_soundList.Count()-1; i >=0; i-- )
 	{
 		CSoundPatch *pNode = m_soundList[i];
@@ -1265,6 +1335,12 @@ CSoundEnvelopeController &CSoundEnvelopeController::GetController( void )
 	return g_Controller;
 }
 
+static void GhSoundPatchLifetime( CSoundPatch *pPatch, bool bAlive )
+{
+	if ( s_bGhSoundControllerAlive )
+		g_Controller.PatchLifetime( pPatch, bAlive );
+}
+
 
 //-----------------------------------------------------------------------------
 // Queues up sound patches to save/load
@@ -1272,23 +1348,21 @@ CSoundEnvelopeController &CSoundEnvelopeController::GetController( void )
 class CSoundPatchSaveRestoreOps : public CClassPtrSaveRestoreOps
 {
 public:
-	// This field owns the patch. Restore's EmptyFields must retire a sound
-	// created by Spawn before clearing its only entity-owned pointer.
+	// gh: Restore's EmptyFields (CRestore::ReadFields) runs this on every field
+	// of an object before reading it back. Stock Source only nulls the
+	// pointers (CClassPtrSaveRestoreOps), and that is still the default. With
+	// gh_optimize_restore_memory 1 (opt-in; the SGT profile sets 0) a patch the
+	// field still owns is also retired, so a looping sound Spawn started on an
+	// object the restore overwrites stops. Rules in gh_sound_patch_fields.h.
 	virtual void MakeEmpty( const SaveRestoreFieldInfo_t &fieldInfo )
 	{
 		CSoundPatch** patches = (CSoundPatch**)fieldInfo.pField;
 		const int count = fieldInfo.pTypeDesc->fieldSize;
-		for ( int i = 0; i < count; ++i )
-		{
-			CSoundPatch* patch = patches[i];
-			if ( !patch ) continue;
-			// Shallow aliases within one array do not create a second owner.
-			for ( int j = i + 1; j < count; ++j )
-				if ( patches[j] == patch ) patches[j] = NULL;
-			patches[i] = NULL;
-			// Transfer ownership to the local before callbacks can reenter.
-			g_Controller.SoundDestroy( patch );
-		}
+		if ( !GhSoundPatchFields_Any( patches, count ) )
+			return;
+		ConVarRef restoreMemory( "gh_optimize_restore_memory", true );
+		const bool bRetire = restoreMemory.IsValid() && restoreMemory.GetBool();
+		GhSoundPatchFields_MakeEmpty( patches, count, bRetire, g_Controller );
 	}
 
 	virtual void Save( const SaveRestoreFieldInfo_t &fieldInfo, ISave *pSave )
