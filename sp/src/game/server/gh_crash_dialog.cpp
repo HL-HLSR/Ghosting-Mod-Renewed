@@ -45,6 +45,12 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #define GH_CRASHDLG_MSG_NONE	"No crash files could be written."
 #define GH_CRASHDLG_NOT_WRITTEN	"not written"
 
+// C15: the window is shown by this code, not only by the dialog manager (see GhCrashDialog_MakeVisible).
+#define GH_CRASHDLG_WM_SHOW		(WM_APP + 0x47)		// posted from WM_INITDIALOG
+#define GH_CRASHDLG_TIMER		0x4743				// re-checks during the first 2 s
+#define GH_CRASHDLG_TIMER_MS	200
+#define GH_CRASHDLG_TIMER_TICKS	10
+
 #define GH_CRASHDLG_WIDE2(s)	L##s
 #define GH_CRASHDLG_WIDE(s)		GH_CRASHDLG_WIDE2(s)
 
@@ -193,6 +199,7 @@ struct GhCrashDialogState
 	const wchar_t* pwszOpen;		// the file Open folder selects: the .txt, else the .dmp, else NULL
 	const wchar_t* pwszMessage;
 	WNDPROC apfnEdit[2];			// the edits' own procedures (1010, 1011)
+	int nShowTicks;					// GH_CRASHDLG_TIMER ticks so far
 	bool bEnded;					// closed by Close, Esc or the title-bar X
 };
 static GhCrashDialogState s_Dlg;
@@ -236,6 +243,22 @@ static void GhCrashDialog_Subclass(HWND hDlg, int id, int k)
 		s_Dlg.apfnEdit[k] = (WNDPROC)(LONG_PTR)SetWindowLongPtrW(hEdit, GWLP_WNDPROC, (LONG_PTR)GhCrashDialog_EditProc);
 }
 
+// C15: a launcher's STARTUPINFO show value (STARTF_USESHOWWINDOW: hidden, minimized) replaces the
+// first ShowWindow(SW_SHOWNORMAL) of the process's top-level windows, once. The game window does not
+// always use it up, and then the dialog manager's own show of this window took it: the window stayed
+// hidden or minimized while the process waited for Close. So the window is shown here, a second time
+// when the first call was the replaced one, then put on top and in front (SWP_SHOWWINDOW is not
+// replaced). bFocusClose: the first time only, so later re-checks never move the player's focus.
+static void GhCrashDialog_MakeVisible(HWND hDlg, bool bFocusClose)
+{
+	for (int k = 0; k < 2 && (!IsWindowVisible(hDlg) || IsIconic(hDlg)); k++)
+		ShowWindow(hDlg, SW_SHOWNORMAL);
+	SetWindowPos(hDlg, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+	SetForegroundWindow(hDlg);
+	if (bFocusClose)
+		SendMessageW(hDlg, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(hDlg, IDCANCEL), TRUE);
+}
+
 static void GhCrashDialog_Init(HWND hDlg)
 {
 	HICON hIcon = LoadIcon(NULL, IDI_WARNING);
@@ -252,6 +275,11 @@ static void GhCrashDialog_Init(HWND hDlg)
 	SendMessageW(hDlg, DM_SETDEFID, IDCANCEL, 0);
 	SetFocus(GetDlgItem(hDlg, IDCANCEL));
 	SetForegroundWindow(hDlg);
+	// Shown from the modal loop, whichever comes first of this and the dialog manager's own show; then
+	// checked again for 2 s in case a later show is the replaced one.
+	if (!PostMessageW(hDlg, GH_CRASHDLG_WM_SHOW, 0, 0))
+		GhCrashDialog_MakeVisible(hDlg, true);
+	SetTimer(hDlg, GH_CRASHDLG_TIMER, GH_CRASHDLG_TIMER_MS, NULL);
 }
 
 // Ruling R8: "<windows dir>\explorer.exe" /select,"<path>" with the .txt (else the .dmp) selected; the
@@ -305,6 +333,17 @@ static INT_PTR CALLBACK GhCrashDialog_Proc(HWND hDlg, UINT msg, WPARAM wParam, L
 		case WM_INITDIALOG:
 			GhCrashDialog_Init(hDlg);
 			return FALSE;	// the focus is set (Close)
+		case GH_CRASHDLG_WM_SHOW:
+			GhCrashDialog_MakeVisible(hDlg, true);
+			return TRUE;
+		case WM_TIMER:
+			if (wParam != GH_CRASHDLG_TIMER)
+				break;
+			if (++s_Dlg.nShowTicks >= GH_CRASHDLG_TIMER_TICKS)
+				KillTimer(hDlg, GH_CRASHDLG_TIMER);
+			if (!IsWindowVisible(hDlg) || IsIconic(hDlg))
+				GhCrashDialog_MakeVisible(hDlg, false);
+			return TRUE;
 		case WM_COMMAND:
 			switch (LOWORD(wParam))
 			{
