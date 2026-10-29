@@ -21,7 +21,7 @@
 #include <windows.h>
 #include <string.h>
 
-#include "gh_crash_text.h"		// GhCrash_BuildSelectCommand
+#include "gh_crash_text.h"		// GhCrash_BuildSelectCommand, GhCrash_CanSelectW
 #include "gh_crash_dialog.h"
 
 // The dialog's own instance (no resources are loaded from it).
@@ -196,7 +196,8 @@ struct GhCrashDialogState
 	wchar_t wszDmp[GH_CRASHDLG_PATH_CHARS];
 	wchar_t wszCommand[MAX_PATH + GH_CRASHDLG_PATH_CHARS + 64];
 	wchar_t wszProgram[MAX_PATH + 16];
-	const wchar_t* pwszOpen;		// the file Open folder selects: the .txt, else the .dmp, else NULL
+	const wchar_t* pwszOpen;		// the file Open folder selects: the .txt, else the .dmp, each only
+									// when explorer can select it (GhCrash_CanSelectW), else NULL
 	const wchar_t* pwszMessage;
 	WNDPROC apfnEdit[2];			// the edits' own procedures (1010, 1011)
 	int nShowTicks;					// GH_CRASHDLG_TIMER ticks so far
@@ -384,7 +385,11 @@ void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* d
 	GhCrashDialog_Widen(dmpPath, s_Dlg.wszDmp, (int)ARRAYSIZE(s_Dlg.wszDmp));
 	const bool bTxt = s_Dlg.wszTxt[0] != 0;
 	const bool bDmp = s_Dlg.wszDmp[0] != 0;
-	s_Dlg.pwszOpen = bTxt ? s_Dlg.wszTxt : (bDmp ? s_Dlg.wszDmp : NULL);
+	// Open folder selects the .txt, else the .dmp - only a path explorer can select (GhCrash_CanSelectW,
+	// the rule GhCrash_BuildSelectCommand applies): the dump's fallback name is relative when even the
+	// working directory was not known (C22 M6). Neither: the button is off.
+	s_Dlg.pwszOpen = GhCrash_CanSelectW(s_Dlg.wszTxt) ? s_Dlg.wszTxt
+		: (GhCrash_CanSelectW(s_Dlg.wszDmp) ? s_Dlg.wszDmp : NULL);
 	s_Dlg.pwszMessage = bTxt ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_TXT)
 		: (bDmp ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_DMP) : GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_NONE));
 
