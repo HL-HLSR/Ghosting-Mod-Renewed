@@ -1,8 +1,8 @@
 //========= Ghosting Mod ==================================================//
 //
 // Purpose: The crash window: "Oops! Ghosting Mod Renewed just crashed!", the
-// headline, the real paths of the .txt and the .dmp in read-only edits, and
-// the Open folder and Close buttons.
+// headline, the Discord invite link, the real paths of the .txt and the .dmp
+// in read-only edits, and the Open folder and Close buttons.
 //
 // A Win32 dialog from an in-memory template (DialogBoxIndirectParamW): no
 // resources, no comctl32, no owner window (like the MessageBoxA it replaces),
@@ -10,8 +10,10 @@
 // faulting thread, or on the stack overflow reporter thread.
 //
 // The crash path: everything this file keeps is static (the template, the
-// paths, the command line); this code allocates nothing. Explorer is started
-// only from the Open folder button (ruling R8), never waited for.
+// paths, the command line); this code allocates nothing but the link's
+// underlined font (GDI, created once, deleted with the window). Explorer is
+// started only from a click on Open folder (ruling R8) or on the Discord link
+// (explorer hands the URL to the default browser), never waited for.
 //
 // No cbase.h and no precompiled header: the scratch harness that shows the
 // window on a hidden desktop compiles this file as it is.
@@ -21,13 +23,13 @@
 #include <windows.h>
 #include <string.h>
 
-#include "gh_crash_text.h"		// GhCrash_BuildSelectCommand, GhCrash_CanSelectW
+#include "gh_crash_text.h"		// GhCrash_BuildSelectCommand, GhCrash_CanSelectW, GhCrash_BuildDiscordCommand
 #include "gh_crash_dialog.h"
 
 // The dialog's own instance (no resources are loaded from it).
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
-// Control ids. 1010 and 1011 are fixed: the lab reads them.
+// Control ids are fixed: the lab reads 1010 and 1011 (and can read the link, 1008, the same way).
 #define GH_CRASHDLG_ID_OPEN		1001
 #define GH_CRASHDLG_ID_ICON		1002
 #define GH_CRASHDLG_ID_HEADING	1003
@@ -35,6 +37,8 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #define GH_CRASHDLG_ID_MESSAGE	1005
 #define GH_CRASHDLG_ID_TXTLABEL	1006
 #define GH_CRASHDLG_ID_DMPLABEL	1007
+#define GH_CRASHDLG_ID_LINK		1008		// the Discord invite (a notifying static)
+#define GH_CRASHDLG_ID_LINKLABEL	1009		// "Discord:"
 #define GH_CRASHDLG_ID_TXT		1010
 #define GH_CRASHDLG_ID_DMP		1011
 
@@ -64,19 +68,21 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 //   [!]  Oops! Ghosting Mod Renewed just crashed!
 //        <headline, up to two lines>
 //        <message, up to three lines>
+//        Discord:    https://discord.com/invite/8Np6brWBuz   (1008: a link)
 //        Crash log:  [1010 .txt path, read-only, wrapped      ]
 //                    [  over two lines                        ]
 //        Minidump:   [1011 .dmp path, read-only, wrapped      ]
 //                    [  over two lines                        ]
 //                                         [Open folder] [Close]
 //
-// Tab order is template order: the two edits, Open folder, Close. The edits
+// Tab order is template order: the two edits, Open folder, Close (the link is
+// not a tab stop: the mouse opens it, the keys stay as they were). The edits
 // are multi-line so a long path wraps and its file name stays in view (C12);
 // a path longer than two lines scrolls with the caret (ES_AUTOVSCROLL, no
 // scroll bar).
 //---------------------------------------------------------------
 #define GH_CRASHDLG_CX			380
-#define GH_CRASHDLG_CY			143
+#define GH_CRASHDLG_CY			155
 
 #define GH_CRASHDLG_BUTTON		0x0080
 #define GH_CRASHDLG_EDIT		0x0081
@@ -97,14 +103,16 @@ static const GhCrashDialogItem s_aItems[] =
 	{ SS_LEFT | SS_NOPREFIX, 40, 7, 333, 9, GH_CRASHDLG_ID_HEADING, GH_CRASHDLG_STATIC, GH_CRASHDLG_WIDE(GH_CRASHDLG_HEADING) },
 	{ SS_LEFT | SS_NOPREFIX, 40, 20, 333, 17, GH_CRASHDLG_ID_HEADLINE, GH_CRASHDLG_STATIC, L"" },
 	{ SS_LEFT | SS_NOPREFIX, 40, 40, 333, 25, GH_CRASHDLG_ID_MESSAGE, GH_CRASHDLG_STATIC, L"" },
-	{ SS_LEFT | SS_NOPREFIX, 40, 72, 40, 8, GH_CRASHDLG_ID_TXTLABEL, GH_CRASHDLG_STATIC, L"Crash log:" },
-	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 70, 291, 20,
+	{ SS_LEFT | SS_NOPREFIX, 40, 68, 40, 8, GH_CRASHDLG_ID_LINKLABEL, GH_CRASHDLG_STATIC, L"Discord:" },
+	{ SS_LEFT | SS_NOPREFIX | SS_NOTIFY, 82, 68, 291, 9, GH_CRASHDLG_ID_LINK, GH_CRASHDLG_STATIC, GH_CRASH_DISCORD_URL_W },
+	{ SS_LEFT | SS_NOPREFIX, 40, 84, 40, 8, GH_CRASHDLG_ID_TXTLABEL, GH_CRASHDLG_STATIC, L"Crash log:" },
+	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 82, 291, 20,
 		GH_CRASHDLG_ID_TXT, GH_CRASHDLG_EDIT, L"" },
-	{ SS_LEFT | SS_NOPREFIX, 40, 96, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
-	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 94, 291, 20,
+	{ SS_LEFT | SS_NOPREFIX, 40, 108, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
+	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 106, 291, 20,
 		GH_CRASHDLG_ID_DMP, GH_CRASHDLG_EDIT, L"" },
-	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 122, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
-	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 122, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
+	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 134, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
+	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 134, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
 };
 
 // DLGTEMPLATE and the DLGITEMTEMPLATEs after it; DWORD elements, so DWORD-aligned.
@@ -200,6 +208,7 @@ struct GhCrashDialogState
 									// when explorer can select it (GhCrash_CanSelectW), else NULL
 	const wchar_t* pwszMessage;
 	WNDPROC apfnEdit[2];			// the edits' own procedures (1010, 1011)
+	HFONT hLinkFont;				// the dialog font underlined, for 1008; deleted in WM_DESTROY
 	int nShowTicks;					// GH_CRASHDLG_TIMER ticks so far
 	bool bEnded;					// closed by Close, Esc or the title-bar X
 };
@@ -261,11 +270,42 @@ static void GhCrashDialog_MakeVisible(HWND hDlg, bool bFocusClose)
 		SendMessageW(hDlg, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(hDlg, IDCANCEL), TRUE);
 }
 
+// The Discord link: the dialog's font underlined (created once, deleted in WM_DESTROY), and the control
+// narrowed to its text, so the hand cursor and the click end where the URL does.
+static void GhCrashDialog_InitLink(HWND hDlg)
+{
+	HWND hLink = GetDlgItem(hDlg, GH_CRASHDLG_ID_LINK);
+	HFONT hDlgFont = (HFONT)SendMessageW(hDlg, WM_GETFONT, 0, 0);
+	if (!hLink || !hDlgFont)
+		return;
+	LOGFONTW lf;
+	if (GetObjectW(hDlgFont, sizeof(lf), &lf) == sizeof(lf))
+	{
+		lf.lfUnderline = TRUE;
+		s_Dlg.hLinkFont = CreateFontIndirectW(&lf);
+		if (s_Dlg.hLinkFont)
+			SendMessageW(hLink, WM_SETFONT, (WPARAM)s_Dlg.hLinkFont, FALSE);
+	}
+	HDC hdc = GetDC(hLink);
+	if (!hdc)
+		return;
+	HGDIOBJ hOld = SelectObject(hdc, s_Dlg.hLinkFont ? s_Dlg.hLinkFont : hDlgFont);
+	SIZE size;
+	const bool bMeasured = GetTextExtentPoint32W(hdc, GH_CRASH_DISCORD_URL_W, (int)(sizeof(GH_CRASH_DISCORD_URL) - 1),
+		&size) != FALSE;
+	SelectObject(hdc, hOld);
+	ReleaseDC(hLink, hdc);
+	RECT rc;
+	if (bMeasured && size.cx > 0 && GetClientRect(hLink, &rc) && size.cx + 2 < rc.right)
+		SetWindowPos(hLink, NULL, 0, 0, size.cx + 2, rc.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static void GhCrashDialog_Init(HWND hDlg)
 {
 	HICON hIcon = LoadIcon(NULL, IDI_WARNING);
 	if (hIcon)
 		SendDlgItemMessageW(hDlg, GH_CRASHDLG_ID_ICON, STM_SETICON, (WPARAM)hIcon, 0);
+	GhCrashDialog_InitLink(hDlg);
 	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_HEADLINE, s_Dlg.wszHeadline);
 	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_MESSAGE, s_Dlg.pwszMessage);
 	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_TXT, s_Dlg.wszTxt[0] ? s_Dlg.wszTxt : GH_CRASHDLG_WIDE(GH_CRASHDLG_NOT_WRITTEN));
@@ -284,26 +324,23 @@ static void GhCrashDialog_Init(HWND hDlg)
 	SetTimer(hDlg, GH_CRASHDLG_TIMER, GH_CRASHDLG_TIMER_MS, NULL);
 }
 
-// Ruling R8: "<windows dir>\explorer.exe" /select,"<path>" with the .txt (else the .dmp) selected; the
-// command and its quoting are GhCrash_BuildSelectCommand's, which refuses a relative path, a '"' or a
-// trailing '\'. No wait, both handles closed. When anything fails the window stays as it is.
-static void GhCrashDialog_OpenFolder()
+// %SystemRoot% as GetSystemWindowsDirectoryW gives it (R8); false when it does not fit.
+static bool GhCrashDialog_WindowsDir(wchar_t* pwszOut)
 {
-	if (!s_Dlg.pwszOpen)
-		return;		// the button is disabled then; a stray WM_COMMAND starts nothing
-	wchar_t wszWindows[MAX_PATH];
-	const UINT n = GetSystemWindowsDirectoryW(wszWindows, MAX_PATH);
-	if (!n || n >= MAX_PATH)
-		return;
-	if (!GhCrash_BuildSelectCommand(wszWindows, s_Dlg.pwszOpen, s_Dlg.wszCommand, (int)ARRAYSIZE(s_Dlg.wszCommand)))
-		return;
-	// The program is the command's first token, between its first two quotes.
+	const UINT n = GetSystemWindowsDirectoryW(pwszOut, MAX_PATH);
+	return n && n < MAX_PATH;
+}
+
+// Starts s_Dlg.wszCommand: the program is its first token, between its first two quotes. No handle is
+// inherited, nothing is waited for, both handles are closed. When anything fails the window stays as it is.
+static void GhCrashDialog_Start()
+{
 	int k = 0;
 	const wchar_t* p = s_Dlg.wszCommand + 1;
 	while (*p && *p != L'"' && k < (int)ARRAYSIZE(s_Dlg.wszProgram) - 1)
 		s_Dlg.wszProgram[k++] = *p++;
 	s_Dlg.wszProgram[k] = 0;
-	if (*p != L'"')
+	if (s_Dlg.wszCommand[0] != L'"' || *p != L'"')
 		return;
 
 	STARTUPINFOW si;
@@ -318,6 +355,33 @@ static void GhCrashDialog_OpenFolder()
 	}
 }
 
+// Ruling R8: "<windows dir>\explorer.exe" /select,"<path>" with the .txt (else the .dmp) selected; the
+// command and its quoting are GhCrash_BuildSelectCommand's, which refuses a relative path, a '"' or a
+// trailing '\'.
+static void GhCrashDialog_OpenFolder()
+{
+	if (!s_Dlg.pwszOpen)
+		return;		// the button is disabled then; a stray WM_COMMAND starts nothing
+	wchar_t wszWindows[MAX_PATH];
+	if (!GhCrashDialog_WindowsDir(wszWindows))
+		return;
+	if (!GhCrash_BuildSelectCommand(wszWindows, s_Dlg.pwszOpen, s_Dlg.wszCommand, (int)ARRAYSIZE(s_Dlg.wszCommand)))
+		return;
+	GhCrashDialog_Start();
+}
+
+// The Discord link, on a click only: "<windows dir>\explorer.exe" "https://discord.com/invite/8Np6brWBuz"
+// (GhCrash_BuildDiscordCommand; a constant URL). Explorer hands it to the default browser; no ShellExecute.
+static void GhCrashDialog_OpenDiscord()
+{
+	wchar_t wszWindows[MAX_PATH];
+	if (!GhCrashDialog_WindowsDir(wszWindows))
+		return;
+	if (!GhCrash_BuildDiscordCommand(wszWindows, s_Dlg.wszCommand, (int)ARRAYSIZE(s_Dlg.wszCommand)))
+		return;
+	GhCrashDialog_Start();
+}
+
 static void GhCrashDialog_End(HWND hDlg)
 {
 	s_Dlg.bEnded = true;
@@ -327,7 +391,6 @@ static void GhCrashDialog_End(HWND hDlg)
 // Whatever faults in here (Open folder on a corrupt heap, say) leaves the window open as it was.
 static INT_PTR CALLBACK GhCrashDialog_Proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-	(void)lParam;
 	__try
 	{
 		switch (msg)
@@ -353,6 +416,10 @@ static INT_PTR CALLBACK GhCrashDialog_Proc(HWND hDlg, UINT msg, WPARAM wParam, L
 				if (HIWORD(wParam) == BN_CLICKED)
 					GhCrashDialog_OpenFolder();
 				return TRUE;
+			case GH_CRASHDLG_ID_LINK:
+				if (HIWORD(wParam) == STN_CLICKED)
+					GhCrashDialog_OpenDiscord();
+				return TRUE;
 			case IDOK:
 			case IDCANCEL:		// Close, Enter, Esc
 				GhCrashDialog_End(hDlg);
@@ -362,6 +429,31 @@ static INT_PTR CALLBACK GhCrashDialog_Proc(HWND hDlg, UINT msg, WPARAM wParam, L
 		case WM_CLOSE:			// the title-bar X
 			GhCrashDialog_End(hDlg);
 			return TRUE;
+		case WM_CTLCOLORSTATIC:	// the link in the system's link colour (also used by the read-only edits: untouched)
+			if ((HWND)lParam != GetDlgItem(hDlg, GH_CRASHDLG_ID_LINK))
+				break;
+			SetTextColor((HDC)wParam, GetSysColor(COLOR_HOTLIGHT));
+			SetBkColor((HDC)wParam, GetSysColor(COLOR_BTNFACE));
+			return (INT_PTR)GetSysColorBrush(COLOR_BTNFACE);
+		case WM_SETCURSOR:		// the hand over the link
+		{
+			if ((HWND)wParam != GetDlgItem(hDlg, GH_CRASHDLG_ID_LINK))
+				break;
+			HCURSOR hHand = LoadCursor(NULL, IDC_HAND);
+			if (!hHand)
+				break;
+			SetCursor(hHand);
+			SetWindowLongPtrW(hDlg, DWLP_MSGRESULT, TRUE);
+			return TRUE;
+		}
+		case WM_DESTROY:		// the link's font goes with the window (the static gets the dialog's back first)
+			if (s_Dlg.hLinkFont)
+			{
+				SendDlgItemMessageW(hDlg, GH_CRASHDLG_ID_LINK, WM_SETFONT, (WPARAM)SendMessageW(hDlg, WM_GETFONT, 0, 0), FALSE);
+				DeleteObject(s_Dlg.hLinkFont);
+				s_Dlg.hLinkFont = NULL;
+			}
+			break;
 		}
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER)
@@ -418,6 +510,7 @@ void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* d
 	GhCrashDialog_Add(used, headline);
 	GhCrashDialog_Add(used, "\n\n");
 	GhCrashDialog_Add(used, bTxt ? GH_CRASHDLG_MSG_TXT : (bDmp ? GH_CRASHDLG_MSG_DMP : GH_CRASHDLG_MSG_NONE));
+	GhCrashDialog_Add(used, "\nDiscord: " GH_CRASH_DISCORD_URL);
 	GhCrashDialog_Add(used, "\n\nCrash log: ");
 	GhCrashDialog_Add(used, bTxt ? txtPath : GH_CRASHDLG_NOT_WRITTEN);
 	GhCrashDialog_Add(used, "\nMinidump: ");
