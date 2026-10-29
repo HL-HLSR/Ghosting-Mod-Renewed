@@ -84,19 +84,38 @@ private:
 class HoldPolicy {
 public:
     HoldPolicy() { Clear(); }
-    void Clear() { m_holding=m_have=m_escaped=m_presenting=false;m_width=m_height=0; }
+    void Clear() { m_holding=m_have=m_escaped=m_presenting=m_consoleOwned=false;m_width=m_height=0; }
     void Captured(int width,int height) { if(!m_holding&&width>0&&height>0){m_have=true;m_width=width;m_height=height;} }
     // A transition starts holding. An Esc belongs to one transition: one from an
     // earlier transition, or from normal playback in between, never carries over.
     // Repeated Hold calls of the same transition (stop, level shutdown, playdemo)
     // keep that transition's Esc.
-    void Hold() { if(!m_holding)m_escaped=false;m_holding=true; }
+    // consoleVisible: Con_IsVisible() as the transition starts. The first Hold of a
+    // transition runs inside the engine's disconnect, before the demo's end
+    // activates GameUI, so this is the console as it was over the playing segment.
+    // segmentEnded: a segment's end or a step (OnStopped, Step) always starts a new
+    // transition, even when the last one never presented (a segment with no world,
+    // such as one whose map is missing, never becomes ready).
+    void Hold(bool consoleVisible,bool segmentEnded) {
+        if(!m_holding||segmentEnded) { m_escaped=false;m_consoleOwned=consoleVisible; }
+        m_holding=true;
+    }
     void Release() { m_holding=m_presenting=false; }
     // The viewer interrupted the current transition: show its raw load to the end.
     void Escape() { m_escaped=true;m_presenting=false; }
-    // viewerUI: the viewer's console (or a dialog) is open right now. The hold
-    // steps aside while it is and comes back when it closes, if the transition is
-    // still running; it is not a latch.
+    // toggleconsole/showconsole: the viewer acts on the console now, so from here
+    // on its visibility is theirs (until the next transition starts).
+    void ConsoleCommand() { m_consoleOwned=true; }
+    // Whether a visible console belongs to the viewer for this transition: open as
+    // it started, or opened by them during it. A finished load hides GameUI but
+    // not the console dialog, and the next demo end shows GameUI again, so the
+    // engine brings back a console the viewer saw vanish at that load: it must not
+    // keep every later transition from holding (Task 7 lab, demos I4).
+    bool ConsoleIsViewers(bool consoleVisible) const { return consoleVisible&&m_consoleOwned; }
+    bool Escaped() const { return m_escaped; }
+    // viewerUI: the viewer's console (ConsoleIsViewers) or a dialog is open right
+    // now. The hold steps aside while it is and comes back when it closes, if the
+    // transition is still running; it is not a latch.
     bool Update(bool ready,bool focused,bool viewerUI,int width,int height) {
         if(ready)m_holding=false;
         if(!focused||width!=m_width||height!=m_height)m_have=false;
@@ -108,7 +127,7 @@ public:
     bool Presenting() const { return m_presenting; }
     bool HaveFrame() const { return m_have; }
 private:
-    bool m_holding,m_have,m_escaped,m_presenting;int m_width,m_height;
+    bool m_holding,m_have,m_escaped,m_presenting,m_consoleOwned;int m_width,m_height;
 };
 // The hold and VGUI's paint restriction. The material-system surface refuses
 // RestrictPaintToSinglePanel while another restricted panel is app-modal, and
@@ -134,10 +153,13 @@ inline PaintClaim ClaimPaint(ModalOwner modal) {
 }
 // Any other modal panel is a dialog for the viewer: the hold steps aside.
 inline bool ForeignDialog(ModalOwner modal) { return modal==MODAL_OTHER; }
-// A segment that failed to load: GameUI turns that load's loading dialog into its
-// error display (CGameUI::StopProgressBar -> DisplayGenericError). Its own paint
-// restriction is refused while the hold is restricted and modal, so it is neither
-// modal nor painted; the hold must step aside for it. But after a good load
+// A load that GameUI ends with an error display: it turns that load's loading
+// dialog into the error (CGameUI::StopProgressBar(bError) -> DisplayGenericError,
+// e.g. a disconnect with a reason). Its own paint restriction is refused while the
+// hold is restricted and modal, so it is neither modal nor painted; the hold must
+// step aside for it. (A segment whose map is missing shows no such dialog: the
+// engine prints Host_Error, plays the segment without a world and the playlist
+// goes on - Task 7 lab; the hold keeps the last frame over it.) But after a good load
 // GameUI closes the dialog and it fades out for Frame.TransitionEffectTime
 // (0.3 s): still visible, same name, and a segment shorter than that ends with
 // nothing loading and no demo playing either. The handle tells them apart: a

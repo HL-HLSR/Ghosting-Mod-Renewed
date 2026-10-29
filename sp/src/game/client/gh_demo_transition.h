@@ -35,7 +35,7 @@ static ConVar gh_demo_seamless("gh_demo_seamless", "1", FCVAR_ARCHIVE | FCVAR_DO
 // takes mouse or keyboard input itself.
 class CGhDemoTransition : public vgui::Panel {
 public:
-    CGhDemoTransition() : vgui::Panel(NULL, "GhDemoTransition"), m_id(-1), m_cursorOverride(false),m_restricted(false) {
+    CGhDemoTransition() : vgui::Panel(NULL, "GhDemoTransition"), m_id(-1), m_cursorOverride(false),m_restricted(false),m_notPresenting("") {
         SetParent(enginevgui->GetPanel(PANEL_ROOT));
         MakePopup(false, false);
         // Painted after ordinary popups whenever painting is not restricted.
@@ -91,10 +91,14 @@ public:
             g_pMatSystemSurface->DrawSetTextureMaterial(m_id, m_material);
         }
     }
-    void Hold() {
+    // segmentEnded: OnStopped or Step, which always start a new transition.
+    void Hold(bool segmentEnded) {
         if(!ThreadInMainThread())return;
         if (!gh_demo_seamless.GetBool()) { BeginFrame(); return; }
-        m_policy.Hold();
+        // A transition's first Hold runs inside the engine's disconnect, before
+        // the demo's end activates GameUI: this is the console as it was over the
+        // playing segment (GhViewer::HoldPolicy::Hold).
+        m_policy.Hold(engine->Con_IsVisible(),segmentEnded);
         OwnerFrame(false);
     }
     // Esc or gameui_activate: the viewer interrupted this transition; its load
@@ -103,13 +107,18 @@ public:
         if(!ThreadInMainThread())return;
         m_policy.Escape();ReleasePresentation();
     }
-    // toggleconsole/showconsole: step aside at once, before the console takes
-    // focus. Not a latch: OwnerFrame holds again once the console is closed.
+    // toggleconsole/showconsole: the console is the viewer's for this transition;
+    // step aside at once, before it takes focus. Not a latch: OwnerFrame holds
+    // again once it is closed, and the next transition starts afresh.
     void ViewerConsole() {
         if(!ThreadInMainThread())return;
-        ReleasePresentation();
+        m_policy.ConsoleCommand();ReleasePresentation();
     }
     bool Holding() const { return m_policy.Holding(); }
+    bool Presenting() const { return m_policy.Presenting(); }
+    // gh_demo_status: why the last owner frame of a holding transition did not
+    // present ("" when it did, or when nothing holds).
+    const char* NotPresenting() const { return m_notPresenting; }
     // Only the owner pump changes the hold policy. Readiness is a
     // current-generation valid world render, not an arbitrary count of view
     // callbacks.
@@ -117,16 +126,21 @@ public:
         if(!ThreadInMainThread())return;
         if(!gh_demo_seamless.GetBool()) { BeginFrame();return; }
         int width,height;engine->GetScreenSize(width,height);
-        // A fresh Esc press belongs to this transition only. The console, or a
-        // dialog of the viewer's, means "not while it is open".
+        // A fresh Esc press belongs to this transition only. The viewer's console,
+        // or a dialog of theirs, means "not while it is open".
         if(m_escape.Observe(vgui::input()->IsKeyDown(KEY_ESCAPE),false))m_policy.Escape();
         const bool loading=engine->IsDrawingLoadingImage();
         const GhViewer::ModalOwner modal=Modal(loading);
         // Popups are walked only during a transition or a demo's playback (to
         // learn the dialog that closes after a good load), never in live play.
         const bool loadError=(m_policy.Holding()||(engine->IsPlayingDemo()&&!loading))&&LoadError(loading);
-        const bool viewerUI=engine->Con_IsVisible()||GhViewer::ForeignDialog(modal)||loadError;
-        if(!m_policy.Update(ready,engine->IsActiveApp(),viewerUI,width,height)) { ReleasePresentation();return; }
+        const bool console=m_policy.ConsoleIsViewers(engine->Con_IsVisible());
+        const bool dialog=GhViewer::ForeignDialog(modal);
+        const bool focused=engine->IsActiveApp();
+        const bool presenting=m_policy.Update(ready,focused,console||dialog||loadError,width,height);
+        m_notPresenting=presenting||!m_policy.Holding()?"":m_policy.Escaped()?"Esc":console?"console":dialog?"dialog":
+            loadError?"load error":!focused?"unfocused":"screen size";
+        if(!presenting) { ReleasePresentation();return; }
         SetBounds(0,0,width,height);SetVisible(true);MoveToFront();
         if(!m_cursorOverride&&!vgui::input()->GetCursorOveride()) {
             vgui::input()->SetCursorOveride(vgui::dc_none);m_cursorOverride=true;
@@ -139,7 +153,7 @@ public:
     }
     void BeginFrame() {
         if(!ThreadInMainThread())return;
-        m_policy.Release();ReleasePresentation();
+        m_policy.Release();ReleasePresentation();m_notPresenting="";
     }
 protected:
     // Paint-time only (demos I3, as before the add-on): during the synchronous
@@ -149,9 +163,10 @@ protected:
         if(!ThreadInMainThread()||!m_policy.Presenting())return;
         const bool loading=engine->IsDrawingLoadingImage();
         const GhViewer::ModalOwner modal=Modal(loading);
-        // The console, a dialog or a failed load's error appeared over the hold:
-        // never hide it. OwnerFrame keeps the hold off while it is open.
-        if(engine->Con_IsVisible()||GhViewer::ForeignDialog(modal)||LoadError(loading)) { ReleasePresentation();return; }
+        // The viewer's console, a dialog or a load error appeared over the hold:
+        // never hide it. OwnerFrame keeps the hold off while it is open. (A stale
+        // console that the demo's end shows again is not the viewer's.)
+        if(m_policy.ConsoleIsViewers(engine->Con_IsVisible())||GhViewer::ForeignDialog(modal)||LoadError(loading)) { ReleasePresentation();return; }
         MoveToFront();
         Claim(modal);
     }
@@ -173,9 +188,9 @@ private:
         // GameUI's CLoadingDialog is a Frame named "LoadingDialog".
         return GhViewer::ClassifyModal(!modal,modal==GetVPanel(),name&&!Q_strcmp(name,"LoadingDialog"),loading);
     }
-    // A failed segment load: GameUI shows its error in the loading dialog, whose
-    // own restriction the hold's refused. A dialog still fading out after a good
-    // load is told apart by its handle (GhViewer::LoadingDialogWatch).
+    // A load error GameUI shows in the loading dialog, whose own restriction the
+    // hold's refused (a missing map shows none: GhViewer::LoadingDialogWatch). A
+    // dialog still fading out after a good load is told apart by its handle.
     bool LoadError(bool loading) {
         size_t dialogs[8];int count=0;
         for(int i=0,popups=vgui::surface()->GetPopupCount();i<popups&&count<8;++i) {
@@ -220,6 +235,7 @@ private:
 
     int m_id;
     bool m_cursorOverride,m_restricted;
+    const char* m_notPresenting; // a string literal
     GhViewer::HoldPolicy m_policy;
     GhViewer::EscapeProvenance m_escape;
     GhViewer::LoadingDialogWatch m_loadingDialogs;
