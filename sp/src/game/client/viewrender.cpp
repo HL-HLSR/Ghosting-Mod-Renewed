@@ -77,6 +77,9 @@
 // Projective textures
 #include "C_Env_Projected_Texture.h"
 
+// gh: gh_show_skybox draws in the opaque pass (DrawOpaqueRenderables)
+#include "gh_skybox_view.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -4130,6 +4133,10 @@ void CRendering3dView::DrawOpaqueRenderables( ERenderDepthMode DepthMode )
 	//
 	RopeManager()->DrawRenderCache( DepthMode );
 	g_pParticleSystemMgr->DrawRenderCache( DepthMode );
+
+	// gh: the map's skybox tool faces (gh_show_skybox, cheat-gated), after the
+	// world so the depth test hides the ones behind walls. One cvar read when off.
+	GhSkyboxView_DrawOpaque( DepthMode );
 }
 
 
