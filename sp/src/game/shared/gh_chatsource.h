@@ -143,4 +143,21 @@ inline void GhChat_StripControlChars( char *s )
 	*w = '\0';
 }
 
+//-----------------------------------------------------------------------------
+// Whether the one-time "HLSR launcher is not attached" hint is due now
+// (gh_presence.cpp GhChat_WarnNoLauncher, console + two chat lines).
+//
+// The owner, 2026-10-30: only for a player whose stream chat is on. That is
+// gh_chat 1 AND a stream target the player asked for: a Twitch channel connected
+// or connecting (gh_chat_connect, or the saved channel resuming at the first
+// level), or a YouTube video. gh_chat 1 with nothing connected shows no stream,
+// and a ghost server's emote pack is not the player's stream chat at all - so
+// neither alone is a reason. Nothing is spent when the answer is no: the hint
+// can still come once, later, when the player turns the stream chat on.
+//-----------------------------------------------------------------------------
+inline bool GhChat_ShouldHintNoLauncher( bool bLauncher, bool bTold, bool bChatOn, bool bHaveTwitch, bool bHaveYouTube )
+{
+	return !bLauncher && !bTold && bChatOn && ( bHaveTwitch || bHaveYouTube );
+}
+
 #endif // GH_CHATSOURCE_H
