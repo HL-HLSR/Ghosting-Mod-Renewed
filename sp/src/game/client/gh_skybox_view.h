@@ -13,9 +13,10 @@
 
 #include "ivrenderview.h"	// ERenderDepthMode
 
-// Called by CRendering3dView::DrawOpaqueRenderables (viewrender.cpp) next to
-// the rope and particle render caches: the faces are drawn in the opaque pass,
-// after the world, so the depth buffer hides every face that is behind a wall.
+// Called by CBaseWorldView::DrawExecute (viewrender.cpp) right after DrawWorld,
+// with or without entities: the faces are drawn in the opaque pass, after the
+// world, so the depth buffer hides every face that is behind a wall, and
+// r_drawentities / r_drawopaquerenderables do not hide them.
 // Returns at once unless gh_show_skybox is 1 and sv_cheats is 1 right now.
 void GhSkyboxView_DrawOpaque( ERenderDepthMode depthMode );
 

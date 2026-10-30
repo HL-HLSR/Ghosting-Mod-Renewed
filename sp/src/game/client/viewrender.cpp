@@ -77,7 +77,7 @@
 // Projective textures
 #include "C_Env_Projected_Texture.h"
 
-// gh: gh_show_skybox draws in the opaque pass (DrawOpaqueRenderables)
+// gh: gh_show_skybox draws after the world (CBaseWorldView::DrawExecute)
 #include "gh_skybox_view.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -4133,10 +4133,6 @@ void CRendering3dView::DrawOpaqueRenderables( ERenderDepthMode DepthMode )
 	//
 	RopeManager()->DrawRenderCache( DepthMode );
 	g_pParticleSystemMgr->DrawRenderCache( DepthMode );
-
-	// gh: the map's skybox tool faces (gh_show_skybox, cheat-gated), after the
-	// world so the depth test hides the ones behind walls. One cvar read when off.
-	GhSkyboxView_DrawOpaque( DepthMode );
 }
 
 
@@ -5400,6 +5396,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	if ( m_DrawFlags & DF_DRAW_ENTITITES )
 	{
 		DrawWorld( waterZAdjust );
+		GhSkyboxView_DrawOpaque( DepthMode );	// gh: gh_show_skybox, after the world (one cvar read when off)
 		DrawOpaqueRenderables( DepthMode );
 
 #ifdef TF_CLIENT_DLL
@@ -5416,6 +5413,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	else
 	{
 		DrawWorld( waterZAdjust );
+		GhSkyboxView_DrawOpaque( DepthMode );	// gh: gh_show_skybox, after the world (one cvar read when off)
 
 #ifdef TF_CLIENT_DLL
 		bool bVisionOverride = ( localplayer_visionflags.GetInt() & ( 0x01 ) ); // Pyro-vision Goggles

@@ -310,6 +310,25 @@ inline int NextBatch(const Face* faces, const int* visible, int count, int start
     return end;
 }
 
+// What the draw loop calls: skips the faces from *start on that do not fit even an empty batch (moving
+// *start past them and counting them in *skipped, which may be NULL), then returns NextBatch's end for
+// the batch that starts at the new *start. When *start reaches count it returns count: the loop is done.
+// Every call either returns end > *start or ends the list, so the loop always finishes, and one face
+// too big for the mesh never costs the faces after it.
+inline int NextDrawableBatch(const Face* faces, const int* visible, int count, int* start, int maxVertices,
+                             int maxIndices, int* outVertices, int* outIndices, int* skipped) {
+    for (;;) {
+        if (*start >= count) {
+            *outVertices = *outIndices = 0;
+            return count;
+        }
+        const int end = NextBatch(faces, visible, count, *start, maxVertices, maxIndices, outVertices, outIndices);
+        if (end > *start) return end;
+        ++*start;
+        if (skipped) ++*skipped;
+    }
+}
+
 } // namespace GhSky
 
 #endif // GH_SKYBOX_GEOMETRY_H

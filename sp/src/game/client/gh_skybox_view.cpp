@@ -16,12 +16,15 @@
 //          GhSky::kMaxFaces / kMaxVertices), freed on every level shutdown and
 //          read again for the next map. The material is made once per session.
 //
-//          Drawing: GhSkyboxView_DrawOpaque is called from the end of
-//          CRendering3dView::DrawOpaqueRenderables, beside the rope and
-//          particle caches - the stock place for a system that batches world
-//          geometry into dynamic meshes in the opaque pass. Not a renderable in
-//          the client leaf system: a renderable the size of the map would take
-//          one entry per BSP leaf in a pool that holds 65535 in all.
+//          Drawing: GhSkyboxView_DrawOpaque is called in
+//          CBaseWorldView::DrawExecute right after DrawWorld, in both of its
+//          branches: the faces are part of the world image, drawn after the
+//          world's opaque surfaces and before entities and translucents, so
+//          r_drawentities 0 / r_drawopaquerenderables 0 do not hide them, and
+//          they follow the world into water reflections and refractions. Not a
+//          renderable in the client leaf system: a renderable the size of the
+//          map would take one entry per BSP leaf in a pool that holds 65535 in
+//          all.
 //
 //          Z-fighting: each face is drawn GhSky::kNormalOffset (half a unit) in
 //          front of its own plane, toward the side it is seen from; its texture
@@ -251,9 +254,12 @@ static CGhSkyboxView s_SkyboxView;
 
 //-----------------------------------------------------------------------------
 // UnlitGeneric over the texture Hammer shows on tools/toolsskybox: the real
-// material's $basetexture (else its %toolTexture), else the plain name, each
-// only if its .vtf is really there. Without one, a flat colour. Unlit and
-// without fog, as in Hammer; it writes depth like any opaque material.
+// material's $basetexture, else the plain name, each only if its .vtf is
+// really there. Without one, a flat colour. Unlit and without fog, as in
+// Hammer; it writes depth like any opaque material. (The material's
+// %toolTexture is not a candidate: in game the material system drops every %
+// variable unless editor materials are allowed, materialsystem/cmaterial.cpp
+// ParseMaterialVars.)
 //-----------------------------------------------------------------------------
 bool CGhSkyboxView::EnsureMaterial()
 {
@@ -263,15 +269,13 @@ bool CGhSkyboxView::EnsureMaterial()
 		return false;
 	m_bMaterialTried = true;
 
-	char szCandidates[3][MAX_PATH];
+	char szCandidates[2][MAX_PATH];
 	int nCandidates = 0;
 	IMaterial *pReal = materials->FindMaterial( "tools/toolsskybox", TEXTURE_GROUP_OTHER, false );
-	if ( pReal && !pReal->IsErrorMaterial() )
+	if ( pReal && !pReal->IsErrorMaterial() &&
+		 GhSkyView_TextureVar( pReal, "$basetexture", szCandidates[nCandidates], MAX_PATH ) )
 	{
-		if ( GhSkyView_TextureVar( pReal, "$basetexture", szCandidates[nCandidates], MAX_PATH ) )
-			nCandidates++;
-		if ( GhSkyView_TextureVar( pReal, "%tooltexture", szCandidates[nCandidates], MAX_PATH ) )
-			nCandidates++;
+		nCandidates++;
 	}
 	Q_strncpy( szCandidates[nCandidates++], "tools/toolsskybox", MAX_PATH );
 
@@ -289,12 +293,18 @@ bool CGhSkyboxView::EnsureMaterial()
 		pVMT->SetString( "$color", GH_SKYVIEW_FALLBACK_COLOR );
 	pVMT->SetInt( "$nofog", 1 );
 
-	// CreateMaterial takes the KeyValues and returns the material without a
-	// reference (see gh_spray.cpp); the one taken here is dropped at shutdown.
+	// CreateMaterial takes the KeyValues and hands back the material with one
+	// reference already taken for the caller (materialsystem/cmaterialsystem.cpp
+	// CMaterialSystem::CreateMaterial). That reference is this view's: no second
+	// one is taken, and ReleaseMaterial drops it at DLL shutdown.
 	IMaterial *pMaterial = materials->CreateMaterial( GH_SKYVIEW_MATERIAL_NAME, pVMT );
-	if ( !pMaterial || pMaterial->IsErrorMaterial() )
+	if ( !pMaterial )
 		return false;
-	pMaterial->IncrementReferenceCount();
+	if ( pMaterial->IsErrorMaterial() )
+	{
+		pMaterial->DecrementReferenceCount();
+		return false;
+	}
 	m_pMaterial = pMaterial;
 	return true;
 }
@@ -419,11 +429,13 @@ void CGhSkyboxView::Draw()
 	int nNext = 0;
 	while ( pMesh && nNext < nVisible )
 	{
+		// A face bigger than a whole batch (only with a starved mesh budget) is
+		// skipped; the faces after it are still drawn.
 		int nBatchVertices = 0, nBatchIndices = 0;
-		const int nEnd = GhSky::NextBatch( m_Faces.Base(), m_Visible.Base(), nVisible, nNext,
-										   nMaxVertices, nMaxIndices, &nBatchVertices, &nBatchIndices );
-		if ( nEnd == nNext )
-			break;	// a face bigger than a whole batch: only with a broken mesh budget
+		const int nEnd = GhSky::NextDrawableBatch( m_Faces.Base(), m_Visible.Base(), nVisible, &nNext,
+												   nMaxVertices, nMaxIndices, &nBatchVertices, &nBatchIndices, NULL );
+		if ( nEnd <= nNext )
+			break;	// nothing left
 
 		CMeshBuilder meshBuilder;
 		meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nBatchVertices, nBatchIndices );
@@ -461,7 +473,10 @@ void CGhSkyboxView::Draw()
 }
 
 //-----------------------------------------------------------------------------
-// Called from CRendering3dView::DrawOpaqueRenderables (see the header).
+// Called from CBaseWorldView::DrawExecute right after DrawWorld (see the
+// header): main, monitor, water reflection and refraction views, with or
+// without entities. The 3D skybox, shadow-depth and SSAO passes draw their
+// world elsewhere and never get here; the checks below hold even if they did.
 //-----------------------------------------------------------------------------
 void GhSkyboxView_DrawOpaque( ERenderDepthMode depthMode )
 {
