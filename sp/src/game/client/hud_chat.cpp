@@ -51,20 +51,10 @@ void CHudChat::Init( void )
 // Purpose: A chat message relayed by the dedicated ghost server (or echoed
 //          locally in solo). Format on the wire: name string + message string.
 //-----------------------------------------------------------------------------
-// Strip control bytes (< 0x20 and 0x7F) in place. The chat renderer treats
-// low bytes 1-8 as color codes; we only ever want the ones WE put in the
-// format string, never ones smuggled inside a network-supplied name/text.
-static void StripControlChars( char *s )
-{
-	char *w = s;
-	for ( char *r = s; *r; r++ )
-	{
-		unsigned char c = (unsigned char)*r;
-		if ( c >= 0x20 && c != 0x7F )
-			*w++ = *r;
-	}
-	*w = '\0';
-}
+// Control bytes (< 0x20 and 0x7F) are stripped from the network-supplied name
+// and text with GhChat_StripControlChars (gh_chatsource.h): the chat renderer
+// treats low bytes 1-8 as color codes, and we only ever want the ones WE put in
+// the format string. The launcher's YouTube lines go through the same function.
 
 void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 {
@@ -133,7 +123,7 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 		nBadge = GH_CHAT_BADGE_NONE;
 
 	// Цветная метка перед ником. Код цвета ставится тут, а не приезжает в
-	// имени: StripControlChars ниже вырезал бы его вместе с любой другой
+	// имени: GhChat_StripControlChars ниже вырезал бы его вместе с любой другой
 	// управляющей последовательностью.
 	// Рисовать ли маркер - решается ЗДЕСЬ. Источник строки при этом остаётся
 	// собой: по нему выбирается звук (gh_chat_sound против
@@ -152,8 +142,8 @@ void CHudChat::MsgFunc_GhostChat( bf_read &msg )
 
 	// Defense in depth: never trust the relayed name/text to be free of color
 	// codes or escapes, even though the server sanitizes too.
-	StripControlChars( szName );
-	StripControlChars( szText );
+	GhChat_StripControlChars( szName );
+	GhChat_StripControlChars( szText );
 
 	if ( kind == 1 )
 	{

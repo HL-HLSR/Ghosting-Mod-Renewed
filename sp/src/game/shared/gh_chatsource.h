@@ -6,7 +6,7 @@
 // of the GhostChat user message.
 //
 // It is a field rather than text baked into the name for a concrete reason: the
-// client runs StripControlChars over every relayed name, so a colour code
+// client runs GhChat_StripControlChars over every relayed name, so a colour code
 // smuggled in there would be deleted before it ever reached the chat. Sending
 // the source instead lets the client colour the marker itself.
 //=============================================================================
@@ -116,5 +116,31 @@ enum
 // Twitch marks these in its own client so a streamer can greet a newcomer, and
 // the tag ("first-msg") arrives with every PRIVMSG at no cost.
 #define GH_CHAT_HEX_FIRSTMSG	"00D1FF"
+
+//-----------------------------------------------------------------------------
+// Relayed text, cleaned before it reaches the chat HUD.
+//
+// Strips control bytes (below 0x20, and 0x7F) in place. The chat renderer reads
+// bytes 1-8 as colour codes (COLOR_NORMAL .. COLOR_HEXCODE_ALPHA, hud_basechat.h),
+// and a line break would end the line early; the only control bytes it may see
+// are the ones client.dll writes into its own format strings. So every name and
+// text that came from somewhere else goes through this first: a GhostChat line
+// from server.dll (hud_chat.cpp) and a launcher chat.line (gh_presence.cpp).
+// Bytes from 0x80 up (UTF-8) are kept. Pure, pinned by
+// tools/online_lab/chat_text_tests.cpp.
+//-----------------------------------------------------------------------------
+inline void GhChat_StripControlChars( char *s )
+{
+	if ( !s )
+		return;
+	char *w = s;
+	for ( const char *r = s; *r; r++ )
+	{
+		const unsigned char c = (unsigned char)*r;
+		if ( c >= 0x20 && c != 0x7F )
+			*w++ = *r;
+	}
+	*w = '\0';
+}
 
 #endif // GH_CHATSOURCE_H
