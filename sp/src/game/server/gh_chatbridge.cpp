@@ -1,5 +1,6 @@
 //=============================================================================
-// gh_chatbridge - see gh_chatbridge.h for what this is.
+// gh_chatbridge - see gh_chatbridge.h for what this is and why YouTube needs
+// the launcher.
 //
 // Shape is deliberately the same as gh_lsmirror.cpp: one detached worker owning
 // the socket, a mutex-guarded handoff, and all game-facing work done on the main
@@ -29,17 +30,17 @@
 #define GH_CHAT_MAX_NICK      32
 #define GH_CHAT_MAX_TEXT     256
 
-// gh_chat itself lives on the CLIENT, next to gh_chat_connect, which remembers
-// the channel and drives this reader through _gh_chat_twitch. Declaring it here
-// as well would register a second convar of the same name in a second DLL,
-// which Source resolves by silently linking them as parent/child with unmerged
-// flags.
+// gh_chat itself lives on the CLIENT, next to gh_chat_connect. It has to drive
+// both halves - stopping this reader and telling the launcher to stop polling
+// YouTube - and only the client can reach both. Declaring it here as well would
+// register a second convar of the same name in a second DLL, which Source
+// resolves by silently linking them as parent/child with unmerged flags.
 // Read on the client too, by reference, to decide whether to draw the marker -
 // it is a display switch and nothing more. It deliberately does NOT change what
 // a line is: the source field still says Twitch, so the chat ping keeps using
-// gh_chat_sound_stream.
+// gh_chat_sound_stream and the emote dictionary stays the right one.
 static ConVar gh_chat_prefix("gh_chat_prefix", "1", FCVAR_ARCHIVE,
-	"Tag Twitch chat lines with a purple [T] marker.");
+	"Tag imported lines with a coloured source marker: purple [T] for Twitch, red [Y] for YouTube.");
 
 //-----------------------------------------------------------------------------
 // State shared with the worker
@@ -61,6 +62,7 @@ static CUtlVector<GhChatLine> s_Queue;	// guarded by s_Mutex
 // to the new one and every chat line appeared twice.
 static CInterlockedInt s_nGen;
 static CInterlockedInt s_bConnected;
+static CInterlockedInt s_bRoomIdPending;	// set by the reader, consumed in Think()
 
 static inline bool GhChat_Alive(int nMyGen)
 {
@@ -68,11 +70,82 @@ static inline bool GhChat_Alive(int nMyGen)
 }
 
 static char s_szChannel[64] = "";		// twitch channel, lowercase, no '#'; written under s_Mutex
-// Whether "connected to" has been printed for that channel. ROOMSTATE comes
-// again on every reconnect and on every room setting change, and only the
-// first one is news.
-static bool s_bAnnounced = false;		// guarded by s_Mutex
+// Numeric Twitch id of that channel, from the ROOMSTATE room-id tag. 7TV
+// keys off this and rejects the login, so it is the one value that makes
+// emote lookup possible without a Twitch application.
+static char s_szRoomId[32] = "";		// guarded by s_Mutex
 static ThreadHandle_t s_hThread = NULL;
+
+//-----------------------------------------------------------------------------
+// URL parsing
+//-----------------------------------------------------------------------------
+// A Twitch login is letters, digits and underscores, up to 25 characters. Used
+// to tell a bare channel name from something that was meant to be a URL.
+static bool GhChat_LooksLikeChannel(const char* pszText)
+{
+	const int nLen = Q_strlen(pszText);
+	if (nLen < 1 || nLen > 25)
+		return false;
+
+	for (const char* p = pszText; *p; p++)
+	{
+		const char c = (char)tolower((unsigned char)*p);
+		const bool bOk = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+		if (!bOk)
+			return false;
+	}
+	return true;
+}
+
+static bool GhChat_ParseTwitch(const char* pszUrl, char* pOut, int nOutSize)
+{
+	// A bare channel name is what people actually type, so accept it first and
+	// only then treat the argument as a URL.
+	if (GhChat_LooksLikeChannel(pszUrl))
+	{
+		int i = 0;
+		for (; pszUrl[i] && i < nOutSize - 1; i++)
+			pOut[i] = (char)tolower((unsigned char)pszUrl[i]);
+		pOut[i] = 0;
+		return i > 0;
+	}
+
+	// Otherwise both the popout form and a plain channel page:
+	//   twitch.tv/popout/<channel>/chat?...
+	//   twitch.tv/<channel>
+	const char* p = V_stristr(pszUrl, "twitch.tv/");
+	if (!p)
+		return false;
+	p += Q_strlen("twitch.tv/");
+
+	if (!Q_strnicmp(p, "popout/", 7))
+		p += 7;
+
+	int n = 0;
+	while (*p && *p != '/' && *p != '?' && *p != '&' && n < nOutSize - 1)
+		pOut[n++] = (char)tolower((unsigned char)*p++);
+	pOut[n] = 0;
+
+	// "chat" would mean the URL was .../popout/chat - no channel in it.
+	return n > 0 && Q_stricmp(pOut, "chat") != 0;
+}
+
+static bool GhChat_ParseYouTube(const char* pszUrl, char* pOut, int nOutSize)
+{
+	if (!V_stristr(pszUrl, "youtube.com") && !V_stristr(pszUrl, "youtu.be"))
+		return false;
+
+	const char* p = V_stristr(pszUrl, "v=");
+	if (!p)
+		return false;
+	p += 2;
+
+	int n = 0;
+	while (*p && *p != '&' && n < nOutSize - 1)
+		pOut[n++] = *p++;
+	pOut[n] = 0;
+	return n > 0;
+}
 
 //-----------------------------------------------------------------------------
 // Socket helpers
@@ -262,6 +335,164 @@ static int GhChat_ParseBadges(const char* pszTags)
 	return nBest;
 }
 
+//-----------------------------------------------------------------------------
+// Родные эмоуты Twitch.
+//
+// Списка «имя -> картинка» Twitch никому не отдаёт без зарегистрированного
+// приложения. Зато КАЖДОЕ сообщение помечено тем, что внутри него:
+//
+//   emotes=25:0-4,12-16/1902:6-10
+//
+// то есть «символы с 0 по 4 - это эмоут номер 25». Картинка по номеру лежит на
+// публичном CDN, так что список и не нужен: и номер, и слово приезжают вместе с
+// сообщением, и остаётся только их сопоставить.
+//
+// Позиции считаются в КОДОВЫХ ТОЧКАХ, а не в байтах - на кириллическом
+// сообщении разница решающая.
+//-----------------------------------------------------------------------------
+#define GH_TWITCH_PAIRS_PER_LINE 8
+#define GH_TWITCH_ID_MAX 45
+#define GH_TWITCH_CODE_MAX 48
+
+struct GhTwitchPair_t
+{
+	char code[GH_TWITCH_CODE_MAX];
+	char id[GH_TWITCH_ID_MAX];
+};
+
+static bool GhChat_TwitchIdIsSane(const char* pszId)
+{
+	if (!pszId || !pszId[0] || Q_strlen(pszId) >= GH_TWITCH_ID_MAX)
+		return false;
+	for (const char* p = pszId; *p; p++)
+	{
+		const char c = *p;
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+			  (c >= '0' && c <= '9') || c == '_'))
+			return false;
+	}
+	return true;
+}
+
+// Кусок текста по позициям в кодовых точках. Границы берутся по фактическому
+// концу строки, а не по тому, что обещал тег.
+static bool GhChat_SliceCodePoints(const char* pszText, int nFrom, int nTo, char* pOut, int nOutSize)
+{
+	if (!pszText || nFrom < 0 || nTo < nFrom || !pOut)
+		return false;
+
+	const char* p = pszText;
+	int nCp = 0;
+	const char* pStart = NULL;
+
+	while (*p)
+	{
+		if (nCp == nFrom)
+			pStart = p;
+		if (nCp == nTo + 1)
+			break;
+
+		p++;
+		while (*p && ((unsigned char)*p & 0xC0) == 0x80)
+			p++;			// продолжения текущего символа
+		nCp++;
+	}
+
+	if (!pStart)
+		return false;
+
+	const int nLen = (int)(p - pStart);
+	if (nLen <= 0 || nLen >= nOutSize)
+		return false;
+
+	// Имя эмоута у Twitch - ASCII. Всё остальное значит, что позиции разъехались
+	// с текстом, и подставлять такое как слово нельзя. Пробелов и управляющих
+	// байтов в имени тоже не бывает - их появление значит то же самое.
+	for (int i = 0; i < nLen; i++)
+	{
+		const unsigned char c = (unsigned char)pStart[i];
+		if (c > 0x7F || c <= 0x20)
+			return false;
+	}
+
+	Q_memcpy(pOut, pStart, nLen);
+	pOut[nLen] = 0;
+	return true;
+}
+
+static int GhChat_ParseEmotes(const char* pszTags, const char* pszText, GhTwitchPair_t* pOut, int nMax)
+{
+	if (!pszTags || !pszText || !pOut || nMax <= 0)
+		return 0;
+
+	// As big as a tag blob may be: a list cut short ends in a truncated range,
+	// and "6-104" cut to "6-10" would slice the wrong word.
+	char szEmotes[8192];
+	if (!GhChat_GetTag(pszTags, "emotes", szEmotes, sizeof(szEmotes)))
+		return 0;
+
+	int nFound = 0;
+	const char* p = szEmotes;
+	while (*p && nFound < nMax)
+	{
+		// id
+		char szId[GH_TWITCH_ID_MAX];
+		int n = 0;
+		while (*p && *p != ':' && *p != '/' && n < (int)sizeof(szId) - 1)
+			szId[n++] = *p++;
+		szId[n] = 0;
+
+		if (*p != ':')
+		{
+			while (*p && *p != '/') p++;
+			if (*p == '/') p++;
+			continue;
+		}
+		p++;
+
+		// Только ПЕРВЫЙ диапазон: остальные - тот же эмоут в том же сообщении.
+		int nFrom = 0, nTo = 0;
+		bool bOk = (*p >= '0' && *p <= '9');
+		while (*p >= '0' && *p <= '9') nFrom = nFrom * 10 + (*p++ - '0');
+		if (*p == '-') p++; else bOk = false;
+		if (!(*p >= '0' && *p <= '9')) bOk = false;
+		while (*p >= '0' && *p <= '9') nTo = nTo * 10 + (*p++ - '0');
+
+		while (*p && *p != '/') p++;
+		if (*p == '/') p++;
+
+		if (!bOk || !GhChat_TwitchIdIsSane(szId))
+			continue;
+
+		char szCode[GH_TWITCH_CODE_MAX];
+		if (!GhChat_SliceCodePoints(pszText, nFrom, nTo, szCode, sizeof(szCode)))
+			continue;
+
+		// Один и тот же id в строке - один раз.
+		bool bDup = false;
+		for (int i = 0; i < nFound; i++)
+			if (Q_strcmp(pOut[i].id, szId) == 0) { bDup = true; break; }
+		if (bDup)
+			continue;
+
+		Q_strncpy(pOut[nFound].code, szCode, sizeof(pOut[nFound].code));
+		Q_strncpy(pOut[nFound].id, szId, sizeof(pOut[nFound].id));
+		nFound++;
+	}
+	return nFound;
+}
+
+// Пары, ждущие отправки. Под мьютексом.
+//
+// No memory of what was already sent. client.dll owns the word -> id table
+// (GhTwitchEmotes_Learn ignores a code it already has) and forgets it on every
+// emote-source change - a lobby pack, a channel switch. A pair this side
+// "knew" was never sent again after that, and the emote stayed text for the
+// rest of the session.
+static CUtlVector<GhTwitchPair_t> s_PairOut;
+
+#define GH_TWITCH_OUT_MAX 32
+
 // Первое сообщение этого человека в канале. Twitch отмечает их и в своём
 // клиенте - чтобы стример успел поздороваться, пока новичок не уехал вверх.
 static bool GhChat_IsFirstMsg(const char* pszTags)
@@ -299,11 +530,13 @@ static void GhChat_HandleLine(SOCKET sock, char* pszLine, const char* pszWant, i
 
 	const int nWant = Q_strlen(pszWant);
 
-	// ROOMSTATE is the connection confirmation: it lands right after the join,
-	// so it is the first proof the channel is live.
+	// ROOMSTATE carries the channel's numeric id, which is the only thing 7TV
+	// accepts - its API 404s on a channel login. Taking it from here avoids
+	// needing a Twitch application and a Client-ID just to resolve a name.
 	//
 	// Matched as the whole command from the server itself, for our channel only.
-	// A bare " ROOMSTATE " search also hit chat text.
+	// A bare " ROOMSTATE " search also hit chat text, and the id it picks decides
+	// which 7TV set the on-stream chat draws.
 	static const char s_szRoomState[] = ":tmi.twitch.tv ROOMSTATE ";
 	if (pszTags && !Q_strncmp(pszLine, s_szRoomState, sizeof(s_szRoomState) - 1))
 	{
@@ -311,13 +544,24 @@ static void GhChat_HandleLine(SOCKET sock, char* pszLine, const char* pszWant, i
 		if (Q_strnicmp(pChan, pszWant, nWant) != 0 || (pChan[nWant] != 0 && pChan[nWant] != ' '))
 			return;
 
-		AUTO_LOCK(s_Mutex);
-		if (!GhChat_Alive(nMyGen))
-			return;
-		if (!s_bAnnounced)
+		char szRoomId[32];
+		if (GhChat_GetTag(pszTags, "room-id", szRoomId, sizeof(szRoomId)))
 		{
-			s_bAnnounced = true;
-			Msg("gh_chat: connected to twitch channel \"%s\".\n", s_szChannel);
+			AUTO_LOCK(s_Mutex);
+			if (!GhChat_Alive(nMyGen))
+				return;
+			if (Q_strcmp(s_szRoomId, szRoomId) != 0)
+			{
+				Q_strncpy(s_szRoomId, szRoomId, sizeof(s_szRoomId));
+				// Also the connection confirmation: ROOMSTATE lands right after
+				// the join, so this is the first proof the channel is live.
+				Msg("gh_chat: connected to twitch channel \"%s\" (id %s).\n", s_szChannel, s_szRoomId);
+				// The client owns the launcher pipe and the emote registry, so
+				// the id has to cross DLLs. Flagged here and sent from Think():
+				// this runs on the reader thread, and a usermessage may only be
+				// composed on the main thread.
+				s_bRoomIdPending = 1;
+			}
 		}
 		return;
 	}
@@ -351,8 +595,10 @@ static void GhChat_HandleLine(SOCKET sock, char* pszLine, const char* pszWant, i
 		return;
 	char* pText = pszLine + (pChan - pszLine) + nWant + 2;	// pszLine is the mutable recv buffer
 
-	// "/me text" arrives as CTCP ACTION: "\001ACTION text\001". Left on, the
-	// wrapper showed as "ACTION ..." in the chat.
+	// "/me text" arrives as CTCP ACTION: "\001ACTION text\001". Twitch counts the
+	// emote positions on "text" alone, so the wrapper goes BEFORE the emotes are
+	// parsed - left on, it showed as "ACTION ..." and every slice was 8 code
+	// points off, teaching the client wrong word -> emote pairs.
 	if (!Q_strncmp(pText, "\001ACTION ", 8))
 	{
 		pText += 8;
@@ -363,6 +609,34 @@ static void GhChat_HandleLine(SOCKET sock, char* pszLine, const char* pszWant, i
 
 	if (!pText[0])
 		return;
+
+	// Пары «слово - номер эмоута» из этого же сообщения. Ставятся в очередь ДО
+	// самой строки, чтобы клиент успел спросить картинку раньше, чем нарисует
+	// слово.
+	if (pszTags)
+	{
+		GhTwitchPair_t pairs[GH_TWITCH_PAIRS_PER_LINE];
+		const int nPairs = GhChat_ParseEmotes(pszTags, pText, pairs, GH_TWITCH_PAIRS_PER_LINE);
+		if (nPairs > 0)
+		{
+			AUTO_LOCK(s_Mutex);
+			if (!GhChat_Alive(nMyGen))
+				return;
+			for (int i = 0; i < nPairs; i++)
+			{
+				// Deduped only against what has not gone out yet (see s_PairOut).
+				// A pair dropped on a full queue comes back with the next line
+				// that uses the emote.
+				bool bQueued = false;
+				for (int k = 0; k < s_PairOut.Count(); k++)
+					if (Q_strcmp(s_PairOut[k].code, pairs[i].code) == 0) { bQueued = true; break; }
+				if (bQueued || s_PairOut.Count() >= GH_TWITCH_OUT_MAX)
+					continue;
+
+				s_PairOut.AddToTail(pairs[i]);
+			}
+		}
+	}
 
 	GhChat_Push(szNick, pText, GhChat_ParseBadges(pszTags), GhChat_IsFirstMsg(pszTags), nMyGen);
 }
@@ -418,11 +692,12 @@ static void GhChat_WorkerRun(int nMyGen)
 			// enough not to collide with another anonymous reader.
 			char szLogin[256];
 			Q_snprintf(szLogin, sizeof(szLogin),
-				// Two capabilities. "tags" attaches the IRCv3 tag blob to messages,
-				// which is where the badges, display-name and first-msg come from.
-				// ROOMSTATE, the join confirmation, is a Twitch-specific command
-				// and arrives only with "commands"; with tags alone chat flows but
-				// "connected" is never printed. Verified against the live server.
+				// Two capabilities, and BOTH are needed. "tags" attaches the IRCv3
+				// tag blob to messages, but ROOMSTATE - the only line carrying the
+				// channel's numeric id, and so the only way in to 7TV - is a
+				// Twitch-specific command and arrives only with "commands". With
+				// tags alone the join succeeds and chat flows, while ROOMSTATE
+				// simply never comes. Verified against the live server.
 				"CAP REQ :twitch.tv/tags twitch.tv/commands\r\nNICK justinfan%d\r\nJOIN #%s\r\n",
 				(int)(Plat_FloatTime() * 1000.0) % 100000, szChan);
 			if (!GhChat_SendLine(sock, szLogin))
@@ -556,11 +831,14 @@ void GhChat_Disconnect()
 	}
 	s_bConnected = 0;
 
-	// Under the lock: all three are documented as guarded by it.
+	// Under the lock: s_szRoomId is documented as guarded by it (see the
+	// declaration), and these were cleared outside.
 	AUTO_LOCK(s_Mutex);
 	s_szChannel[0] = 0;
-	s_bAnnounced = false;	// belongs to the channel we just left
+	s_szRoomId[0] = 0;	// belongs to the channel we just left
 	s_Queue.RemoveAll();
+	// Словарь эмоутов принадлежал каналу, из которого мы только что вышли.
+	s_PairOut.RemoveAll();
 }
 
 static bool GhChat_StartTwitch(const char* pszChannel)
@@ -599,16 +877,82 @@ static bool GhChat_StartTwitch(const char* pszChannel)
 	return true;
 }
 
+bool GhChat_Connect(const char* pszUrl)
+{
+	if (!pszUrl || !pszUrl[0])
+		return false;
+
+	char szId[64];
+	if (GhChat_ParseTwitch(pszUrl, szId, sizeof(szId)))
+		return GhChat_StartTwitch(szId);
+
+	if (GhChat_ParseYouTube(pszUrl, szId, sizeof(szId)))
+	{
+		// Handled on the client, over the launcher pipe - see gh_presence.cpp.
+		Warning("gh_chat: YouTube is served by the launcher, not from here.\n");
+		return false;
+	}
+	return false;
+}
+
 void GhChat_Think()
 {
 	if (!s_hThread)
 		return;
 
+	// Hand the channel id to the client, which is where the launcher pipe and
+	// the emote registry live. Composed here because a usermessage may only be
+	// built on the main thread.
+	if (s_bRoomIdPending)
+	{
+		s_bRoomIdPending = 0;
+
+		char szRoomId[32];
+		{
+			AUTO_LOCK(s_Mutex);
+			Q_strncpy(szRoomId, s_szRoomId, sizeof(szRoomId));
+		}
+
+		CBasePlayer* pPlayer = UTIL_GetLocalPlayer();
+		if (pPlayer && szRoomId[0])
+		{
+			CSingleUserRecipientFilter user(pPlayer);
+			user.MakeReliable();
+			UserMessageBegin(user, "GhEmoteRoom");
+			WRITE_STRING(szRoomId);
+			MessageEnd();
+		}
+	}
+
+	// Пары и строки забираются ОДНИМ замком: между ними ничего не должно
+	// вклиниться, иначе строка уедет вперёд своей пары.
 	CUtlVector<GhChatLine> local;
+	CUtlVector<GhTwitchPair_t> pairs;
 	{
 		AUTO_LOCK(s_Mutex);
 		local.AddVectorToTail(s_Queue);
 		s_Queue.RemoveAll();
+		pairs.AddVectorToTail(s_PairOut);
+		s_PairOut.RemoveAll();
+	}
+
+	if (local.Count() == 0 && pairs.Count() == 0)
+		return;
+
+	// Пары уходят ПЕРЕД строками: клиент успевает спросить картинку до того, как
+	// нарисует слово, и эмоут появляется с первого раза, а не со второго.
+	CBasePlayer* pLocal = UTIL_GetLocalPlayer();
+	if (pLocal)
+	{
+		for (int i = 0; i < pairs.Count(); i++)
+		{
+			CSingleUserRecipientFilter user(pLocal);
+			user.MakeReliable();
+			UserMessageBegin(user, "GhEmoteTwitch");
+			WRITE_STRING(pairs[i].code);
+			WRITE_STRING(pairs[i].id);
+			MessageEnd();
+		}
 	}
 
 	if (local.Count() == 0)
@@ -641,9 +985,9 @@ void GhChat_Think()
 //-----------------------------------------------------------------------------
 // Commands
 //-----------------------------------------------------------------------------
-// Driven by the client's gh_chat_connect, which owns the URL parsing and
-// remembers the channel. Hidden because a player never types it: an empty
-// channel stops the reader, a name starts it.
+// Driven by the client's gh_chat_connect, which owns the URL parsing and the
+// launcher pipe. Hidden because a player never types it: an empty channel stops
+// the reader, a name starts it.
 static void GhChatTwitch_f(const CCommand& args)
 {
 	const char* pszChannel = (args.ArgC() >= 2) ? args.Arg(1) : "";
@@ -699,6 +1043,7 @@ static CGhChatBridgeSystem s_GhChatBridgeSystem;
 
 #else // !WIN32
 
+bool GhChat_Connect(const char*) { return false; }
 void GhChat_Disconnect() {}
 void GhChat_Think() {}
 

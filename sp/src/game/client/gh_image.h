@@ -3,9 +3,11 @@
 // Purpose: Decode an image file the player picked off their own disk into
 //			plain RGBA8888, inside the game process.
 //
-// Why this exists at all: a spray has to work in singleplayer with no launcher
-// running, so it cannot be decoded by the HLSR launcher and passed in as raw
-// pixels over the named pipe - the decoding has to happen here.
+// Why this exists at all: every other picture in this mod (7TV emotes, Twitch
+// badges) is decoded by the HLSR launcher and arrives as raw pixels over the
+// named pipe. Sprays deliberately do not work that way - a spray has to work
+// in singleplayer with no launcher running, so the decoding has to happen
+// here.
 //
 // Formats, and what each one costs:
 //   - PNG needs a decoder but no new library. zlib 1.3.2 is compiled from
