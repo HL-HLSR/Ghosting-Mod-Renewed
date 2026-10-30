@@ -1671,15 +1671,7 @@ void CBaseHudChatLine::GhInsertLineBadge( vgui::RichText *panel )
 		int nTex = 0, nW = 0, nT = 0;
 		float flMaxS = 1.0f, flMaxT = 1.0f;
 		if ( !GhBadges_Get( m_nLineBadge[i], &nTex, &nW, &nT, &flMaxS, &flMaxT ) )
-		{
-			// One line of console instead of a day of static tracing. A badge
-			// armed but with no picture behind it is INDISTINGUISHABLE from a
-			// badge that was never armed, and that is exactly how a dropped
-			// slot managed to look like a broken chat platform.
-			if ( gh_emote_debug.GetBool() )
-				DevMsg( "gh: badge slot %d armed but has no picture.\n", m_nLineBadge[i] );
-			continue;
-		}
+			continue;		// armed, but no picture behind it: nothing to draw
 
 		panel->InsertImage( nTex, nW, nT, flMaxS, flMaxT, 1 /*frames*/, 0 /*frameMs*/, 1.0f /*height scale*/ );
 		panel->InsertString( L" " );
