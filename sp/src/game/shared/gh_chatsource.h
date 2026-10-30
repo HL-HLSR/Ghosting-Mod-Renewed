@@ -1,9 +1,9 @@
 //=============================================================================
 // gh_chatsource - where a chat line came from.
 //
-// server.dll owns the Twitch socket and the launcher bridge, client.dll draws
-// the chat, so the two have to agree on one number. It travels as the last byte
-// of the GhostChat user message.
+// server.dll owns the Twitch socket, client.dll owns the launcher bridge and
+// draws the chat, so the two have to agree on one number. It travels in the
+// GhostChat user message, after the colour bytes.
 //
 // It is a field rather than text baked into the name for a concrete reason: the
 // client runs GhChat_StripControlChars over every relayed name, so a colour code
