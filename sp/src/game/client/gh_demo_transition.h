@@ -35,7 +35,7 @@ static ConVar gh_demo_seamless("gh_demo_seamless", "1", FCVAR_ARCHIVE | FCVAR_DO
 // takes mouse or keyboard input itself.
 class CGhDemoTransition : public vgui::Panel {
 public:
-    CGhDemoTransition() : vgui::Panel(NULL, "GhDemoTransition"), m_id(-1), m_cursorOverride(false),m_restricted(false),m_notPresenting("") {
+    CGhDemoTransition() : vgui::Panel(NULL, "GhDemoTransition"), m_id(-1), m_cursorOverride(false),m_restricted(false) {
         SetParent(enginevgui->GetPanel(PANEL_ROOT));
         MakePopup(false, false);
         // Painted after ordinary popups whenever painting is not restricted.
@@ -114,11 +114,6 @@ public:
         if(!ThreadInMainThread())return;
         m_policy.ConsoleCommand();ReleasePresentation();
     }
-    bool Holding() const { return m_policy.Holding(); }
-    bool Presenting() const { return m_policy.Presenting(); }
-    // gh_demo_status: why the last owner frame of a holding transition did not
-    // present ("" when it did, or when nothing holds).
-    const char* NotPresenting() const { return m_notPresenting; }
     // Only the owner pump changes the hold policy. Readiness is a
     // current-generation valid world render, not an arbitrary count of view
     // callbacks.
@@ -138,8 +133,6 @@ public:
         const bool dialog=GhViewer::ForeignDialog(modal);
         const bool focused=engine->IsActiveApp();
         const bool presenting=m_policy.Update(ready,focused,console||dialog||loadError,width,height);
-        m_notPresenting=presenting||!m_policy.Holding()?"":m_policy.Escaped()?"Esc":console?"console":dialog?"dialog":
-            loadError?"load error":!focused?"unfocused":"screen size";
         if(!presenting) { ReleasePresentation();return; }
         SetBounds(0,0,width,height);SetVisible(true);MoveToFront();
         if(!m_cursorOverride&&!vgui::input()->GetCursorOveride()) {
@@ -153,7 +146,7 @@ public:
     }
     void BeginFrame() {
         if(!ThreadInMainThread())return;
-        m_policy.Release();ReleasePresentation();m_notPresenting="";
+        m_policy.Release();ReleasePresentation();
     }
 protected:
     // Paint-time only (demos I3, as before the add-on): during the synchronous
@@ -235,7 +228,6 @@ private:
 
     int m_id;
     bool m_cursorOverride,m_restricted;
-    const char* m_notPresenting; // a string literal
     GhViewer::HoldPolicy m_policy;
     GhViewer::EscapeProvenance m_escape;
     GhViewer::LoadingDialogWatch m_loadingDialogs;

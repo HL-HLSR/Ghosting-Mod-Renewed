@@ -814,9 +814,6 @@ public:
 	// spectate state changes. Count 0 clears it.
 	void MsgFunc_GhostSpecKeys(bf_read& msg);
 
-	// gh_keyshud_status: what the panel is reading right now, and from where.
-	void PrintStatus();
-
 private:
 	// Which recorded action a key produced. Uses the runner's own layout when
 	// the run carried one, and the viewer's binds otherwise.
@@ -831,14 +828,6 @@ private:
 	// The watched runner's layout: key code -> the action it produced for THEM.
 	unsigned int m_GhostKeyBit[MOUSE_LAST + 1];
 	bool m_bHaveGhostBinds;
-	// Everything a watched ghost has pressed recently. An instant reading says
-	// nothing on its own: a bhop run genuinely holds no key for seconds at a
-	// time - W is released to air-strafe - so a single 0 looks identical to a
-	// feed that is not arriving. Two windows, so there is always a finished one
-	// to report no matter when the question is asked.
-	unsigned int m_nKeysWindow;
-	unsigned int m_nKeysPrevWindow;
-	float m_flKeysWindowStart;
 	QAngle m_angLast;
 	bool m_bHaveLast;
 	float m_flMouseX, m_flMouseY;	// smoothed view delta, in degrees
@@ -858,9 +847,6 @@ CHudKeystrokes::CHudKeystrokes(const char* pElementName)
 	m_hFontTiny = 0;
 	Q_memset(m_GhostKeyBit, 0, sizeof(m_GhostKeyBit));
 	m_bHaveGhostBinds = false;
-	m_nKeysWindow = 0;
-	m_nKeysPrevWindow = 0;
-	m_flKeysWindowStart = 0.0f;
 	m_angLast.Init();
 	m_bHaveLast = false;
 	m_flMouseX = m_flMouseY = 0.0f;
@@ -905,112 +891,6 @@ void CHudKeystrokes::MsgFunc_GhostSpecKeys(bf_read& msg)
 	{
 		m_GhostKeyBit[MOUSE_WHEEL_UP] |= GHOST_KEY_WHEELUP;
 		m_GhostKeyBit[MOUSE_WHEEL_DOWN] |= GHOST_KEY_WHEELDOWN;
-	}
-}
-
-static const struct { unsigned int bit; const char* name; } s_GhostKeyNames[] = {
-	{ GHOST_KEY_FORWARD,   "forward" },
-	{ GHOST_KEY_BACK,      "back" },
-	{ GHOST_KEY_MOVELEFT,  "left" },
-	{ GHOST_KEY_MOVERIGHT, "right" },
-	{ GHOST_KEY_JUMP,      "jump" },
-	{ GHOST_KEY_DUCK,      "duck" },
-	{ GHOST_KEY_USE,       "use" },
-	{ GHOST_KEY_ATTACK,    "attack" },
-	{ GHOST_KEY_ATTACK2,   "attack2" },
-	{ GHOST_KEY_ATTACK3,   "attack3" },
-	{ GHOST_KEY_WHEELUP,   "wheelup" },
-	{ GHOST_KEY_WHEELDOWN, "wheeldown" },
-	{ GHOST_KEY_SPRINT,    "sprint" },
-	{ GHOST_KEY_RELOAD,    "reload" },
-	{ GHOST_KEY_WALK,      "walk" },
-	{ GHOST_KEY_SLOT1,     "slot1" },
-	{ GHOST_KEY_SLOT2,     "slot2" },
-	{ GHOST_KEY_SLOT3,     "slot3" },
-	{ GHOST_KEY_SLOT4,     "slot4" },
-	{ GHOST_KEY_SLOT5,     "slot5" },
-	{ GHOST_KEY_SLOT6,     "slot6" },
-	{ GHOST_KEY_SLOT7,     "slot7" },
-	{ GHOST_KEY_SLOT8,     "slot8" },
-};
-
-void CHudKeystrokes::PrintStatus()
-{
-	Msg("gh_keyshud: panel %s, full keyboard %s\n",
-		gh_keyshud.GetBool() ? "on" : "OFF",
-		gh_keyshud_full.GetBool() ? "on" : "off");
-
-	C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
-	C_GhostAnimating* pWatched = NULL;
-	if (pPlayer && pPlayer->GetObserverMode() == OBS_MODE_IN_EYE)
-		pWatched = dynamic_cast<C_GhostAnimating*>(pPlayer->GetObserverTarget());
-
-	if (!pWatched && engine->IsPlayingDemo())
-	{
-		int nButtons = 0;
-		GhKeys_DemoButtons(nButtons);
-        if (s_GhDemoInput.Ready())
-            Msg("  source: the demo's recorded usercmd #%d (buttons 0x%08x)\n", s_GhDemoInput.Sequence(), nButtons);
-		else
-			Msg("  source: the demo's recorded usercmds - none decoded yet, so nothing lights\n");
-		return;
-	}
-
-	if (!pWatched)
-	{
-		Msg("  source: your own input (not watching a ghost in first person)\n");
-		Msg("  observer mode: %d (first person is %d)\n",
-			pPlayer ? pPlayer->GetObserverMode() : -1, (int)OBS_MODE_IN_EYE);
-		return;
-	}
-
-	const unsigned int nKeys = (unsigned int)pWatched->GetGhostKeys();
-	Msg("  source: ghost \"%s\"\n", pWatched->GetGhostLabel());
-	Msg("  keys this instant: 0x%04x", nKeys);
-	for (int i = 0; i < ARRAYSIZE(s_GhostKeyNames); i++)
-		if (nKeys & s_GhostKeyNames[i].bit)
-			Msg(" %s", s_GhostKeyNames[i].name);
-	Msg("\n");
-	// The reading that actually answers "is anything arriving": an instant of 0
-	// is ordinary - a bhop run holds no key for seconds while it air-strafes.
-	const unsigned int nRecent = (unsigned int)(m_nKeysWindow | m_nKeysPrevWindow);
-	Msg("  pressed in the last few seconds: 0x%04x", nRecent);
-	for (int i = 0; i < ARRAYSIZE(s_GhostKeyNames); i++)
-		if (nRecent & s_GhostKeyNames[i].bit)
-			Msg(" %s", s_GhostKeyNames[i].name);
-	Msg("\n");
-	if (nRecent == 0)
-		Msg("    NOTHING has arrived recently. If the ghost is moving, the feed is\n"
-			"    broken - say so. If it is standing still or gliding, this is normal.\n");
-	else
-		Msg("    (the feed is working - a 0 on the line above is just a gap in the\n"
-			"     runner's input, which a bhop run is full of)\n");
-
-	if (m_bHaveGhostBinds)
-	{
-		int nMapped = 0;
-		for (int c = 0; c <= MOUSE_LAST; c++)
-			if (m_GhostKeyBit[c])
-				nMapped++;
-		Msg("  layout: the RUNNER'S own, %d keys\n", nMapped);
-		for (int c = 0; c <= MOUSE_LAST; c++)
-		{
-			if (!m_GhostKeyBit[c])
-				continue;
-			const char* pszName = g_pInputSystem ? g_pInputSystem->ButtonCodeToString((ButtonCode_t)c) : "?";
-			Msg("      %-12s ->", pszName ? pszName : "?");
-			for (int i = 0; i < ARRAYSIZE(s_GhostKeyNames); i++)
-				if (m_GhostKeyBit[c] & s_GhostKeyNames[i].bit)
-					Msg(" %s", s_GhostKeyNames[i].name);
-			Msg("\n");
-		}
-	}
-	else
-	{
-		Msg("  layout: YOURS - this run carries no key layout.\n"
-			"    Recorded before the mod stored one, or an online ghost, which has\n"
-			"    no file at all. The actions are real either way; only which key\n"
-			"    they light up is a guess from your binds.\n");
 	}
 }
 
@@ -1168,17 +1048,6 @@ void CHudKeystrokes::DrawCapRow(const GhKeyCap_t* caps, int count, int ox, int o
 	}
 }
 
-CON_COMMAND(gh_keyshud_status, "Print what the keystroke panel is reading and whose key layout it is using.")
-{
-	CHudKeystrokes* p = GET_HUDELEMENT(CHudKeystrokes);
-	if (!p)
-	{
-		Msg("gh_keyshud: the panel element is not up.\n");
-		return;
-	}
-	p->PrintStatus();
-}
-
 void CHudKeystrokes::PaintFullKeyboard(int ox, int oy, int step, int pad, const unsigned int* pGhostKeys)
 {
 	const GhKeyCap_t* rows[GHKB_ROWS] = { s_KbRow0, s_KbRow1, s_KbRow2, s_KbRow3, s_KbRow4, s_KbRow5 };
@@ -1224,24 +1093,6 @@ void CHudKeystrokes::Paint()
 
 	const unsigned int nKeys = pWatched ? (unsigned int)pWatched->GetGhostKeys()
 	                                      : GhKeys_LocalMask();
-
-	// Rolling record of what a watched ghost has pressed, for gh_keyshud_status.
-	if (pWatched)
-	{
-		const float now = (float)Plat_FloatTime();
-		if (m_flKeysWindowStart <= 0.0f || now - m_flKeysWindowStart > 3.0f)
-		{
-			m_nKeysPrevWindow = m_nKeysWindow;
-			m_nKeysWindow = 0;
-			m_flKeysWindowStart = now;
-		}
-		m_nKeysWindow |= nKeys;
-	}
-	else
-	{
-		m_nKeysWindow = m_nKeysPrevWindow = 0;
-		m_flKeysWindowStart = 0.0f;
-	}
 
 	// Both views work while watching a ghost. The compact one reads the recorded
 	// actions directly; the full keyboard maps them onto this machine's binds,
