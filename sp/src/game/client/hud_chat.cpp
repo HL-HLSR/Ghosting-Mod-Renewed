@@ -15,6 +15,7 @@
 #include "engine/IEngineSound.h"
 #include "gh_chatsource.h"
 #include "gh_emotes.h"		// GhBadges_Have: picture or coloured letter
+#include "gh_crash_chat_mark.h"	// the say echo stays out of the crash log
 #include <vgui/ILocalize.h>
 
 
@@ -411,6 +412,7 @@ void CHudChat::MsgFunc_SayText2( bf_read &msg )
 		// print raw chat text
 		ChatPrintf( client, CHAT_FILTER_NONE, "%s", ansiString );
 
+		CGhCrashChatEchoScope chatEcho( true );	// "(chat line hidden)" in the crash log
 		Msg( "%s\n", RemoveColorMarkup(ansiString) );
 	}
 	else

@@ -8,6 +8,7 @@
 #include "cbase.h"
 #include "hud_basechat.h"
 #include "gh_emotes.h"
+#include "gh_crash_chat_mark.h"	// the say echo stays out of the crash log
 
 #include <vgui/IScheme.h>
 #include <vgui/IVGui.h>
@@ -828,6 +829,7 @@ void CBaseHudChat::MsgFunc_SayText( bf_read &msg )
 	// Строка самого движка: источник для звука - игра.
 	GhChat_PlayMessageSound( GH_CHAT_SOURCE_LOCAL );
 
+	CGhCrashChatEchoScope chatEcho( bWantsToChat );	// a chat line: "(chat line hidden)" in the crash log
 	Msg( "%s", szString );
 }
 
@@ -881,7 +883,10 @@ void CBaseHudChat::MsgFunc_SayText2( bf_read &msg )
 		// print raw chat text
 		ChatPrintf( client, iFilter, "%s", ansiString );
 
-		Msg( "%s\n", RemoveColorMarkup(ansiString) );
+		{
+			CGhCrashChatEchoScope chatEcho( true );	// "(chat line hidden)" in the crash log
+			Msg( "%s\n", RemoveColorMarkup(ansiString) );
+		}
 
 		GhChat_PlayMessageSound( GH_CHAT_SOURCE_LOCAL );
 	}
