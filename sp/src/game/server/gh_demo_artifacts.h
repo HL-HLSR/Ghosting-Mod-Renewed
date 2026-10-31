@@ -24,6 +24,75 @@ inline bool WriteFinalizedArtifact(const char* destination,const unsigned char* 
     if(!ok)DeleteFileA(temporary);
     return ok;
 }
+// Scan persisted reservations instead of keeping a process-local counter. Both
+// files and empty/orphan directories occupy a number. CreateDirectory is the
+// exclusive reservation if another recording races the scan.
+inline bool ReserveRunFolder(const char* demos,char* out,size_t size,unsigned attempts=9999) {
+    if(!out||!size)return false;out[0]=0;
+    if(!demos||!*demos||strlen(demos)>=MAX_PATH||!attempts||attempts>9999)return false;
+    const DWORD attrs=GetFileAttributesA(demos);
+    if(attrs==INVALID_FILE_ATTRIBUTES||!(attrs&FILE_ATTRIBUTE_DIRECTORY))return false;
+    char pattern[MAX_PATH];if(!Join(demos,"/","myrun*",pattern,sizeof(pattern)))return false;
+    WIN32_FIND_DATAA found;unsigned highest=0;
+    HANDLE search=FindFirstFileA(pattern,&found);
+    if(search!=INVALID_HANDLE_VALUE) {
+        do {
+            const unsigned number=GhDemoPath::RunFolderNumber(found.cFileName);
+            if(number>highest)highest=number;
+        } while(FindNextFileA(search,&found));
+        const DWORD error=GetLastError();FindClose(search);
+        if(error!=ERROR_NO_MORE_FILES)return false;
+    } else if(GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
+    for(unsigned i=0;i<attempts&&highest<UINT_MAX;++i) {
+        unsigned value=++highest;char number[11];number[10]=0;unsigned at=10;
+        do { number[--at]=(char)('0'+value%10);value/=10; } while(value);
+        char token[65],full[MAX_PATH];
+        if(!Join("myrun","",number+at,token,sizeof(token))||strlen(token)>=size||
+           !Join(demos,"/",token,full,sizeof(full)))return false;
+        if(CreateDirectoryA(full,NULL)) { memcpy(out,token,strlen(token)+1);return true; }
+        const DWORD error=GetLastError();
+        if(error!=ERROR_ALREADY_EXISTS&&error!=ERROR_FILE_EXISTS)return false;
+    }
+    return false;
+}
+// Snapshot a validated custom prefix before this call. Existing bare/default
+// requests keep their monotonic myrunN sequence. Exclusive mkdir arbitrates
+// parallel callers and overlapping prefix namespaces.
+// The literal gh_demo_name setting "myrun" selects the historical default
+// allocation sequence. This setting alias does not broaden folder-path syntax.
+inline bool DefaultPrefixSetting(const char* raw) {
+    return !raw||!*raw||GhDemoPath::SameNoCase(raw,"myrun");
+}
+inline bool ReserveSessionFolder(const char* demos,const char* prefix,char* out,size_t size,unsigned attempts=9999) {
+    if(!out||!size)return false;out[0]=0;
+    if(DefaultPrefixSetting(prefix))return ReserveRunFolder(demos,out,size,attempts);
+    char base[41];if(!GhDemoPath::CustomPrefix(prefix,base,sizeof(base)))return false;
+    if(!demos||!*demos||strlen(demos)>=MAX_PATH||!attempts||attempts>9999)return false;
+    const DWORD attrs=GetFileAttributesA(demos);
+    if(attrs==INVALID_FILE_ATTRIBUTES||!(attrs&FILE_ATTRIBUTE_DIRECTORY))return false;
+    char wildcard[43],pattern[MAX_PATH];
+    if(!Join(base,"","*",wildcard,sizeof(wildcard))||!Join(demos,"/",wildcard,pattern,sizeof(pattern)))return false;
+    WIN32_FIND_DATAA found;unsigned highest=0;bool any=false;
+    HANDLE search=FindFirstFileA(pattern,&found);
+    if(search!=INVALID_HANDLE_VALUE) {
+        do { unsigned value=0;if(GhDemoPath::CustomOrdinal(found.cFileName,base,&value)) { any=true;if(value>highest)highest=value; } }
+        while(FindNextFileA(search,&found));
+        const DWORD error=GetLastError();FindClose(search);if(error!=ERROR_NO_MORE_FILES)return false;
+    } else if(GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
+    if(any&&highest==UINT_MAX)return false;
+    unsigned candidate=any?highest+1:0;
+    for(unsigned i=0;i<attempts;++i) {
+        char number[11];number[10]=0;unsigned at=10,value=candidate;
+        if(value) { do { number[--at]=(char)('0'+value%10);value/=10; } while(value);while(10-at<2)number[--at]='0'; }
+        char token[65],full[MAX_PATH];
+        if(!Join(base,"",number+at,token,sizeof(token))||strlen(token)>=size||!GhDemoPath::SessionFolder(token)||
+            !Join(demos,"/",token,full,sizeof(full)))return false;
+        if(CreateDirectoryA(full,NULL)) { memcpy(out,token,strlen(token)+1);return true; }
+        const DWORD error=GetLastError();if(error!=ERROR_ALREADY_EXISTS&&error!=ERROR_FILE_EXISTS)return false;
+        if(candidate==UINT_MAX)return false;++candidate;
+    }
+    return false;
+}
 // Reserve the directory itself, including empty/orphan directories and files.
 // CREATE_NEW semantics matter: wall time can repeat across resets and DST.
 inline bool ReserveFolder(const char* demos,const SYSTEMTIME& now,char* out,size_t size,unsigned attempts=9999) {

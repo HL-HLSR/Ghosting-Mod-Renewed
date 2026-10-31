@@ -843,6 +843,7 @@ void CViewRender::SetUpViews()
 void CViewRender::WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height, bool bCreatePowerOf2Padded/*=false*/,
 												 bool bWriteVTF/*=false*/ )
 {
+	GH_HITCH_SCOPE("client.save.Screenshot", pFilename);
 #ifndef _X360
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->MatrixMode( MATERIAL_PROJECTION );
@@ -867,14 +868,20 @@ void CViewRender::WriteSaveGameScreenshotOfSize( const char *pFilename, int widt
 
 	// draw out the scene
 	// Don't draw the HUD or the viewmodel
-	RenderView( viewSetup, VIEW_CLEAR_DEPTH | VIEW_CLEAR_COLOR, 0 );
+	{
+		GH_HITCH_SCOPE("client.save.ScreenshotRender", pFilename);
+		RenderView( viewSetup, VIEW_CLEAR_DEPTH | VIEW_CLEAR_COLOR, 0 );
+	}
 
 	// get the data from the backbuffer and save to disk
 	// bitmap bits
 	unsigned char *pImage = ( unsigned char * )malloc( width * height * 3 );
 
 	// Get Bits from the material system
-	pRenderContext->ReadPixels( 0, 0, width, height, pImage, IMAGE_FORMAT_RGB888 );
+	{
+		GH_HITCH_SCOPE("client.save.ScreenshotReadPixels", pFilename);
+		pRenderContext->ReadPixels( 0, 0, width, height, pImage, IMAGE_FORMAT_RGB888 );
+	}
 
 	// Some stuff to be setup dependent on padded vs. not padded
 	int nSrcWidth, nSrcHeight;
@@ -920,6 +927,8 @@ void CViewRender::WriteSaveGameScreenshotOfSize( const char *pFilename, int widt
 	CUtlBuffer buffer;
 
 	bool bWriteResult;
+	{
+		GH_HITCH_SCOPE("client.save.ScreenshotEncode", pFilename);
 	if ( bWriteVTF )
 	{
 		// Create and initialize a VTF texture
@@ -958,6 +967,8 @@ void CViewRender::WriteSaveGameScreenshotOfSize( const char *pFilename, int widt
 		bWriteResult = TGAWriter::WriteToBuffer( pSrcImage, buffer, nSrcWidth, nSrcHeight, IMAGE_FORMAT_RGB888, IMAGE_FORMAT_RGB888 );
 	}
 
+	}
+
 	if ( !bWriteResult )
 	{
 		Error( "Couldn't write bitmap data snapshot.\n" );
@@ -970,7 +981,10 @@ void CViewRender::WriteSaveGameScreenshotOfSize( const char *pFilename, int widt
 	char szPathedFileName[_MAX_PATH];
 	Q_snprintf( szPathedFileName, sizeof(szPathedFileName), "//MOD/%s", pFilename );
 
-	filesystem->AsyncWrite( szPathedFileName, buffer.Base(), buffer.TellPut(), true );
+	{
+		GH_HITCH_SCOPE("client.save.ScreenshotAsyncSubmit", pFilename);
+		filesystem->AsyncWrite( szPathedFileName, buffer.Base(), buffer.TellPut(), true );
+	}
 
 	// restore our previous state
 	pRenderContext->PopRenderTargetAndViewport();

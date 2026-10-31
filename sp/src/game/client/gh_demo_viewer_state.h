@@ -260,13 +260,65 @@ inline bool ManifestCandidate(const char* canonical,char* out,size_t capacity) {
         const size_t length=strlen(leaf);const char suffix[]="_seg001.dem";
         if(length<=sizeof(suffix)-1||strcmp(leaf+length-(sizeof(suffix)-1),suffix))return false;
         const size_t base=length-(sizeof(suffix)-1);memcpy(stem,leaf,base);stem[base]=0;
+        // A flat first demo always names its flat manifest, even when its old
+        // stem now also matches the numbered-folder grammar.
+        const char extension[]=".ghplaylist";
+        if(!GhDemoPath::SafeStem(stem)||6+base+sizeof(extension)>capacity)return false;
+        memcpy(out,"demos/",6);memcpy(out+6,stem,base);memcpy(out+6+base,extension,sizeof(extension));return true;
     }
-    return GhDemoPath::PlaylistName(stem,out,capacity);
+    return GhDemoPath::PlaylistName(stem,out,capacity,true);
 }
 inline char LowerAscii(char c) { return c>='A'&&c<='Z'?(char)(c+('a'-'A')):c; }
 inline bool SameNoCase(const char* a,const char* b,size_t n) {
     for(size_t i=0;i<n;++i)if(LowerAscii(a[i])!=LowerAscii(b[i]))return false;
     return true;
+}
+// Completion emits only a complete first argument; never a segment, another
+// path level or a command tail. The filesystem caller supplies folder entries
+// that have a finalized playlist.
+inline bool CompleteRunFolder(const char* partial,const char* folder,char* out,size_t capacity) {
+    if(!out||!capacity)return false;out[0]=0;
+    if(!partial||!GhDemoPath::SessionFolder(folder))return false;
+    static const char* const names[]={"gh_playdemo","gh_play_demo"};
+    const size_t length=strlen(partial);
+    for(size_t i=0;i<sizeof(names)/sizeof(names[0]);++i) {
+        const size_t command=strlen(names[i]);
+        if(length<command||!SameNoCase(partial,names[i],command)||
+           (partial[command]&&partial[command]!=' '&&partial[command]!='\t'))continue;
+        const char* prefix=partial+command;while(*prefix==' '||*prefix=='\t')++prefix;
+        size_t prefixLength=strlen(prefix);
+        if(prefixLength>=6&&SameNoCase(prefix,"demos/",6)) { prefix+=6;prefixLength-=6; }
+        const size_t folderLength=strlen(folder);
+        if(prefixLength>folderLength||!SameNoCase(prefix,folder,prefixLength)||command+1+folderLength>=capacity)return false;
+        memcpy(out,names[i],command);out[command]=' ';memcpy(out+command+1,folder,folderLength+1);return true;
+    }
+    return false;
+}
+inline int CompareRunFolderCompletions(const char* a,const char* b) {
+    const char* first=strchr(a,' ');const char* second=strchr(b,' ');
+    first=first?first+1:a;second=second?second+1:b;
+    size_t x=strlen(first),y=strlen(second);
+    while(x&&first[x-1]>='0'&&first[x-1]<='9')--x;
+    while(y&&second[y-1]>='0'&&second[y-1]<='9')--y;
+    if(x==y&&SameNoCase(first,second,x)) {
+        size_t i=x,j=y;while(first[i]=='0')++i;while(second[j]=='0')++j;
+        const size_t n=strlen(first+i),m=strlen(second+j);
+        if(n!=m)return n<m?-1:1;
+        const int value=strcmp(first+i,second+j);if(value)return value;
+    }
+    while(*first&&*second) { const char u=LowerAscii(*first++),v=LowerAscii(*second++);if(u!=v)return u<v?-1:1; }
+    return *first?1:(*second?-1:0);
+}
+template<size_t Items,size_t Width>
+inline int AddRunFolderCompletion(const char* partial,const char* folder,char commands[][Width],int count) {
+    if(count<0||(size_t)count>Items)return 0;
+    char candidate[Width];if(!CompleteRunFolder(partial,folder,candidate,sizeof(candidate)))return count;
+    int at=0;while(at<count&&CompareRunFolderCompletions(commands[at],candidate)<0)++at;
+    if(at<count&&!CompareRunFolderCompletions(commands[at],candidate))return count;
+    if((size_t)at>=Items)return count;
+    if((size_t)count<Items)++count;
+    for(int i=count-1;i>at;--i)memcpy(commands[i],commands[i-1],Width);
+    memcpy(commands[at],candidate,strlen(candidate)+1);return count;
 }
 // `gh_playdemo <name>`: a run's file as GhostUtils::generateFileName writes it,
 // <name>_NNN.run (at least 3 digits). The number, or -1 for any other file.
@@ -293,15 +345,28 @@ template<class Usable> int NewestUsable(const long* numbers,int count,int limit,
     }
     return -1;
 }
-// `gh_playdemo <date>.ghplaylist`: an alias of the dated folder's playlist,
-// demos/<date>/run.ghplaylist.
+// `gh_playdemo <folder>.ghplaylist`: an alias of the run folder's playlist.
+// Keep the helper's historical name for callers handling the dated format.
 inline bool DatedPlaylistAlias(const char* leaf,char* out,size_t capacity) {
     if(!out||!capacity)return false;out[0]=0;
     static const char kExtension[]=".ghplaylist";const size_t extension=sizeof(kExtension)-1;
     if(!leaf)return false;const size_t length=strlen(leaf);
     if(length<=extension||length-extension>=65||!SameNoCase(leaf+length-extension,kExtension,extension))return false;
     char stem[65];memcpy(stem,leaf,length-extension);stem[length-extension]=0;
-    return GhDemoPath::DatedStem(stem)&&GhDemoPath::PlaylistName(stem,out,capacity);
+    return GhDemoPath::SessionFolder(stem)&&GhDemoPath::PlaylistName(stem,out,capacity,true);
+}
+template<class Exists>
+inline bool ExplicitPlaylistFile(const char* leaf,char* out,size_t capacity,Exists& exists) {
+    if(!out||!capacity)return false;out[0]=0;
+    static const char extension[]=".ghplaylist";const size_t suffix=sizeof(extension)-1;
+    if(!GhDemoPath::Identifier(leaf,149))return false;
+    const size_t length=strlen(leaf);
+    if(length<=suffix||!SameNoCase(leaf+length-suffix,extension,suffix)||6+length>=capacity)return false;
+    memcpy(out,"demos/",6);memcpy(out+6,leaf,length+1);
+    if(exists(out))return true;
+    char alias[180];
+    if(DatedPlaylistAlias(leaf,alias,sizeof(alias))&&strlen(alias)<capacity&&exists(alias))strcpy(out,alias);
+    return true;
 }
 inline bool FirstMember(const char* requested,const char* first) {
     char a[160],b[160];return DemoRequest(requested,a,sizeof(a))&&DemoRequest(first,b,sizeof(b))&&!strcmp(a,b);

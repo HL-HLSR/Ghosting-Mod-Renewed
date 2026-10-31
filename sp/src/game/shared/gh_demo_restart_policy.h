@@ -121,6 +121,7 @@ private:
     int m_phase;
     bool m_gameDown; // LOAD_STARTED: the old game's GameShutdown has come
     bool m_gameUp;   // LOAD_STARTED: the load's GameInit has come
+    bool m_hadNetChannel; // server-side presence when the start-save load was held
     double m_decidedAt, m_issuedAt;
     int m_drop, m_why;
     static double InFlightSeconds() { return 60.0; }   // RUN_END delivery (<= 5 s) plus a slow load
@@ -135,7 +136,7 @@ private:
         if (n >= cap) n = cap - 1;
         memcpy(out, in, n); out[n] = 0;
     }
-    void ClearFlight() { m_phase = IDLE; m_gameDown = m_gameUp = false; m_landed[0] = 0; }
+    void ClearFlight() { m_phase = IDLE; m_gameDown = m_gameUp = m_hadNetChannel = false; m_landed[0] = 0; }
     void Drop(int why) {
         const int drop = m_phase == END_QUEUED ? GH_RESTART_DROP_RUN_GOES_ON : GH_RESTART_DROP_NO_RUN;
         ClearFlight(); m_active = false;
@@ -160,10 +161,11 @@ public:
     // The `load` console command during the run, before the engine runs it.
     // True: it begins a new attempt, and the caller holds the load. `reload`
     // never comes here: it loads the newest save, whatever its name.
-    bool LoadCommand(const char* save, double now) {
+    bool LoadCommand(const char* save, double now, bool clientNetChannel) {
         if (!m_active) return false; // also once decided: one decision per run
         if (!GhDemoRestart_ShouldRestart(m_session, save && StartSave(save, m_save), m_first)) return false;
         m_active = false; m_phase = END_QUEUED; m_decidedAt = now;
+        m_hadNetChannel = clientNetChannel;
         return true;
     }
     // Every `load` (isLoad, with its save) and `reload` dispatched, with or
@@ -211,9 +213,14 @@ public:
     // (step 3 above) and never end anything. An issued load that has not
     // started while the client is still in game long after the issue never
     // ran; a restart in flight for too long is given up.
-    void Frame(double now, bool clientInGame) {
+    void Frame(double now, bool clientInGame, bool clientNetChannel) {
         if (!InFlight()) return;
-        if (Expired(now)) Drop(GH_RESTART_WHY_TIMEOUT);
+        // SP loopback removal skips ClientDisconnect, leaving clientInGame
+        // true until LevelShutdown. A netchannel present at the decision and
+        // absent now is departure evidence; temporary sign-on is not. Once
+        // issued, the load itself normally removes its netchannel.
+        if ((m_phase == END_QUEUED || m_phase == ENDING) && m_hadNetChannel && !clientNetChannel) Drop(GH_RESTART_WHY_LEFT_LEVEL);
+        else if (Expired(now)) Drop(GH_RESTART_WHY_TIMEOUT);
         else if ((m_phase == LOAD_ISSUED || m_phase == LOAD_PASSED) && clientInGame && now - m_issuedAt > NotStartedSeconds())
             Drop(GH_RESTART_WHY_LOAD_FAILED);
     }

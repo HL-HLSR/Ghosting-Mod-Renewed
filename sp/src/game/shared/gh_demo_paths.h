@@ -58,6 +58,62 @@ inline bool DatedStem(const char* p) {
     if(p[23]!='-'||n==24||p[24]=='0')return false;
     const unsigned suffix=Digits(p+24,(unsigned)n-24);return suffix>=2&&suffix<=9999;
 }
+// New recordings use numbered folders. Keep the grammar distinct from legacy
+// flat demo stems, and refuse zero, leading zeroes and integer overflow.
+inline unsigned RunFolderNumber(const char* p) {
+    if(!p)return 0;
+    for(unsigned i=0;i<5;++i) {
+        const char c=p[i]>='A'&&p[i]<='Z'?(char)(p[i]+('a'-'A')):p[i];
+        if(c!="myrun"[i])return 0;
+    }
+    if(p[5]<'1'||p[5]>'9')return 0;
+    unsigned value=0;
+    for(p+=5;*p;++p) {
+        if(*p<'0'||*p>'9')return 0;
+        const unsigned digit=(unsigned)(*p-'0');
+        if(value>(UINT_MAX-digit)/10)return 0;
+        value=value*10+digit;
+    }
+    return value;
+}
+inline bool FolderStem(const char* p) { return RunFolderNumber(p)!=0||DatedStem(p); }
+inline char LowerAscii(char c) { return c>='A'&&c<='Z'?(char)(c+('a'-'A')):c; }
+inline bool SameNoCase(const char* a,const char* b) {
+    while(*a&&*b) { if(LowerAscii(*a++)!=LowerAscii(*b++))return false; }return *a==*b;
+}
+inline bool DeviceName(const char* p) {
+    if(SameNoCase(p,"con")||SameNoCase(p,"prn")||SameNoCase(p,"aux")||SameNoCase(p,"nul"))return true;
+    if(strlen(p)!=4||p[3]<'0'||p[3]>'9')return false;
+    return (LowerAscii(p[0])=='c'&&LowerAscii(p[1])=='o'&&LowerAscii(p[2])=='m')||
+        (LowerAscii(p[0])=='l'&&LowerAscii(p[1])=='p'&&LowerAscii(p[2])=='t');
+}
+inline bool CustomToken(const char* p,size_t limit) {
+    if(!p||!*p||strlen(p)>limit||DeviceName(p))return false;
+    for(const char* q=p;*q;++q)if(!((*q>='a'&&*q<='z')||(*q>='A'&&*q<='Z')||(*q>='0'&&*q<='9')||*q=='_'||*q=='-'))return false;
+    // Reserve the historical numeric namespace, including invalid old tokens.
+    if(strlen(p)>=5&&LowerAscii(p[0])=='m'&&LowerAscii(p[1])=='y'&&LowerAscii(p[2])=='r'&&LowerAscii(p[3])=='u'&&LowerAscii(p[4])=='n') {
+        const char* q=p+5;while(*q>='0'&&*q<='9')++q;if(!*q)return false;
+    }
+    // A malformed historical timestamp cannot become a custom session alias.
+    if(strlen(p)>=11&&p[4]=='-'&&p[7]=='-'&&p[10]=='_')return false;
+    return true;
+}
+inline bool CustomPrefix(const char* p,char* out,size_t capacity) {
+    if(!out||!capacity)return false;out[0]=0;
+    if(!CustomToken(p,40)||strlen(p)>=capacity)return false;
+    for(size_t i=0;i<=strlen(p);++i)out[i]=LowerAscii(p[i]);return true;
+}
+inline bool SessionFolder(const char* p) { return FolderStem(p)||CustomToken(p,50); }
+// Exact prefix plus canonical minimum-two-digit ordinal; the bare prefix is 0.
+inline bool CustomOrdinal(const char* token,const char* prefix,unsigned* out) {
+    if(!token||!prefix||!out)return false;const size_t n=strlen(prefix),m=strlen(token);
+    if(m<n)return false;for(size_t i=0;i<n;++i)if(LowerAscii(token[i])!=LowerAscii(prefix[i]))return false;
+    if(m==n) { *out=0;return true; }
+    const char* p=token+n;const size_t digits=m-n;
+    if(digits<2||(digits>2&&*p=='0'))return false;
+    unsigned value=0;for(;*p;++p) { if(*p<'0'||*p>'9')return false;const unsigned d=(unsigned)(*p-'0');if(value>(UINT_MAX-d)/10)return false;value=value*10+d; }
+    if(!value)return false;*out=value;return true;
+}
 inline bool SegmentLeaf(const char* p) {
     if(!p||strncmp(p,"segment",7))return false;
     p+=7;const char* first=p;while(*p>='0'&&*p<='9')++p;
@@ -77,16 +133,16 @@ inline bool SafeFile(const char* p) {
     if(!slash)return Identifier(leaf,149)&&!strcmp(leaf+n-4,".dem");
     const size_t folder=(size_t)(slash-leaf);if(folder>=65)return false;
     char stem[65];memcpy(stem,leaf,folder);stem[folder]=0;
-    return DatedStem(stem)&&SegmentLeaf(slash+1);
+    return SessionFolder(stem)&&SegmentLeaf(slash+1);
 }
-inline bool SegmentName(const char* stem, unsigned segment, char* out, size_t capacity) {
-    if(!out||!capacity)return false;out[0]=0;if(!SafeStem(stem)||!segment||segment>4096)return false;
+inline bool SegmentName(const char* stem, unsigned segment, char* out, size_t capacity, bool folder=false) {
+    if(!out||!capacity)return false;out[0]=0;if(!(folder?SessionFolder(stem):SafeStem(stem))||!segment||segment>4096)return false;
     // Source bans CRT printf formatting through platform.h macros. Assemble
     // the exact bounded path without depending on SDK or CRT format symbols.
     char digits[10];size_t count=0;
     do { digits[count++]=(char)('0'+segment%10);segment/=10; } while(segment);
     while(count<3)digits[count++]='0';
-    const char* middle=DatedStem(stem)?"/segment":"_seg";
+    const char* middle=(folder||FolderStem(stem))?"/segment":"_seg";
     const size_t stemLength=strlen(stem),middleLength=strlen(middle);
     const size_t length=6+stemLength+middleLength+count;
     if(length>=capacity)return false;
@@ -94,9 +150,9 @@ inline bool SegmentName(const char* stem, unsigned segment, char* out, size_t ca
     for(size_t i=0;i<count;++i)out[6+stemLength+middleLength+i]=digits[count-1-i];
     out[length]=0;return true;
 }
-inline bool PlaylistName(const char* stem, char* out, size_t capacity) {
-    if(!out||!capacity)return false;out[0]=0;if(!SafeStem(stem))return false;
-    const char* suffix=DatedStem(stem)?"/run.ghplaylist":".ghplaylist";
+inline bool PlaylistName(const char* stem, char* out, size_t capacity, bool folder=false) {
+    if(!out||!capacity)return false;out[0]=0;if(!(folder?SessionFolder(stem):SafeStem(stem)))return false;
+    const char* suffix=(folder||FolderStem(stem))?"/run.ghplaylist":".ghplaylist";
     const size_t stemLength=strlen(stem),suffixLength=strlen(suffix),length=6+stemLength+suffixLength;
     if(length>=capacity)return false;
     memcpy(out,"demos/",6);memcpy(out+6,stem,stemLength);memcpy(out+6+stemLength,suffix,suffixLength+1);

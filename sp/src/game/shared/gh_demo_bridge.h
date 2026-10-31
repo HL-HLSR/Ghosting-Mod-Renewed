@@ -10,6 +10,8 @@
 # endif
 #endif
 #define SGT_DEMO_ABI 1u
+/* Begin accepts explicit demos/<safe session folder>; no ABI size change. */
+#define SGT_DEMO_CAP_SESSION_FOLDER 1u
 /* Separate from GHDemoRecorder003: that twelve-slot C++ vtable stays in client.dll. */
 enum SGT_DemoResult { SGT_DEMO_OK=0, SGT_DEMO_PENDING=1, SGT_DEMO_EMPTY=2,
     SGT_DEMO_VERSION=-1, SGT_DEMO_ARGUMENT=-2, SGT_DEMO_THREAD=-3,
@@ -58,7 +60,7 @@ typedef struct SGT_DemoHost {
     void (SGT_CALL *Detached)(void*);
 } SGT_DemoHost;
 typedef struct SGT_DemoAPI {
-    uint32_t size, version, pointer_bytes, capabilities; /* native SPT capability remains zero */
+    uint32_t size, version, pointer_bytes, capabilities; /* SGT_DEMO_CAP_* bitmask */
     int32_t (SGT_CALL *Attach)(const SGT_DemoHost*, void**);
     int32_t (SGT_CALL *Detach)(void*);
     int32_t (SGT_CALL *Begin)(void*, const char*);
