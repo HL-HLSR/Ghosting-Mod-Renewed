@@ -279,7 +279,7 @@ inline bool SameNoCase(const char* a,const char* b,size_t n) {
 inline bool CompleteRunFolder(const char* partial,const char* folder,char* out,size_t capacity) {
     if(!out||!capacity)return false;out[0]=0;
     if(!partial||!GhDemoPath::SessionFolder(folder))return false;
-    static const char* const names[]={"gh_playdemo","gh_play_demo"};
+    static const char* const names[]={"gh_playdemo"};
     const size_t length=strlen(partial);
     for(size_t i=0;i<sizeof(names)/sizeof(names[0]);++i) {
         const size_t command=strlen(names[i]);

@@ -14,12 +14,12 @@
 //-----------------------------------------------------------------------------
 // ConVars (all FCVAR_CHEAT; additionally checked against sv_cheats at runtime)
 //-----------------------------------------------------------------------------
-static ConVar gh_show_entity_names( "gh_show_entity_names", "0", FCVAR_CHEAT,
+static ConVar gh_show_entity_names( "gh_show_entity_names", "0", FCVAR_ARCHIVE | FCVAR_CHEAT,
 	"Draw labels (index/classname/targetname/model) over nearby entities. Requires sv_cheats 1." );
 
-static ConVar gh_debug_draw_distance( "gh_debug_draw_distance", "2500", FCVAR_CHEAT,
+static ConVar gh_debug_draw_distance( "gh_debug_draw_distance", "2500", FCVAR_ARCHIVE | FCVAR_CHEAT,
 	"Max distance from the player for gh_show_entity_names labels." );
-static ConVar gh_debug_draw_names_alpha( "gh_debug_draw_names_alpha", "255", FCVAR_CHEAT,
+static ConVar gh_debug_draw_names_alpha( "gh_debug_draw_names_alpha", "255", FCVAR_ARCHIVE | FCVAR_CHEAT,
 	"Alpha of debug text labels (0-255)." );
 
 // Runtime cheat gate: FCVAR_CHEAT protects the cvars themselves, but a value

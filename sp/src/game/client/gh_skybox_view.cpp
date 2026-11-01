@@ -92,7 +92,7 @@ COMPILE_TIME_ASSERT( SURF_SKY == GhSky::kSurfSky && SURF_SKY2D == GhSky::kSurfSk
 // FCVAR_CHEAT guards setting it; GhSkyView_CheatsOn guards the value an earlier
 // sv_cheats 1 left behind, on every frame and every draw.
 //-----------------------------------------------------------------------------
-static ConVar gh_show_skybox( "gh_show_skybox", "0", FCVAR_CHEAT,
+static ConVar gh_show_skybox( "gh_show_skybox", "0", FCVAR_ARCHIVE | FCVAR_CHEAT,
 	"Draw the map's skybox tool faces (tools/toolsskybox, tools/toolsskybox2d) textured like Hammer's 3D view, "
 	"hidden behind walls like the world. Requires sv_cheats 1." );
 

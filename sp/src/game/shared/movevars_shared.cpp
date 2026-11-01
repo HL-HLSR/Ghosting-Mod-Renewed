@@ -51,7 +51,7 @@ ConVar	sv_specspeed	( "sv_specspeed", "3", FCVAR_ARCHIVE | FCVAR_NOTIFY | FCVAR_
 // writing sv_specspeed directly: that one is FCVAR_NOTIFY (every notch would
 // print a change announcement) and FCVAR_ARCHIVE (the wheel position would get
 // baked into the user's config). This one is deliberately neither.
-ConVar	gh_spectate_speed( "gh_spectate_speed", "1.0", FCVAR_REPLICATED,
+ConVar	gh_spectate_speed( "gh_spectate_speed", "1.0", FCVAR_ARCHIVE | FCVAR_REPLICATED,
 	"Speed multiplier for the gh_spectate free camera. Mouse wheel adjusts it while spectating.",
 	true, 0.05f, true, 20.0f );
 ConVar	sv_specnoclip	( "sv_specnoclip", "1", FCVAR_ARCHIVE | FCVAR_NOTIFY | FCVAR_REPLICATED);
