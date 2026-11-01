@@ -205,11 +205,15 @@ void CNPC_VehicleDriver::OnRestore( void )
 //-----------------------------------------------------------------------------
 void CNPC_VehicleDriver::UpdateOnRemove( void )
 {
-	// Leave our vehicle
-	if ( m_pVehicleInterface )
+	// Leave our vehicle, but only while it still exists: m_pVehicleInterface is a raw pointer into
+	// it, and a map can Kill the vehicle a frame before its driver (d1_canals_01a: apc_2 and
+	// apc_2_driver). A level shutdown in between (a quick load) removed this driver with the
+	// pointer into freed memory and crashed.
+	if ( m_pVehicleInterface && m_hVehicleEntity )
 	{
 		m_pVehicleInterface->NPC_SetDriver( NULL );
 	}
+	m_pVehicleInterface = NULL;
 
 	BaseClass::UpdateOnRemove();
 }
