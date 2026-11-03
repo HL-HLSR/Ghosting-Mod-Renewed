@@ -1142,7 +1142,23 @@ void CPlayerPickupController::Use( CBaseEntity *pActivator, CBaseEntity *pCaller
 		// +ATTACK will throw phys objects
 		if ( m_pPlayer->m_nButtons & IN_ATTACK )
 		{
+			// A held object can lose its physics body and still exist until the end of the frame: a manhack
+			// breaks the held box, and UTIL_Remove destroys the body at once. Nothing to throw, just let go.
+			if ( !pPhys )
+			{
+				Shutdown();
+				return;
+			}
+
+			EHANDLE hAttached = pAttached;
 			Shutdown( true );
+
+			// The drop callbacks can break it too, so read the body again. The mass stays read after
+			// Shutdown: the detach restores the real mass, and the throw force depends on it.
+			pPhys = hAttached ? hAttached->VPhysicsGetObject() : NULL;
+			if ( !pPhys )
+				return;
+
 			Vector vecLaunch;
 			m_pPlayer->EyeVectors( &vecLaunch );
 			// JAY: Scale this with mass because some small objects really go flying
