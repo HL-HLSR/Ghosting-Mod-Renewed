@@ -8,6 +8,7 @@
 #include "c_smoke_trail.h"
 #include "smoke_fog_overlay.h"
 #include "engine/IEngineTrace.h"
+#include "gh_smoke_grid.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -127,6 +128,9 @@ private:
 
 	// Start filling the smoke volume
 	void FillVolume();
+
+	// Sizes the grid and starts the effect, as soon as the bounds are usable.
+	void StartWhenBoundsAreValid();
 
 private:
 // State variables from server.
@@ -254,6 +258,8 @@ C_FuncSmokeVolume::C_FuncSmokeVolume()
 	m_vLastAngles.Init();
 
 	m_pSmokeParticleInfos = NULL;
+	m_xCount = m_yCount = m_zCount = 0;
+	m_bStarted = false;
 	m_SpacingRadius = 0.0f;
 	m_ParticleRadius = 0.0f;
 	m_MinColor.Init( 1.0, 1.0, 1.0 );
@@ -293,17 +299,59 @@ void C_FuncSmokeVolume::OnDataChanged( DataUpdateType_t updateType )
 	
 	if( updateType == DATA_UPDATE_CREATED )
 	{
-		Vector size = WorldAlignMaxs() - WorldAlignMins();
-		m_xCount = 0.5f + ( size.x / ( m_SpacingRadius * 2.0f ) );
-		m_yCount = 0.5f + ( size.y / ( m_SpacingRadius * 2.0f ) );
-		m_zCount = 0.5f + ( size.z / ( m_SpacingRadius * 2.0f ) );
 		m_CurrentDensity = m_Density;
+	}
 
-		delete [] m_pSmokeParticleInfos;
-		m_pSmokeParticleInfos = new SmokeParticleInfo[m_xCount * m_yCount * m_zCount];
-		Start( ParticleMgr(), NULL );
+	if( !m_bStarted )
+	{
+		StartWhenBoundsAreValid();
 	}
 	BaseClass::OnDataChanged( updateType );
+}
+
+void C_FuncSmokeVolume::StartWhenBoundsAreValid()
+{
+	const float spacing = m_SpacingRadius * 2.0f;
+	Vector size = WorldAlignMaxs() - WorldAlignMins();
+	int x, y, z;
+	if( !GhSmokeGrid_Compute( size.x, size.y, size.z, spacing, x, y, z ) )
+	{
+		// A player's load on d1_eli_01 created this entity with its mins set and its maxs still 0, which is
+		// how the grid became -7 x -12 x 3. The brush model knows the real bounds.
+		const model_t *pModel = GetModel();
+		if( !pModel )
+			return;
+
+		Vector vecMins, vecMaxs;
+		modelinfo->GetModelBounds( pModel, vecMins, vecMaxs );
+		size = vecMaxs - vecMins;
+		if( !GhSmokeGrid_Compute( size.x, size.y, size.z, spacing, x, y, z ) )
+		{
+			// Try again on the next network update; until then there is no effect and no Update.
+			DevMsg( "func_smokevolume %d: bounds not usable yet\n", entindex() );
+			return;
+		}
+
+		DevMsg( "func_smokevolume %d: bad networked bounds, using the model's\n", entindex() );
+		CollisionProp()->SetCollisionBounds( vecMins, vecMaxs );
+	}
+
+	m_xCount = x;
+	m_yCount = y;
+	m_zCount = z;
+
+	const int nTotal = m_xCount * m_yCount * m_zCount;
+	delete [] m_pSmokeParticleInfos;
+	m_pSmokeParticleInfos = new SmokeParticleInfo[nTotal];
+
+	// new[] leaves these unset, and FillVolume does not fill solid cells.
+	memset( m_pSmokeParticleInfos, 0, nTotal * sizeof( SmokeParticleInfo ) );
+	for( int i=0; i < nTotal; i++ )
+	{
+		m_pSmokeParticleInfos[i].m_TradeIndex = -1;
+	}
+
+	Start( ParticleMgr(), NULL );
 }
 
 void C_FuncSmokeVolume::Start( CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs )
@@ -437,6 +485,12 @@ void C_FuncSmokeVolume::Update( float fTimeDelta )
 		}
 		else
 		{
+			if( pInfo->m_TradeIndex < 0 || pInfo->m_TradeIndex >= nTotal )
+			{
+				pInfo->m_TradeIndex = -1;
+				continue;
+			}
+
 			SmokeParticleInfo *pOther = &m_pSmokeParticleInfos[pInfo->m_TradeIndex];
 			assert(pOther->m_TradeIndex == i);
 			
