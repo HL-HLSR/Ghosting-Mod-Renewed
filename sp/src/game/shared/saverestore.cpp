@@ -2465,6 +2465,15 @@ void CEntitySaveRestoreBlockHandler::Save( ISave *pSave )
 		pEntInfo->size = 0;
 
 		CBaseEntity *pEnt = pEntInfo->hEnt;
+#if !defined( CLIENT_DLL )
+		// Waiting for deletion: its UpdateOnRemove has run and it dies next frame, so it is not part of the saved
+		// world. Saved, it would come back half dead with EFL_KILLME and could never be removed.
+		if ( pEnt && pEnt->IsMarkedForDeletion() )
+		{
+			DevMsg( "Save: %s waits for deletion, not saved\n", pEnt->GetClassname() );
+			continue;
+		}
+#endif
 		if ( pEnt && !( pEnt->ObjectCaps() & FCAP_DONT_SAVE ) )
 		{
 			MDLCACHE_CRITICAL_SECTION();
@@ -2771,7 +2780,17 @@ bool CEntitySaveRestoreBlockHandler::SaveInitEntities( CSaveRestoreData *pSaveDa
 	int number_of_entities;
 
 #if !defined( CLIENT_DLL )
-	number_of_entities = gEntList.NumberOfEntities();
+	// Sized by the list the loop below fills it from: the table must hold every entity even if the counter is off.
+	number_of_entities = 0;
+	for ( CBaseEntity *pCount = gEntList.NextEnt( NULL ); pCount != NULL; pCount = gEntList.NextEnt( pCount ) )
+	{
+		number_of_entities++;
+	}
+
+	if ( number_of_entities != gEntList.NumberOfEntities() )
+	{
+		Warning( "Save: the entity list holds %d entities, the counter says %d\n", number_of_entities, gEntList.NumberOfEntities() );
+	}
 #else
 	number_of_entities = ClientEntityList().NumberOfEntities( true );
 #endif

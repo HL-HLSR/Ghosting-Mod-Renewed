@@ -367,6 +367,17 @@ void CGlobalEntityList::Clear( void )
 		if ( ent )
 		{
 			MDLCACHE_CRITICAL_SECTION();
+
+			// A save made while an entity waited for deletion brings it back with EFL_KILLME and on no delete list.
+			// UTIL_Remove skips it, so it would outlive this Clear with m_iNumEnts reset below: the save table then
+			// overflows and its classname dangles once the string pool is freed (player crash server+0x29414A).
+			CBaseEntity *pBaseEnt = ent->GetBaseEntity();
+			if ( pBaseEnt && pBaseEnt->IsMarkedForDeletion() && !g_DeleteList.HasElement( ent ) )
+			{
+				DevMsg( "Level shutdown: %s came from a save with its deletion pending, removing it\n", pBaseEnt->GetClassname() );
+				pBaseEnt->RemoveEFlags( EFL_KILLME );
+			}
+
 			// Force UpdateOnRemove to be called
 			UTIL_Remove( ent );
 		}
