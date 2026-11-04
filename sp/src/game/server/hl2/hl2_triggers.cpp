@@ -222,6 +222,24 @@ Vector CTriggerWeaponDissolve::GetConduitPoint( CBaseEntity *pTarget )
 //-----------------------------------------------------------------------------
 void CTriggerWeaponDissolve::DissolveThink( void )
 {
+	// A listed entity can be gone by now (a weapon taken as a duplicate or removed by the map); a player's run
+	// crashed in GetConduitPoint on such a NULL handle (d3_citadel_03).
+	for ( int i = m_pWeapons.Count() - 1; i >= 0; i-- )
+	{
+		if ( m_pWeapons[i].Get() == NULL )
+		{
+			m_pWeapons.Remove( i );
+		}
+	}
+
+	for ( int i = m_pConduitPoints.Count() - 1; i >= 0; i-- )
+	{
+		if ( m_pConduitPoints[i].Get() == NULL )
+		{
+			m_pConduitPoints.Remove( i );
+		}
+	}
+
 	int	numWeapons = m_pWeapons.Count();
 
 	// Dissolve all the items within the volume
