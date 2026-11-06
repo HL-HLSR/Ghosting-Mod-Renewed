@@ -41,9 +41,12 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #define GH_CRASHDLG_ID_LINKLABEL	1009		// "Discord:"
 #define GH_CRASHDLG_ID_TXT		1010
 #define GH_CRASHDLG_ID_DMP		1011
+#define GH_CRASHDLG_ID_ZIP		1012		// the archive of both (CrashHandler.cpp, CreateCrashZip)
+#define GH_CRASHDLG_ID_ZIPLABEL	1013
 
 #define GH_CRASHDLG_TITLE		"Ghosting Mod Renewed"
 #define GH_CRASHDLG_HEADING		"Oops! Ghosting Mod Renewed just crashed!"
+#define GH_CRASHDLG_MSG_ZIP		"A crash archive was saved: the crash log and a memory dump of the game in one .zip. Please send the .zip file to us on Discord - drag it from the folder into the chat."
 #define GH_CRASHDLG_MSG_TXT		"A crash log was saved. Please send the .txt file to us on Discord - drag it from the folder into the chat."
 #define GH_CRASHDLG_MSG_DMP		"The crash log could not be written. A minidump was saved - please send it to us on Discord."
 #define GH_CRASHDLG_MSG_NONE	"No crash files could be written."
@@ -69,20 +72,22 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 //        <headline, up to two lines>
 //        <message, up to three lines>
 //        Discord:    https://discord.com/invite/8Np6brWBuz   (1008: a link)
+//        Archive:    [1012 .zip path, read-only, wrapped      ]
+//                    [  over two lines                        ]
 //        Crash log:  [1010 .txt path, read-only, wrapped      ]
 //                    [  over two lines                        ]
 //        Minidump:   [1011 .dmp path, read-only, wrapped      ]
 //                    [  over two lines                        ]
 //                                         [Open folder] [Close]
 //
-// Tab order is template order: the two edits, Open folder, Close (the link is
+// Tab order is template order: the three edits, Open folder, Close (the link is
 // not a tab stop: the mouse opens it, the keys stay as they were). The edits
 // are multi-line so a long path wraps and its file name stays in view (C12);
 // a path longer than two lines scrolls with the caret (ES_AUTOVSCROLL, no
 // scroll bar).
 //---------------------------------------------------------------
 #define GH_CRASHDLG_CX			380
-#define GH_CRASHDLG_CY			155
+#define GH_CRASHDLG_CY			179
 
 #define GH_CRASHDLG_BUTTON		0x0080
 #define GH_CRASHDLG_EDIT		0x0081
@@ -105,14 +110,17 @@ static const GhCrashDialogItem s_aItems[] =
 	{ SS_LEFT | SS_NOPREFIX, 40, 40, 333, 25, GH_CRASHDLG_ID_MESSAGE, GH_CRASHDLG_STATIC, L"" },
 	{ SS_LEFT | SS_NOPREFIX, 40, 68, 40, 8, GH_CRASHDLG_ID_LINKLABEL, GH_CRASHDLG_STATIC, L"Discord:" },
 	{ SS_LEFT | SS_NOPREFIX | SS_NOTIFY, 82, 68, 291, 9, GH_CRASHDLG_ID_LINK, GH_CRASHDLG_STATIC, GH_CRASH_DISCORD_URL_W },
-	{ SS_LEFT | SS_NOPREFIX, 40, 84, 40, 8, GH_CRASHDLG_ID_TXTLABEL, GH_CRASHDLG_STATIC, L"Crash log:" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 84, 40, 8, GH_CRASHDLG_ID_ZIPLABEL, GH_CRASHDLG_STATIC, L"Archive:" },
 	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 82, 291, 20,
-		GH_CRASHDLG_ID_TXT, GH_CRASHDLG_EDIT, L"" },
-	{ SS_LEFT | SS_NOPREFIX, 40, 108, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
+		GH_CRASHDLG_ID_ZIP, GH_CRASHDLG_EDIT, L"" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 108, 40, 8, GH_CRASHDLG_ID_TXTLABEL, GH_CRASHDLG_STATIC, L"Crash log:" },
 	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 106, 291, 20,
+		GH_CRASHDLG_ID_TXT, GH_CRASHDLG_EDIT, L"" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 132, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
+	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 130, 291, 20,
 		GH_CRASHDLG_ID_DMP, GH_CRASHDLG_EDIT, L"" },
-	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 134, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
-	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 134, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
+	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 158, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
+	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 158, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
 };
 
 // DLGTEMPLATE and the DLGITEMTEMPLATEs after it; DWORD elements, so DWORD-aligned.
@@ -202,12 +210,13 @@ struct GhCrashDialogState
 	wchar_t wszHeadline[512];
 	wchar_t wszTxt[GH_CRASHDLG_PATH_CHARS];
 	wchar_t wszDmp[GH_CRASHDLG_PATH_CHARS];
+	wchar_t wszZip[GH_CRASHDLG_PATH_CHARS];
 	wchar_t wszCommand[MAX_PATH + GH_CRASHDLG_PATH_CHARS + 64];
 	wchar_t wszProgram[MAX_PATH + 16];
-	const wchar_t* pwszOpen;		// the file Open folder selects: the .txt, else the .dmp, each only
-									// when explorer can select it (GhCrash_CanSelectW), else NULL
+	const wchar_t* pwszOpen;		// the file Open folder selects: the .zip, else the .txt, else the .dmp,
+									// each only when explorer can select it (GhCrash_CanSelectW), else NULL
 	const wchar_t* pwszMessage;
-	WNDPROC apfnEdit[2];			// the edits' own procedures (1010, 1011)
+	WNDPROC apfnEdit[3];			// the edits' own procedures (1010, 1011, 1012)
 	HFONT hLinkFont;				// the dialog font underlined, for 1008; deleted in WM_DESTROY
 	int nShowTicks;					// GH_CRASHDLG_TIMER ticks so far
 	bool bEnded;					// closed by Close, Esc or the title-bar X
@@ -236,7 +245,8 @@ static LRESULT CALLBACK GhCrashDialog_EditProc(HWND hEdit, UINT msg, WPARAM wPar
 		SendMessageW(hEdit, EM_SETSEL, 0, -1);
 		return 0;
 	}
-	const WNDPROC pfnEdit = s_Dlg.apfnEdit[GetDlgCtrlID(hEdit) == GH_CRASHDLG_ID_DMP ? 1 : 0];
+	const int id = GetDlgCtrlID(hEdit);
+	const WNDPROC pfnEdit = s_Dlg.apfnEdit[id == GH_CRASHDLG_ID_ZIP ? 2 : (id == GH_CRASHDLG_ID_DMP ? 1 : 0)];
 	if (!pfnEdit)
 		return DefWindowProcW(hEdit, msg, wParam, lParam);
 	const LRESULT result = CallWindowProcW(pfnEdit, hEdit, msg, wParam, lParam);
@@ -310,9 +320,11 @@ static void GhCrashDialog_Init(HWND hDlg)
 	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_MESSAGE, s_Dlg.pwszMessage);
 	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_TXT, s_Dlg.wszTxt[0] ? s_Dlg.wszTxt : GH_CRASHDLG_WIDE(GH_CRASHDLG_NOT_WRITTEN));
 	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_DMP, s_Dlg.wszDmp[0] ? s_Dlg.wszDmp : GH_CRASHDLG_WIDE(GH_CRASHDLG_NOT_WRITTEN));
+	SetDlgItemTextW(hDlg, GH_CRASHDLG_ID_ZIP, s_Dlg.wszZip[0] ? s_Dlg.wszZip : GH_CRASHDLG_WIDE(GH_CRASHDLG_NOT_WRITTEN));
 	EnableWindow(GetDlgItem(hDlg, GH_CRASHDLG_ID_OPEN), s_Dlg.pwszOpen ? TRUE : FALSE);
 	GhCrashDialog_Subclass(hDlg, GH_CRASHDLG_ID_TXT, 0);
 	GhCrashDialog_Subclass(hDlg, GH_CRASHDLG_ID_DMP, 1);
+	GhCrashDialog_Subclass(hDlg, GH_CRASHDLG_ID_ZIP, 2);
 	// Enter and the first focus are Close's: nothing starts without a deliberate click.
 	SendMessageW(hDlg, DM_SETDEFID, IDCANCEL, 0);
 	SetFocus(GetDlgItem(hDlg, IDCANCEL));
@@ -355,7 +367,7 @@ static void GhCrashDialog_Start()
 	}
 }
 
-// Ruling R8: "<windows dir>\explorer.exe" /select,"<path>" with the .txt (else the .dmp) selected; the
+// Ruling R8: "<windows dir>\explorer.exe" /select,"<path>" with the .zip (else the .txt, else the .dmp) selected; the
 // command and its quoting are GhCrash_BuildSelectCommand's, which refuses a relative path, a '"' or a
 // trailing '\'.
 static void GhCrashDialog_OpenFolder()
@@ -469,21 +481,26 @@ static void GhCrashDialog_Add(int& used, const char* s)
 	s_szFallback[used] = 0;
 }
 
-void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* dmpPath)
+void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* dmpPath, const char* zipPath)
 {
 	memset(&s_Dlg, 0, sizeof(s_Dlg));
 	GhCrashDialog_Widen(headline, s_Dlg.wszHeadline, (int)ARRAYSIZE(s_Dlg.wszHeadline));
 	GhCrashDialog_Widen(txtPath, s_Dlg.wszTxt, (int)ARRAYSIZE(s_Dlg.wszTxt));
 	GhCrashDialog_Widen(dmpPath, s_Dlg.wszDmp, (int)ARRAYSIZE(s_Dlg.wszDmp));
+	GhCrashDialog_Widen(zipPath, s_Dlg.wszZip, (int)ARRAYSIZE(s_Dlg.wszZip));
 	const bool bTxt = s_Dlg.wszTxt[0] != 0;
 	const bool bDmp = s_Dlg.wszDmp[0] != 0;
-	// Open folder selects the .txt, else the .dmp - only a path explorer can select (GhCrash_CanSelectW,
-	// the rule GhCrash_BuildSelectCommand applies): the dump's fallback name is relative when even the
-	// working directory was not known (C22 M6). Neither: the button is off.
-	s_Dlg.pwszOpen = GhCrash_CanSelectW(s_Dlg.wszTxt) ? s_Dlg.wszTxt
-		: (GhCrash_CanSelectW(s_Dlg.wszDmp) ? s_Dlg.wszDmp : NULL);
-	s_Dlg.pwszMessage = bTxt ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_TXT)
-		: (bDmp ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_DMP) : GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_NONE));
+	const bool bZip = s_Dlg.wszZip[0] != 0;
+	// Open folder selects the .zip, else the .txt, else the .dmp - only a path explorer can select
+	// (GhCrash_CanSelectW, the rule GhCrash_BuildSelectCommand applies): the dump's fallback name is
+	// relative when even the working directory was not known (C22 M6). None: the button is off.
+	s_Dlg.pwszOpen = GhCrash_CanSelectW(s_Dlg.wszZip) ? s_Dlg.wszZip
+		: (GhCrash_CanSelectW(s_Dlg.wszTxt) ? s_Dlg.wszTxt
+		: (GhCrash_CanSelectW(s_Dlg.wszDmp) ? s_Dlg.wszDmp : NULL));
+	const char* pszMessage = bZip ? GH_CRASHDLG_MSG_ZIP
+		: (bTxt ? GH_CRASHDLG_MSG_TXT : (bDmp ? GH_CRASHDLG_MSG_DMP : GH_CRASHDLG_MSG_NONE));
+	s_Dlg.pwszMessage = bZip ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_ZIP) : (bTxt ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_TXT)
+		: (bDmp ? GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_DMP) : GH_CRASHDLG_WIDE(GH_CRASHDLG_MSG_NONE)));
 
 	// A WM_QUIT already waiting on this thread (a crash while the game quits) would end the modal
 	// loop at once (C12); the process is going away, so it is not posted again.
@@ -509,9 +526,11 @@ void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* d
 	GhCrashDialog_Add(used, GH_CRASHDLG_HEADING "\n\n");
 	GhCrashDialog_Add(used, headline);
 	GhCrashDialog_Add(used, "\n\n");
-	GhCrashDialog_Add(used, bTxt ? GH_CRASHDLG_MSG_TXT : (bDmp ? GH_CRASHDLG_MSG_DMP : GH_CRASHDLG_MSG_NONE));
+	GhCrashDialog_Add(used, pszMessage);
 	GhCrashDialog_Add(used, "\nDiscord: " GH_CRASH_DISCORD_URL);
-	GhCrashDialog_Add(used, "\n\nCrash log: ");
+	GhCrashDialog_Add(used, "\n\nArchive: ");
+	GhCrashDialog_Add(used, bZip ? zipPath : GH_CRASHDLG_NOT_WRITTEN);
+	GhCrashDialog_Add(used, "\nCrash log: ");
 	GhCrashDialog_Add(used, bTxt ? txtPath : GH_CRASHDLG_NOT_WRITTEN);
 	GhCrashDialog_Add(used, "\nMinidump: ");
 	GhCrashDialog_Add(used, bDmp ? dmpPath : GH_CRASHDLG_NOT_WRITTEN);
