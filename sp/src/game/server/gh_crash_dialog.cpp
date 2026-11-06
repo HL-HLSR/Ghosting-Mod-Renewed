@@ -46,7 +46,9 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 #define GH_CRASHDLG_TITLE		"Ghosting Mod Renewed"
 #define GH_CRASHDLG_HEADING		"Oops! Ghosting Mod Renewed just crashed!"
-#define GH_CRASHDLG_MSG_ZIP		"A crash archive was saved: the crash log and a memory dump of the game in one .zip. Please send the .zip file to us on Discord - drag it from the folder into the chat."
+// The second paragraph says what a memory dump can hold, so a player knows what the .zip shares (owner, 2026-11-06).
+// One literal: GH_CRASHDLG_WIDE widens only the first of several (VS2013 C2308 on wide + narrow).
+#define GH_CRASHDLG_MSG_ZIP		"A crash archive was saved: the crash log and a memory dump of the game in one .zip. Please send the .zip file to us on Discord - drag it from the folder into the chat.\r\nThe memory dump is a copy of parts of the game's memory at the crash: it can show your Windows user name, your player name and recent chat lines."
 #define GH_CRASHDLG_MSG_TXT		"A crash log was saved. Please send the .txt file to us on Discord - drag it from the folder into the chat."
 #define GH_CRASHDLG_MSG_DMP		"The crash log could not be written. A minidump was saved - please send it to us on Discord."
 #define GH_CRASHDLG_MSG_NONE	"No crash files could be written."
@@ -70,7 +72,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 //
 //   [!]  Oops! Ghosting Mod Renewed just crashed!
 //        <headline, up to two lines>
-//        <message, up to three lines>
+//        <message, up to five lines (the .zip one takes four at 96 DPI)>
 //        Discord:    https://discord.com/invite/8Np6brWBuz   (1008: a link)
 //        Archive:    [1012 .zip path, read-only, wrapped      ]
 //                    [  over two lines                        ]
@@ -87,7 +89,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 // scroll bar).
 //---------------------------------------------------------------
 #define GH_CRASHDLG_CX			380
-#define GH_CRASHDLG_CY			179
+#define GH_CRASHDLG_CY			195
 
 #define GH_CRASHDLG_BUTTON		0x0080
 #define GH_CRASHDLG_EDIT		0x0081
@@ -107,20 +109,20 @@ static const GhCrashDialogItem s_aItems[] =
 	{ SS_ICON, 7, 7, 21, 20, GH_CRASHDLG_ID_ICON, GH_CRASHDLG_STATIC, L"" },
 	{ SS_LEFT | SS_NOPREFIX, 40, 7, 333, 9, GH_CRASHDLG_ID_HEADING, GH_CRASHDLG_STATIC, GH_CRASHDLG_WIDE(GH_CRASHDLG_HEADING) },
 	{ SS_LEFT | SS_NOPREFIX, 40, 20, 333, 17, GH_CRASHDLG_ID_HEADLINE, GH_CRASHDLG_STATIC, L"" },
-	{ SS_LEFT | SS_NOPREFIX, 40, 40, 333, 25, GH_CRASHDLG_ID_MESSAGE, GH_CRASHDLG_STATIC, L"" },
-	{ SS_LEFT | SS_NOPREFIX, 40, 68, 40, 8, GH_CRASHDLG_ID_LINKLABEL, GH_CRASHDLG_STATIC, L"Discord:" },
-	{ SS_LEFT | SS_NOPREFIX | SS_NOTIFY, 82, 68, 291, 9, GH_CRASHDLG_ID_LINK, GH_CRASHDLG_STATIC, GH_CRASH_DISCORD_URL_W },
-	{ SS_LEFT | SS_NOPREFIX, 40, 84, 40, 8, GH_CRASHDLG_ID_ZIPLABEL, GH_CRASHDLG_STATIC, L"Archive:" },
-	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 82, 291, 20,
+	{ SS_LEFT | SS_NOPREFIX, 40, 40, 333, 41, GH_CRASHDLG_ID_MESSAGE, GH_CRASHDLG_STATIC, L"" },
+	{ SS_LEFT | SS_NOPREFIX, 40, 84, 40, 8, GH_CRASHDLG_ID_LINKLABEL, GH_CRASHDLG_STATIC, L"Discord:" },
+	{ SS_LEFT | SS_NOPREFIX | SS_NOTIFY, 82, 84, 291, 9, GH_CRASHDLG_ID_LINK, GH_CRASHDLG_STATIC, GH_CRASH_DISCORD_URL_W },
+	{ SS_LEFT | SS_NOPREFIX, 40, 100, 40, 8, GH_CRASHDLG_ID_ZIPLABEL, GH_CRASHDLG_STATIC, L"Archive:" },
+	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 98, 291, 20,
 		GH_CRASHDLG_ID_ZIP, GH_CRASHDLG_EDIT, L"" },
-	{ SS_LEFT | SS_NOPREFIX, 40, 108, 40, 8, GH_CRASHDLG_ID_TXTLABEL, GH_CRASHDLG_STATIC, L"Crash log:" },
-	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 106, 291, 20,
+	{ SS_LEFT | SS_NOPREFIX, 40, 124, 40, 8, GH_CRASHDLG_ID_TXTLABEL, GH_CRASHDLG_STATIC, L"Crash log:" },
+	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 122, 291, 20,
 		GH_CRASHDLG_ID_TXT, GH_CRASHDLG_EDIT, L"" },
-	{ SS_LEFT | SS_NOPREFIX, 40, 132, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
-	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 130, 291, 20,
+	{ SS_LEFT | SS_NOPREFIX, 40, 148, 40, 8, GH_CRASHDLG_ID_DMPLABEL, GH_CRASHDLG_STATIC, L"Minidump:" },
+	{ ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_BORDER | WS_TABSTOP | WS_GROUP, 82, 146, 291, 20,
 		GH_CRASHDLG_ID_DMP, GH_CRASHDLG_EDIT, L"" },
-	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 158, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
-	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 158, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
+	{ BS_PUSHBUTTON | WS_TABSTOP | WS_GROUP, 259, 174, 60, 14, GH_CRASHDLG_ID_OPEN, GH_CRASHDLG_BUTTON, L"Open folder" },
+	{ BS_DEFPUSHBUTTON | WS_TABSTOP, 323, 174, 50, 14, IDCANCEL, GH_CRASHDLG_BUTTON, L"Close" },
 };
 
 // DLGTEMPLATE and the DLGITEMTEMPLATEs after it; DWORD elements, so DWORD-aligned.
