@@ -533,10 +533,23 @@ void CViewRender::OnRenderStart()
 	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
 	if ( player )
 	{
-		default_fov.SetValue( player->m_iDefaultFOV );
+		// -truehl1: default_fov is the player's own setting (HL1's), which the server
+		// takes as m_iDefaultFOV (hl2_clientmode.cpp); copying the server's value back
+		// would undo a change before the server has it. The zoom sensitivity below
+		// compares with the server's value, so a change is not taken for a zoom for the
+		// frame it takes to reach the server.
+		int iDefaultFOV;
+		if ( TrueHL1_Active() )
+		{
+			iDefaultFOV = player->m_iDefaultFOV;
+		}
+		else
+		{
+			default_fov.SetValue( player->m_iDefaultFOV );
+			iDefaultFOV = default_fov.GetInt();
+		}
 
 		//Update our FOV, including any zooms going on
-		int iDefaultFOV = default_fov.GetInt();
 		int	localFOV	= player->GetFOV();
 		int min_fov		= player->GetMinFOV();
 

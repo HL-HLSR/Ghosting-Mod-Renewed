@@ -28,6 +28,7 @@
 	#include "tactical_mission.h"
 	#include "gamestats.h"
 	#include "gh_load_profile.h"
+	#include "truehl1/truehl1.h"	// -truehl1: HL1's default_fov is the player's base FOV
 
 #endif
 
@@ -864,12 +865,27 @@ void CGameRules::ClientSettingsChanged( CBasePlayer *pPlayer )
 		pPlayer->SetPlayerName( pszName );
 	}
 
+	if ( TrueHL1_Active() )
+	{
+		// -truehl1: the player's base FOV is HL1's default_fov (client, hl2_clientmode.cpp:
+		// FCVAR_USERINFO, default 90), within its limits; fov_desired is not used. An empty
+		// value (not sent yet) keeps the FOV the player has.
+		const char *pszDefaultFov = engine->GetClientConVarValue( pPlayer->entindex(), "default_fov" );
+		if ( pszDefaultFov && pszDefaultFov[0] )
+		{
+			int iFov = clamp( atoi( pszDefaultFov ), TrueHL1::kMinFOV, TrueHL1::kMaxFOV );
+			pPlayer->SetDefaultFOV( iFov );
+		}
+	}
+	else
+	{
 	const char *pszFov = engine->GetClientConVarValue( pPlayer->entindex(), "fov_desired" );
 	if ( pszFov )
 	{
 		int iFov = atoi(pszFov);
 		iFov = clamp( iFov, 75, 179.99 );
 		pPlayer->SetDefaultFOV( iFov );
+	}
 	}
 
 	// NVNT see if this user is still or has began using a haptic device
