@@ -44,6 +44,8 @@ extern ConVar cam_idealyaw;
 // For showing/hiding the scoreboard
 #include <game/client/iviewport.h>
 
+#include "truehl1/truehl1.h"	// -truehl1: HL1 input speeds, +ducktap, cl_autojump
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -144,6 +146,34 @@ static  kbutton_t   in_grenade1;
 static  kbutton_t   in_grenade2;
 static	kbutton_t	in_attack3;
 kbutton_t	in_ducktoggle;
+static	kbutton_t	in_ducktap;		// -truehl1: OpenAG +ducktap; without the flag it is +duck
+
+//-----------------------------------------------------------------------------
+// -truehl1 (HL1 / GoldSrc movement)
+//
+// HL1 input speeds: cl_forwardspeed / cl_backspeed / cl_sidespeed 400, cl_upspeed 320 and
+// +speed = walk x cl_movespeedkey 0.3 (HL1 SDK cl_dll/input.cpp, CL_CreateMove). They are
+// the fixed TrueHL1::k* values: with the flag the Source cl_*speed cvars are not used.
+//-----------------------------------------------------------------------------
+static float TH1_SideSpeed()	{ return TrueHL1_Active() ? TrueHL1::kSideSpeed : cl_sidespeed.GetFloat(); }
+static float TH1_UpSpeed()		{ return TrueHL1_Active() ? TrueHL1::kUpSpeed : cl_upspeed.GetFloat(); }
+static float TH1_ForwardSpeed()	{ return TrueHL1_Active() ? TrueHL1::kForwardSpeed : cl_forwardspeed.GetFloat(); }
+static float TH1_BackSpeed()	{ return TrueHL1_Active() ? TrueHL1::kBackSpeed : cl_backspeed.GetFloat(); }
+
+//-----------------------------------------------------------------------------
+// -truehl1: OpenAG's cl_autojump and +ducktap (YaLTeR/OpenAG cl_dll/input.cpp). HL1's jump
+// needs the button released between jumps; autojump releases it in the air so a held jump
+// fires on the first tick on the ground. +ducktap holds duck and releases it in the air and
+// on the tick after it was down on the ground: every ground contact is a ducktap.
+// The client only reports the intent: IN_TH1_AUTOJUMP while cl_autojump is on, IN_TH1_DUCKTAP
+// while +ducktap is held (truehl1.h). OpenAG's rules then run in RunCommand on the exact
+// start-of-tick state (TrueHL1_ApplyInputRules, shared/truehl1/truehl1_movement.cpp): built
+// here from the last snapshot, a command of a frame that runs several ticks would see the
+// player a tick late.
+// Without -truehl1 neither bit is sent, +ducktap is plain +duck and cl_autojump does nothing.
+//-----------------------------------------------------------------------------
+ConVar cl_autojump( "cl_autojump", "1", FCVAR_ARCHIVE,
+	"-truehl1: with +jump held, release it in the air so the jump fires on the first tick on the ground (OpenAG). No effect without -truehl1." );
 
 /*
 ===========
@@ -490,6 +520,8 @@ void IN_Grenade2Down( const CCommand &args ) { KeyDown( &in_grenade2, args[1] );
 void IN_XboxStub( const CCommand &args ) { /*do nothing*/ }
 void IN_Attack3Down( const CCommand &args ) { KeyDown(&in_attack3, args[1] );}
 void IN_Attack3Up( const CCommand &args ) { KeyUp(&in_attack3, args[1] );}
+void IN_DucktapDown( const CCommand &args ) { KeyDown(&in_ducktap, args[1] );}
+void IN_DucktapUp( const CCommand &args ) { KeyUp(&in_ducktap, args[1] );}
 
 void IN_DuckToggle( const CCommand &args ) 
 { 
@@ -818,7 +850,7 @@ void CInput::ComputeSideMove( CUserCmd *cmd )
 			+ -ideal_cos*KeyState(&in_moveleft)
 			+ -ideal_sin*KeyState(&in_forward);
 
-		cmd->sidemove += cl_sidespeed.GetFloat() * movement;
+		cmd->sidemove += TH1_SideSpeed() * movement;
 
 		return;
 	}
@@ -826,13 +858,13 @@ void CInput::ComputeSideMove( CUserCmd *cmd )
 	// If strafing, check left and right keys and act like moveleft and moveright keys
 	if ( in_strafe.state & 1 )
 	{
-		cmd->sidemove += cl_sidespeed.GetFloat() * KeyState (&in_right);
-		cmd->sidemove -= cl_sidespeed.GetFloat() * KeyState (&in_left);
+		cmd->sidemove += TH1_SideSpeed() * KeyState (&in_right);
+		cmd->sidemove -= TH1_SideSpeed() * KeyState (&in_left);
 	}
 
 	// Otherwise, check strafe keys
-	cmd->sidemove += cl_sidespeed.GetFloat() * KeyState (&in_moveright);
-	cmd->sidemove -= cl_sidespeed.GetFloat() * KeyState (&in_moveleft);
+	cmd->sidemove += TH1_SideSpeed() * KeyState (&in_moveright);
+	cmd->sidemove -= TH1_SideSpeed() * KeyState (&in_moveleft);
 }
 
 /*
@@ -843,8 +875,8 @@ ComputeUpwardMove
 */
 void CInput::ComputeUpwardMove( CUserCmd *cmd )
 {
-	cmd->upmove += cl_upspeed.GetFloat() * KeyState (&in_up);
-	cmd->upmove -= cl_upspeed.GetFloat() * KeyState (&in_down);
+	cmd->upmove += TH1_UpSpeed() * KeyState (&in_up);
+	cmd->upmove -= TH1_UpSpeed() * KeyState (&in_down);
 }
 
 /*
@@ -864,7 +896,7 @@ void CInput::ComputeForwardMove( CUserCmd *cmd )
 			|| KeyState(&in_back)
 			|| KeyState(&in_moveleft);
 
-		cmd->forwardmove += cl_forwardspeed.GetFloat() * movement;
+		cmd->forwardmove += TH1_ForwardSpeed() * movement;
 
 		return;
 	}
@@ -881,15 +913,15 @@ void CInput::ComputeForwardMove( CUserCmd *cmd )
 			+ -ideal_cos*KeyState(&in_back)
 			+ -ideal_sin*KeyState(&in_moveleft);
 
-		cmd->forwardmove += cl_forwardspeed.GetFloat() * movement;
+		cmd->forwardmove += TH1_ForwardSpeed() * movement;
 
 		return;
 	}
 
 	if ( !(in_klook.state & 1 ) )
 	{	
-		cmd->forwardmove += cl_forwardspeed.GetFloat() * KeyState (&in_forward);
-		cmd->forwardmove -= cl_backspeed.GetFloat() * KeyState (&in_back);
+		cmd->forwardmove += TH1_ForwardSpeed() * KeyState (&in_forward);
+		cmd->forwardmove -= TH1_BackSpeed() * KeyState (&in_back);
 	}	
 }
 
@@ -901,6 +933,20 @@ ScaleMovements
 */
 void CInput::ScaleMovements( CUserCmd *cmd )
 {
+	// -truehl1: HL1's speed key, +speed = walk (CL_CreateMove: forward/side/up x cl_movespeedkey).
+	// No clip to a client max speed here: HL1's pm_shared caps the wish speed at 320 itself, and
+	// HL2's player max speed (sprint / walk / zoom) plays no part in the HL1 movement.
+	if ( TrueHL1_Active() )
+	{
+		if ( in_speed.state & 1 )
+		{
+			cmd->forwardmove	*= TrueHL1::kMoveSpeedKey;
+			cmd->sidemove		*= TrueHL1::kMoveSpeedKey;
+			cmd->upmove			*= TrueHL1::kMoveSpeedKey;
+		}
+		return;
+	}
+
 	// float spd;
 
 	// clip to maxspeed
@@ -1190,6 +1236,14 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 	cmd->buttons = GetButtonBits( 1 );
 #endif
 
+	// -truehl1: where OpenAG's CL_CreateMove applies cl_autojump / +ducktap (right after
+	// CL_ButtonBits( 1 )), report them; RunCommand applies them (see cl_autojump above).
+	// IN_TH1_DUCKTAP comes from GetButtonBits.
+	if ( TrueHL1_Active() && cl_autojump.GetFloat() != 0.0f )
+	{
+		cmd->buttons |= IN_TH1_AUTOJUMP;
+	}
+
 	// Using joystick?
 #ifdef SIXENSE
 	if ( in_joystick.GetInt() || g_pSixenseInput->IsEnabled() )
@@ -1259,6 +1313,18 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 				engine->SetViewAngles( cmd->viewangles );
 			}
 		}
+	}
+
+	// -truehl1: GoldSrc sends forwardmove / sidemove / upmove as integers (the engine's usercmd
+	// delta: DT_SIGNED | DT_FLOAT, 12 bits, multiplier 1.0, written as ( int )( value * 1.0 )), so
+	// HL1's server moves with the integer part: +speed forward 400 x 0.3 = 120.0000076 arrives as
+	// 120. Done here, after every client step that sets the move (keys, speed key, mouse,
+	// joystick), so the server, the trace and the demo all see the command GoldSrc would send.
+	if ( TrueHL1_Active() )
+	{
+		cmd->forwardmove	= (float)(int)cmd->forwardmove;
+		cmd->sidemove		= (float)(int)cmd->sidemove;
+		cmd->upmove			= (float)(int)cmd->upmove;
 	}
 
 	m_flLastForwardMove = cmd->forwardmove;
@@ -1484,6 +1550,26 @@ int CInput::GetButtonBits( int bResetState )
 		bits |= IN_DUCK;
 	}
 
+	if ( TrueHL1_Active() )
+	{
+		// OpenAG: +ducktap holds duck while it is down ( in_ducktap.state & 1 ) and the ducktap
+		// rules release it. Reported as IN_TH1_DUCKTAP, apart from IN_DUCK (= +duck by hand,
+		// which the rules need to tell apart); RunCommand turns it into IN_DUCK.
+		if ( in_ducktap.state & 1 )
+		{
+			bits |= IN_TH1_DUCKTAP;
+		}
+		if ( bResetState )
+		{
+			in_ducktap.state &= ~2;
+		}
+	}
+	else
+	{
+		// Without -truehl1 +ducktap is +duck.
+		CalcButtonBits( bits, IN_DUCK, s_ClearInputState, &in_ducktap, bResetState );
+	}
+
 	// Cancel is a special flag
 	if (in_cancel)
 	{
@@ -1635,6 +1721,8 @@ static ConCommand endgrenade2( "-grenade2", IN_Grenade2Up );
 static ConCommand startgrenade2( "+grenade2", IN_Grenade2Down );
 static ConCommand startattack3("+attack3", IN_Attack3Down);
 static ConCommand endattack3("-attack3", IN_Attack3Up);
+static ConCommand startducktap("+ducktap", IN_DucktapDown, "-truehl1: OpenAG ducktap (every ground contact becomes a ducktap); without -truehl1 the same as +duck.");
+static ConCommand endducktap("-ducktap", IN_DucktapUp);
 
 #ifdef TF_CLIENT_DLL
 static ConCommand toggle_duck( "toggle_duck", IN_DuckToggle );

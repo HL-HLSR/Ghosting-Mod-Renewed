@@ -40,6 +40,8 @@
 #include "c_basehlplayer.h"
 #endif
 
+#include "truehl1/truehl1.h"	// -truehl1: HL1 joystick move speeds
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -114,6 +116,11 @@ extern ConVar in_joystick;
 extern ConVar_ServerBounded *m_pitch;
 extern ConVar l_pitchspeed;
 extern ConVar cl_sidespeed;
+
+// -truehl1: HL1's joystick move scales by cl_forwardspeed / cl_sidespeed as well, which are 400
+// in HL1 (TrueHL1::k*, see in_main.cpp); the Source cvars are not used with the flag.
+static float TH1_JoyForwardSpeed()	{ return TrueHL1_Active() ? TrueHL1::kForwardSpeed : cl_forwardspeed.GetFloat(); }
+static float TH1_JoySideSpeed()		{ return TrueHL1_Active() ? TrueHL1::kSideSpeed : cl_sidespeed.GetFloat(); }
 extern ConVar cl_yawspeed;
 extern ConVar cl_pitchdown;
 extern ConVar cl_pitchup;
@@ -784,7 +791,7 @@ void CInput::JoyStickMove( float frametime, CUserCmd *cmd )
 
 			// apply movement
 			Vector2D moveDir( m_flPreviousJoystickForward, m_flPreviousJoystickSide );
-			cmd->forwardmove += moveDir.Length() * cl_forwardspeed.GetFloat();
+			cmd->forwardmove += moveDir.Length() * TH1_JoyForwardSpeed();
 		}
 
 		if ( m_flPreviousJoystickPitch || m_flPreviousJoystickYaw )
@@ -827,9 +834,9 @@ void CInput::JoyStickMove( float frametime, CUserCmd *cmd )
 	}	
 	
 	float val = ResponseCurve( iResponseCurve, m_flPreviousJoystickForward, PITCH, joy_forwardsensitivity.GetFloat() );
-	joyForwardMove	+= val * cl_forwardspeed.GetFloat();
+	joyForwardMove	+= val * TH1_JoyForwardSpeed();
 	val = ResponseCurve( iResponseCurve, m_flPreviousJoystickSide, YAW, joy_sidesensitivity.GetFloat() );
-	joySideMove		+= val * cl_sidespeed.GetFloat();
+	joySideMove		+= val * TH1_JoySideSpeed();
 
 	Vector2D move( m_flPreviousJoystickYaw, m_flPreviousJoystickPitch );
 	float dist = move.Length();

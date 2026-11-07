@@ -136,6 +136,49 @@ $Project "Server (Episodic)"
 			$File	"gh_fast_reconnect.cpp"
 			$File	"gh_fast_reconnect.h"
 			$File	"gh_fast_load_materials.h"
+			$File	"truehl1_falldamage.cpp"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1.cpp"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1.h"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1_movement.cpp"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1_movement.h"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1_pmglue.h"
+			$File	"$SRCDIR\game\shared\truehl1\truehl1_pmglue.c"
+			{
+				$Configuration
+				{
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+						$CompileAs						"Compile as C Code (/TC)"
+					}
+				}
+			}
+			$File	"$SRCDIR\game\shared\truehl1\hl1sdk\pm_shared.c"
+			{
+				$Configuration
+				{
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+						$CompileAs						"Compile as C Code (/TC)"
+						$WarningLevel					"Level 3 (/W3)"
+						$TreatWarningsAsErrors			"No (/WX-)"
+					}
+				}
+			}
+			$File	"$SRCDIR\game\shared\truehl1\hl1sdk\pm_math.c"
+			{
+				$Configuration
+				{
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+						$CompileAs						"Compile as C Code (/TC)"
+						$WarningLevel					"Level 3 (/W3)"
+						$TreatWarningsAsErrors			"No (/WX-)"
+					}
+				}
+			}
 			$File	"hl2\hl_playermove.cpp"
 			$File	"hl2\info_darknessmode_lightsource.cpp"
 			$File	"hl2\info_darknessmode_lightsource.h"

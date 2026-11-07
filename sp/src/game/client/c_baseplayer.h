@@ -325,6 +325,11 @@ public:
 	const QAngle& GetPunchAngle();
 	void SetPunchAngle( const QAngle &angle );
 
+	// -truehl1: the height of HL1's origin (the hull centre) above the feet, 36 standing / 18
+	// ducked (FL_DUCKING), interpolated (linearly) over the origin's ticks, so feet + this is HL1's simorg for the
+	// camera's stair-step smoothing (truehl1_view.cpp). 0 without -truehl1 (not interpolated).
+	float TrueHL1HullOffset() const { return m_flTrueHL1HullOffset; }
+
 	float					GetWaterJumpTime() const;
 	void					SetWaterJumpTime( float flWaterJumpTime );
 	float					GetSwimSoundTime( void ) const;
@@ -504,6 +509,9 @@ private:
 	int				m_iBonusChallenge;
 
 	CInterpolatedVar< Vector >	m_iv_vecViewOffset;
+
+	float						m_flTrueHL1HullOffset;		// -truehl1, see TrueHL1HullOffset()
+	CInterpolatedVar< float >	m_iv_flTrueHL1HullOffset;
 
 	// Not replicated
 	Vector			m_vecWaterJumpVel;

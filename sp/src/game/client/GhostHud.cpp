@@ -9,6 +9,7 @@
 #include "c_ghost_animating.h"
 #include "ghost_weapons.h"
 #include "gh_hud_color.h"
+#include "gh_goldsrc_tag.h"
 #include "cdll_util.h"
 
 using namespace vgui;
@@ -467,11 +468,24 @@ void GhostHud::Paint(void) {
 		// only one or two dots. Nicks that fit are left exactly as they are.
 		char el[256];
 		Q_strncpy(el, ghosts[i].name, sizeof(el));
+		// A -truehl1 runner's name ends in the [GoldSrc] tag, and the tag is what
+		// the list is there to show: cut with the rest, "ScriptedSnark [GoldSrc]"
+		// lost it entirely. It is set aside, the name is cut as usual and the tag
+		// goes back on whole: "ScriptedSnar... [GoldSrc]".
+		char szTag[16];
+		szTag[0] = '\0';
+		const int nTagLen = (int)sizeof(GH_GOLDSRC_TAG) - 1;
+		const int nFullLen = Q_strlen(el);
+		if (nFullLen > nTagLen && Q_strcmp(el + nFullLen - nTagLen, GH_GOLDSRC_TAG) == 0) {
+			Q_strncpy(szTag, el + nFullLen - nTagLen, sizeof(szTag));
+			el[nFullLen - nTagLen] = '\0';
+		}
 		if (Q_strlen(el) > nMaxNameLength) {
 			el[nMaxNameLength] = '\0';
 			TrimToCharBoundary(el);
 			Q_strncat(el, "...", sizeof(el), COPY_ALL_CHARACTERS);
 		}
+		Q_strncat(el, szTag, sizeof(el), COPY_ALL_CHARACTERS);
 		g_pVGuiLocalize->ConvertANSIToUnicode(el, rp.name, sizeof(rp.name));
 
 		rp.sameMap = (Q_strcmp(szCurMap, ghosts[i].map) == 0);

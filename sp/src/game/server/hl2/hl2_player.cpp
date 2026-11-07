@@ -61,6 +61,7 @@
 // commands spec_next/spec_prev/spec_mode are routed to it (ClientCommand).
 #include "GhostEngine.h"
 #include "ghost_keys.h"	// GhostKeys_NoteSlotCommand: the number row
+#include "truehl1/truehl1.h"	// -truehl1: TrueHL1_Active (HL1 fall damage hooks in PreThink/PostThink)
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -350,6 +351,7 @@ BEGIN_DATADESC( CHL2_Player )
 
 	DEFINE_FIELD( m_flTimeIgnoreFallDamage, FIELD_TIME ),
 	DEFINE_FIELD( m_bIgnoreFallDamageResetAfterImpact, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_flTrueHL1FallVelocity, FIELD_FLOAT ),
 
 	// Suit power fields
 	DEFINE_FIELD( m_flSuitPowerLoad, FIELD_FLOAT ),
@@ -402,6 +404,8 @@ CHL2_Player::CHL2_Player()
 
 	m_flArmorReductionTime = 0.0f;
 	m_iArmorReductionFrom = 0;
+
+	m_flTrueHL1FallVelocity = 0.0f;
 }
 
 //
@@ -604,8 +608,17 @@ void CHL2_Player::PreThink(void)
 		CheckSuitZoom();
 
 		WaterMove();	
+
+		// -truehl1: no HL1 fall speed from before the vehicle survives it (entered mid-air, the
+		// first landing after leaving it would hurt at that old speed).
+		if ( TrueHL1_Active() )
+			m_flTrueHL1FallVelocity = 0.0f;
 		return;
 	}
+
+	// -truehl1: HL1's PreThink fall speed. A vehicle driver (above) never falls on foot.
+	if ( TrueHL1_Active() )
+		TrueHL1_PreThink( this );
 
 	// This is an experiment of mine- autojumping! 
 	// only affects you if sv_autojump is nonzero.
@@ -912,6 +925,10 @@ void CHL2_Player::PostThink( void )
 {
 	BaseClass::PostThink();
 
+	// -truehl1: HL1's PostThink landing logic (fall damage). The movement already ran this tick.
+	if ( TrueHL1_Active() && !IsInAVehicle() )
+		TrueHL1_PostThink( this );
+
 	if ( !g_fGameOver && !IsPlayerLockedInPlace() && IsAlive() )
 	{
 		 HandleAdmireGlovesAnimation();
@@ -1142,6 +1159,8 @@ void CHL2_Player::Spawn(void)
 
 	BaseClass::Spawn();
 
+	m_flTrueHL1FallVelocity = 0.0f;
+
 	//
 	// Our player movement speed is set once here. This will override the cl_xxxx
 	// cvars unless they are set to be lower than this.
@@ -1193,6 +1212,11 @@ void CHL2_Player::InitSprinting( void )
 //-----------------------------------------------------------------------------
 bool CHL2_Player::CanSprint()
 {
+	// -truehl1: HL1 has no sprint (+speed is HL1's walk key, applied by the client) and so no
+	// sprint drain on the suit power. The other suit devices (breather, legacy flashlight) stay.
+	if ( TrueHL1_Active() )
+		return false;
+
 	return ( m_bSprintEnabled &&										// Only if sprint is enabled 
 			!IsWalking() &&												// Not if we're walking
 			!( m_Local.m_bDucked && !m_Local.m_bDucking ) &&			// Nor if we're ducking
@@ -1220,6 +1244,10 @@ void CHL2_Player::StartAutoSprint()
 //-----------------------------------------------------------------------------
 void CHL2_Player::StartSprinting( void )
 {
+	// -truehl1: no HL2 sprint (see CanSprint); this also covers the sticky-sprint path.
+	if ( TrueHL1_Active() )
+		return;
+
 	if( m_HL2Local.m_flSuitPower < 10 )
 	{
 		// Don't sprint unless there's a reasonable
@@ -1289,6 +1317,35 @@ void CHL2_Player::EnableSprint( bool bEnable )
 	m_bSprintEnabled = bEnable;
 }
 
+
+//-----------------------------------------------------------------------------
+// -truehl1 dev print (for tests): the suit power and the speed state, so a test can show
+// that -truehl1 sprints nothing and that HL2 sprint still drains the suit without the flag,
+// and the player's buttons (where no [TH1] trace runs, e.g. noclip). Prints only; needs
+// sv_cheats like gh_truehl1_trace.
+//-----------------------------------------------------------------------------
+CON_COMMAND_F( gh_truehl1_suit, "Dev: prints the player's suit power, active suit devices, sprint/walk state and max speed.", FCVAR_CHEAT )
+{
+	// FCVAR_CHEAT is not enforced for a command typed into a single-player console; check it
+	// the way the stock cheat commands do (CC_Player_NoClip, client.cpp).
+	if ( !sv_cheats->GetBool() )
+		return;
+
+	CBasePlayer *pBase = UTIL_GetCommandClient();
+	if ( !pBase )
+		pBase = UTIL_GetLocalPlayer();
+	CHL2_Player *pPlayer = dynamic_cast< CHL2_Player * >( pBase );
+	if ( !pPlayer )
+		return;
+	// buttons = m_nButtons of the last command run: after OpenAG's autojump / ducktap rules
+	Msg( "[TH1S] suit=%.3f sprintdev=%d flashdev=%d breathdev=%d sprinting=%d walking=%d maxspeed=%.1f suitequipped=%d buttons=%d\n",
+		 pPlayer->SuitPower_GetCurrentPercentage(),
+		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceSprint ) ? 1 : 0,
+		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceFlashlight ) ? 1 : 0,
+		 pPlayer->SuitPower_IsDeviceActive( SuitDeviceBreather ) ? 1 : 0,
+		 pPlayer->IsSprinting() ? 1 : 0, pPlayer->IsWalking() ? 1 : 0,
+		 pPlayer->MaxSpeed(), pPlayer->IsSuitEquipped() ? 1 : 0, pPlayer->m_nButtons );
+}
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------

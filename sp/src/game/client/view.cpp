@@ -48,6 +48,7 @@
 #include "ScreenSpaceEffects.h"
 #include "sourcevr/isourcevirtualreality.h"
 #include "client_virtualreality.h"
+#include "truehl1/truehl1.h"	// -truehl1: HL1 forward speed for the pitch drift
 
 #if defined( REPLAY_ENABLED )
 #include "replay/ireplaysystem.h"
@@ -446,7 +447,10 @@ void CViewRender::DriftPitch (void)
 	// Don't count small mouse motion
 	if ( m_PitchDrift.nodrift )
 	{
-		if ( fabs( input->GetLastForwardMove() ) < cl_forwardspeed.GetFloat() )
+		// -truehl1: full forward speed is HL1's 400 (in_main.cpp sends TrueHL1::kForwardSpeed
+		// instead of cl_forwardspeed 450), as HL1's V_DriftPitch compares with its cl_forwardspeed 400
+		const float flFullForward = TrueHL1_Active() ? TrueHL1::kForwardSpeed : cl_forwardspeed.GetFloat();
+		if ( fabs( input->GetLastForwardMove() ) < flFullForward )
 		{
 			m_PitchDrift.driftmove = 0;
 		}

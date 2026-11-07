@@ -21,6 +21,8 @@
 #include "hud_pdump.h"
 #include "datacache/imdlcache.h"
 #include "ghost_keys.h"
+#include "truehl1/truehl1.h"
+#include "truehl1/truehl1_movement.h"	// -truehl1: OpenAG cl_autojump / +ducktap (TrueHL1_ApplyInputRules)
 
 #ifdef HL2_CLIENT_DLL
 #include "c_basehlplayer.h"
@@ -874,8 +876,14 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	// with prediction off). ucmd here is the command context's copy (RunSimulation
 	// copies the ring entry), so the ring, the resent commands and the demo keep the
 	// bits either way; they are put back only so the copy reads exactly as it arrived.
+	const int nArrivedButtons = ucmd->buttons;
 	const int nGhWheelBits = ucmd->buttons & ( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
 	ucmd->buttons &= ~( IN_GH_WHEELUP | IN_GH_WHEELDOWN );
+
+	// -truehl1: OpenAG's cl_autojump / +ducktap intent bits -> HL1 jump / duck buttons, as the
+	// server does first thing in CBasePlayer::PlayerRunCommand, so the prediction runs the same
+	// buttons (the server's forced / disabled buttons are not predicted at all).
+	TrueHL1_ApplyInputRules( player, ucmd );
 
 	// Get button states
 	player->UpdateButtonState( ucmd->buttons );
@@ -924,6 +932,12 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	FinishCommand( player );
 
 	ucmd->buttons |= nGhWheelBits;	// gh: restore the context copy as it arrived (see the strip above)
+	if ( TrueHL1_Active() )
+	{
+		// -truehl1: and the jump / duck / intent bits TrueHL1_ApplyInputRules edited
+		const int nTH1Edited = IN_JUMP | IN_DUCK | IN_TH1_INTENT_MASK;
+		ucmd->buttons = ( ucmd->buttons & ~nTH1Edited ) | ( nArrivedButtons & nTH1Edited );
+	}
 
 	if ( gpGlobals->frametime > 0 )
 	{

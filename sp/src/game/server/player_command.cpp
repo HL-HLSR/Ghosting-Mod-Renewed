@@ -347,6 +347,7 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	}
 
 	// Add and subtract buttons we're forcing on the player
+	// (-truehl1: after OpenAG's autojump / ducktap rules, CBasePlayer::PlayerRunCommand)
 	ucmd->buttons |= player->m_afButtonForced;
 	ucmd->buttons &= ~player->m_afButtonDisabled;
 
