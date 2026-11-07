@@ -13,13 +13,18 @@
 #include <vgui_controls/AnimationController.h>
 #include "iinput.h"
 #include "ienginevgui.h"
+#include "truehl1/truehl1.h"	// -truehl1: HL1's default field of view
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 extern bool g_bRollingCredits;
 
-ConVar fov_desired( "fov_desired", "75", FCVAR_ARCHIVE | FCVAR_USERINFO, "Sets the base field-of-view.", true, 75.0, true, 179.99 );
+// -truehl1: the default is HL1's default_fov, 90 (HL1 SDK cl_dll/hud.cpp). The setting stays
+// fov_desired, as in the rest of the mod. Source widens the FOV for widescreen from 4:3 (Hor+),
+// as Half-Life does since its 2023 update, so the same number gives the same picture as HL1's
+// default_fov. The flag is read once at load (TrueHL1_Active reads the command line).
+ConVar fov_desired( "fov_desired", TrueHL1_Active() ? "90" : "75", FCVAR_ARCHIVE | FCVAR_USERINFO, "Sets the base field-of-view.", true, 75.0, true, 179.99 );
 
 //-----------------------------------------------------------------------------
 // Globals

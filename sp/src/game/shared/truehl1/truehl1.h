@@ -66,13 +66,6 @@ namespace TrueHL1
 	const float kStandEyeHeight		= 64.0f;
 	const float kDuckEyeHeight		= 30.0f;
 
-	// Field of view: HL1's default_fov (cl_dll/hud.cpp: "90", FCVAR_ARCHIVE), the player's
-	// own base FOV, set in the console like in HL1 (hl2_clientmode.cpp). The limits are the
-	// mod's: Quake's / GoldSrc's lowest 10, and the 179 the mod's own fov_desired allows.
-	const int kDefaultFOV			= 90;
-	const int kMinFOV				= 10;
-	const int kMaxFOV				= 179;
-
 	// Input speeds (HL1 cl_forwardspeed etc.).
 	const float kForwardSpeed		= 400.0f;
 	const float kBackSpeed			= 400.0f;

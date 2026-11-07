@@ -48,7 +48,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-extern ConVar default_fov;	// hl2_clientmode.cpp: HL1's default_fov under -truehl1 (the dev print)
+extern ConVar fov_desired;	// clientmode_hlnormal.cpp: the player's base FOV, default 90 under -truehl1 (the dev print)
 
 static ConVar gh_truehl1_viewdebug( "gh_truehl1_viewdebug", "0", FCVAR_CHEAT,
 	"Dev: print the camera ([TH1V]: -truehl1 bob, roll, eye height, stair offset, punch) and the view model ([TH1VM]) every frame." );
@@ -310,7 +310,7 @@ void TrueHL1_DebugView( C_BasePlayer *p, const Vector &eyeOrigin, const QAngle &
 	const Vector &vel = p->GetAbsVelocity();
 	const Vector &org = p->GetAbsOrigin();
 	// fov = the player's FOV now (zooms included), dfov = its default (the server's m_iDefaultFOV),
-	// cfov = the client's default_fov (HL1's setting under -truehl1, hl2_clientmode.cpp).
+	// cfov = the client's fov_desired (default 90 under -truehl1, clientmode_hlnormal.cpp).
 	Msg( "[TH1V] fc=%d t=%.6f ft=%.6f og=%d sm=%d fl=%d vel=%.4f %.4f %.4f org=%.4f %.4f %.4f hull=%.4f vofs=%.4f "
 		 "ain=%.4f %.4f %.4f bt=%.6f bob=%.6f roll=%.6f stair=%.6f punch=%.4f %.4f %.4f "
 		 "eye=%.4f %.4f %.4f ang=%.4f %.4f %.4f fov=%d dfov=%d cfov=%s\n",
@@ -320,7 +320,7 @@ void TrueHL1_DebugView( C_BasePlayer *p, const Vector &eyeOrigin, const QAngle &
 		 s_angViewAngles.x, s_angViewAngles.y, s_angViewAngles.z, bobtime, s_flViewBob, s_flViewRoll,
 		 s_flViewStair, s_angViewPunch.x, s_angViewPunch.y, s_angViewPunch.z,
 		 eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, eyeAngles.x, eyeAngles.y, eyeAngles.z,
-		 (int)p->GetFOV(), (int)p->GetDefaultFOV(), default_fov.GetString() );	// GetFOV() is a float
+		 (int)p->GetFOV(), (int)p->GetDefaultFOV(), fov_desired.GetString() );	// GetFOV() is a float
 }
 
 void TrueHL1_DebugViewModel( C_BaseViewModel *vm, const Vector &eyeOrigin, const QAngle &eyeAngles,
