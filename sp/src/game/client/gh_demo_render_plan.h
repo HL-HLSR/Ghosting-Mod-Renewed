@@ -8,9 +8,9 @@
 #include <vector>
 
 namespace GhRender {
-// The journal's first line is "GHRENDER <PROTOCOL>"; bump it on any change a
-// launcher reading version 1 would misread.
-enum { PROTOCOL = 1 };
+// The journal's first line is "GHRENDER <PROTOCOL>"; bump it on any change an
+// older launcher would misread. 2: -ghrender_segments, JOB segments=, SEGMENT tick=.
+enum { PROTOCOL = 2 };
 
 // -ghrender_out: a folder under the mod folder, as startmovie takes its paths:
 // parts of ASCII letters, digits, '_' and '-' joined by single '/'.
@@ -28,6 +28,16 @@ inline int ParseFps(const char* text) {
     if(!text||!*text)return 0;
     char* end=NULL;const long value=strtol(text,&end,10);
     return end&&!*end&&value>=10&&value<=240?(int)value:0;
+}
+// -ghrender_segments: "N" or "N-M", playlist entries numbered from 1, N <= M.
+// The playlist's size is checked after it is read.
+inline bool ParseRange(const char* text,int& first,int& last) {
+    first=last=0;
+    if(!text||*text<'1'||*text>'9')return false;
+    char* end=NULL;const long a=strtol(text,&end,10);long b=a;
+    if(*end=='-') { const char* rest=end+1;if(*rest<'1'||*rest>'9')return false;b=strtol(rest,&end,10); }
+    if(*end||a<1||b<a||b>65535)return false;
+    first=(int)a;last=(int)b;return true;
 }
 // A 0/1 option: 0 or 1, -1 for anything else.
 inline int ParseSwitch(const char* text) { return text&&text[0]>='0'&&text[0]<='1'&&!text[1]?text[0]-'0':-1; }

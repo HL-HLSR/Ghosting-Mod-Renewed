@@ -6,6 +6,7 @@
 //     -ghrender <run: demos/<folder>/run.ghplaylist or another gh_playdemo name>
 //     -ghrender_out <folder under the mod>
 //     [-ghrender_fps 10..240, default 60] [-ghrender_keyshud 0|1] [-ghrender_intact 0|1, default 0]
+//     [-ghrender_segments N or N-M: only these playlist entries, numbered from 1 as in the playlist]
 //
 // After the engine's startup the run plays like gh_playdemo (same checks) while
 // startmovie writes <out>/raw_NNNN.tga and <out>/raw_.wav for every host frame.
@@ -23,7 +24,7 @@ public:
     CGhDemoRender() : m_state(IDLE),m_journal(INVALID_HANDLE_VALUE),m_fps(60),m_raw(0),m_retries(0),m_frames(0),
         m_decided(false),m_keep(false),m_keepIndex(0),m_keepForced(false),m_keepSerial(0),m_keepStart(-1),
         m_paintSerial(0),m_usedSerial(0),m_good(false),m_goodIndex(0),m_goodForced(false),
-        m_goodTimer(0),m_keepTimer(0),m_world(false),m_message(0),m_messageGeneration(0),m_generation(0),m_segment(0),m_lastIndex(-1),
+        m_goodTimer(0),m_keepTimer(0),m_goodTick(-1),m_keepTick(-1),m_first(0),m_last(0),m_world(false),m_message(0),m_messageGeneration(0),m_generation(0),m_segment(0),m_lastIndex(-1),
         m_timerEvent(0),m_timerValue(0),m_timerSerial(0),m_samples(-1),m_audioKnown(true),
         m_startupSeen(false),m_firstUpdate(0),m_exitAt(0),m_exitCode(0) {
         m_out[0]=m_dir[0]=m_lastMap[0]=0;memset(&m_format,0,sizeof(m_format));
@@ -93,6 +94,7 @@ public:
         const bool live=m_timer.Live(known,timer,g_GhDemoPlayback.Entry(g_GhDemoPlayback.CurrentIndex()).start);
         m_good=m_gate.Keep(gameplay,g_GhDemoPlayback.FrameReady(),live);
         m_goodIndex=(int)g_GhDemoPlayback.CurrentIndex();m_goodForced=m_gate.Forced();m_goodTimer=known?timer:-1;
+        m_goodTick=engine->IsPlayingDemo()?engine->GetDemoPlaybackTick():-1;
         ++m_paintSerial;m_world=false;
     }
     // GHRD run start/finish, shown on the next kept frame drawn after it.
@@ -137,10 +139,13 @@ private:
         m_fps=GhRender::ParseFps(CommandLine()->ParmValue("-ghrender_fps","60"));
         const char* keys=CommandLine()->ParmValue("-ghrender_keyshud");
         const int keyshud=keys?GhRender::ParseSwitch(keys):-2,intact=GhRender::ParseSwitch(CommandLine()->ParmValue("-ghrender_intact","0"));
+        const char* range=CommandLine()->ParmValue("-ghrender_segments");
+        const bool rangeOk=!CommandLine()->FindParm("-ghrender_segments")||GhRender::ParseRange(range,m_first,m_last);
         int width=0,height=0;engine->GetScreenSize(width,height);
-        Line("JOB playlist=%s out=%s fps=%d width=%d height=%d keyshud=%s intact=%d",
-            playlist?playlist:"",m_out,m_fps,width,height,keyshud==1?"1":keyshud==0?"0":"player",intact);
-        if(!playlist||!playlist[0]||playlist[0]=='-'||!m_fps||keyshud==-1||intact<0) { Fail("BAD_OPTION","");return; }
+        Line("JOB playlist=%s out=%s fps=%d width=%d height=%d keyshud=%s intact=%d segments=%s",
+            playlist?playlist:"",m_out,m_fps,width,height,keyshud==1?"1":keyshud==0?"0":"player",intact,
+            m_first?range:CommandLine()->FindParm("-ghrender_segments")?"invalid":"all");
+        if(!playlist||!playlist[0]||playlist[0]=='-'||!m_fps||keyshud==-1||intact<0||!rangeOk) { Fail("BAD_OPTION","");return; }
         // Only for this process: it never writes config.cfg (it exits by itself).
         char fps[16];Q_snprintf(fps,sizeof(fps),"%d",m_fps);
         SetCvar("host_framerate",fps);
@@ -156,8 +161,15 @@ private:
         m_state=WARMUP;
     }
     void StartPlaylist() {
+        if(m_first)g_GhDemoPlayback.SetRange((size_t)m_first-1,(size_t)m_last-1);
         if(!g_GhDemoPlayback.Load(CommandLine()->ParmValue("-ghrender"))) { Fail("PLAYLIST_INVALID","");return; }
-        for(size_t i=0;i<g_GhDemoPlayback.Count();++i) {
+        if(m_last>(int)g_GhDemoPlayback.Count()) {
+            g_GhDemoPlayback.Cancel(false);
+            char detail[64];Q_snprintf(detail,sizeof(detail),"segments=%d-%d entries=%d",m_first,m_last,(int)g_GhDemoPlayback.Count());
+            Fail("BAD_OPTION",detail);return;
+        }
+        // Only the maps the range plays.
+        for(size_t i=m_first?m_first-1:0;i<(m_first?(size_t)m_last:g_GhDemoPlayback.Count());++i) {
             char map[64];Q_snprintf(map,sizeof(map),"maps/%s.bsp",g_GhDemoPlayback.Entry(i).map);
             if(filesystem->FileExists(map,"GAME"))continue;
             char detail[96];Q_snprintf(detail,sizeof(detail),"entry=%d map=%s",(int)i+1,g_GhDemoPlayback.Entry(i).map);
@@ -194,7 +206,7 @@ private:
                 // The engine wrote it in the last frame: that frame's decision.
                 m_keep=m_paintSerial!=m_usedSerial&&m_good;m_keepIndex=m_goodIndex;m_keepForced=m_goodForced;
                 m_keepSerial=m_paintSerial;m_usedSerial=m_paintSerial;m_decided=true;
-                m_keepStart=before;m_keepTimer=m_goodTimer;
+                m_keepStart=before;m_keepTimer=m_goodTimer;m_keepTick=m_goodTick;
             }
             bool done;
             if(m_keep) {
@@ -220,8 +232,8 @@ private:
             const GhDemo::PlaylistEntry& e=g_GhDemoPlayback.Entry((size_t)m_keepIndex);
             const char* kind=m_lastIndex<0?"start":Q_stricmp(e.map,m_lastMap)?"map":"load";
             char timer[24];if(m_keepTimer>=0)Q_snprintf(timer,sizeof(timer),"%.3f",m_keepTimer);else Q_strncpy(timer,"none",sizeof(timer));
-            Line("SEGMENT n=%d entry=%d/%d frame=%d kind=%s map=%s start=%.3f end=%.3f timer=%s file=%s%s",++m_segment,m_keepIndex+1,
-                (int)g_GhDemoPlayback.Count(),frame,kind,e.map,e.start,e.end,timer,e.file,m_keepForced?" forced=1":"");
+            Line("SEGMENT n=%d entry=%d/%d frame=%d kind=%s map=%s start=%.3f end=%.3f timer=%s tick=%d file=%s%s",++m_segment,m_keepIndex+1,
+                (int)g_GhDemoPlayback.Count(),frame,kind,e.map,e.start,e.end,timer,m_keepTick,e.file,m_keepForced?" forced=1":"");
             m_lastIndex=m_keepIndex;Q_strncpy(m_lastMap,e.map,sizeof(m_lastMap));
         }
         if(m_timerEvent&&m_keepSerial>m_timerSerial) {
@@ -295,6 +307,8 @@ private:
     bool m_decided,m_keep;int m_keepIndex;bool m_keepForced;unsigned m_keepSerial;long long m_keepStart;
     unsigned m_paintSerial,m_usedSerial;bool m_good;int m_goodIndex;bool m_goodForced;
     float m_goodTimer,m_keepTimer;
+    int m_goodTick,m_keepTick;
+    int m_first,m_last; // -ghrender_segments, 1-based; 0 = the whole playlist
     bool m_world;
     float m_message;unsigned m_messageGeneration;
     unsigned m_generation;
