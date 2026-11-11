@@ -1277,6 +1277,12 @@ static void GhMenu_Place( VPANEL menu, bool bIn )
 static void GhMenu_Sync()
 {
 	VPANEL menu = s_hGhMenu.Get();
+	// GameUI may rebuild its items in the same menu panel: a lost item means look again.
+	if ( menu && ( !s_hGhMenuItem[0].Get() || !s_hGhMenuItem[1].Get() ) )
+	{
+		s_hGhMenu.Set( 0 );
+		menu = 0;
+	}
 	if ( !menu && Plat_FloatTime() >= s_flGhMenuNextFind )
 	{
 		// GameUI makes its menu at start (and again if it remakes it; the old items went with the
