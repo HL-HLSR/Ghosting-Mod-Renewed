@@ -139,7 +139,10 @@ void C_BaseCombatWeapon::OnDataChanged( DataUpdateType_t updateType )
 	if ( bIsLocalPlayer && ShouldDrawLocalPlayerViewModel() )		// TODO: figure out the purpose of the ShouldDrawLocalPlayer() test.
 	{
 		// If I was just picked up, or created & immediately carried, add myself to this client's list of weapons
-		if ( (m_iState != WEAPON_NOT_CARRIED ) && (m_iOldState == WEAPON_NOT_CARRIED) )
+		// gh: a full update (record of a new demo segment, demo playback start) re-creates the
+		// weapon in the same tick as its owner - the player already had it, it is not a pickup.
+		const bool bRecreatedWithOwner = updateType == DATA_UPDATE_CREATED && GetCreationTick() == pPlayer->GetCreationTick();
+		if ( (m_iState != WEAPON_NOT_CARRIED ) && (m_iOldState == WEAPON_NOT_CARRIED) && !bRecreatedWithOwner )
 		{
 			// Tell the HUD this weapon's been picked up
 			if ( ShouldDrawPickup() )
