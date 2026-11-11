@@ -116,7 +116,9 @@ void CHUDQuickInfo::Init( void )
 	m_healthFade	= 0.0f;
 
 	m_lastAmmo		= 0;
-	m_lastHealth	= 100;
+	// gh: unknown until the first Paint. This runs at every load and at every demo record or
+	// playback start (HudReset); health that is already low then is not a drop, no beep.
+	m_lastHealth	= INT_MIN;
 
 	m_warnAmmo		= false;
 	m_warnHealth	= false;
@@ -265,6 +267,7 @@ void CHUDQuickInfo::Paint()
 	int	health	= player->GetHealth();
 	if ( health != m_lastHealth )
 	{
+		const bool bDropped = m_lastHealth != INT_MIN;
 		UpdateEventTime();
 		m_lastHealth = health;
 
@@ -275,8 +278,11 @@ void CHUDQuickInfo::Paint()
 				m_healthFade = 255;
 				m_warnHealth = true;
 				
-				CLocalPlayerFilter filter;
-				C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "HUDQuickInfo.LowHealth" );
+				if ( bDropped )
+				{
+					CLocalPlayerFilter filter;
+					C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "HUDQuickInfo.LowHealth" );
+				}
 			}
 		}
 		else
