@@ -8,6 +8,11 @@
 // Opened by the client command gh_servers (GameMenu.res: "engine gh_servers").
 // The wire is in gh_serverlist_proto.h. Nothing here touches server.dll's
 // online code beyond those three console commands.
+//
+// Also the game menu's Disconnect and Start race (GameMenu.res "GhDisconnect",
+// "GhRace"), in the menu only while server.dll is connected to a ghost server:
+// gh_servers_disconnect runs gh_online_disconnect, gh_servers_race runs
+// gh_say /race (or /ready while a race is being set up).
 //=============================================================================
 
 // Called from VGui_Shutdown is not needed: the dialog is destroyed by a game

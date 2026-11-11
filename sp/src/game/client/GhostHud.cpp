@@ -261,6 +261,14 @@ bool GhostHud::RaceActive()
 	return false;
 }
 
+// gh_serverlist.cpp: the game menu's Start race joins a race someone else set
+// up (/ready) instead of asking for a second one (/race), which the host refuses.
+bool GhostHud_RaceActive()
+{
+	GhostHud *pHud = GET_HUDELEMENT(GhostHud);
+	return pHud && pHud->RaceActive();
+}
+
 
 void GhostHud::MsgFunc_GhostHud_RemoveGhost(bf_read &msg)  {
 	size_t ptr = msg.ReadLong();
