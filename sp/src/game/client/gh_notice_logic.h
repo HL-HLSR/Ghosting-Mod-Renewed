@@ -279,14 +279,56 @@ inline int GhNotice_Utf8(const wchar_t* text, int len, char* out, int outSize) {
 }
 
 // CRC-32 (IEEE, reflected 0xEDB88320, as zlib.crc32).
-inline unsigned int GhNotice_Crc32(const unsigned char* data, int len) {
-	unsigned int crc = 0xFFFFFFFFu;
+inline unsigned int GhNotice_Crc32Update(unsigned int crc, const unsigned char* data, int len) {
 	for (int i = 0; i < len; ++i) {
 		crc ^= data[i];
 		for (int k = 0; k < 8; ++k)
 			crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
 	}
+	return crc;
+}
+
+inline unsigned int GhNotice_Crc32(const unsigned char* data, int len) {
+	return ~GhNotice_Crc32Update(0xFFFFFFFFu, data, len);
+}
+
+// CRC-32 of the UTF-8 of a wide string (BMP), without a buffer: what the game reads back from its own
+// controls is checked against the owner's text byte for byte. 0 for NULL or "".
+inline unsigned int GhNotice_WideCrc(const wchar_t* text) {
+	if (!text || !text[0]) return 0u;
+	unsigned int crc = 0xFFFFFFFFu;
+	for (const wchar_t* p = text; *p; ++p) {
+		char u8[4];
+		const int n = GhNotice_Utf8(p, 1, u8, (int)sizeof(u8));
+		if (n > 0) crc = GhNotice_Crc32Update(crc, (const unsigned char*)u8, n);
+	}
 	return ~crc;
+}
+
+// ---- the RU / EN switch (top right of the frame, above the text) -------------------------------------------
+
+#define GH_NOTICE_SWITCH_RU_LABEL	L"RU"
+#define GH_NOTICE_SWITCH_EN_LABEL	L"EN"
+
+enum GhNoticeSwitchItem {
+	GH_NOTICE_SWITCH_NONE = -1,
+	GH_NOTICE_SWITCH_RU = 0,
+	GH_NOTICE_SWITCH_EN = 1
+};
+
+// "RU" (wideRu pixels), a gap, then "EN" (wideEn), left to right.
+inline int GhNotice_SwitchWidth(int wideRu, int gap, int wideEn) {
+	return wideRu + gap + wideEn;
+}
+
+// Which item a click at x (from the switch's left edge) is on: each owns its text and half the gap.
+inline GhNoticeSwitchItem GhNotice_SwitchHit(int x, int wideRu, int gap, int wideEn) {
+	if (x < 0 || x >= GhNotice_SwitchWidth(wideRu, gap, wideEn)) return GH_NOTICE_SWITCH_NONE;
+	return x < wideRu + gap / 2 ? GH_NOTICE_SWITCH_RU : GH_NOTICE_SWITCH_EN;
+}
+
+inline bool GhNotice_SwitchIsRussian(GhNoticeSwitchItem item) {
+	return item == GH_NOTICE_SWITCH_RU;
 }
 
 // ---- wrapping --------------------------------------------------------------------------------------------
@@ -408,13 +450,16 @@ inline bool GhNotice_BuildOpenCommand(const wchar_t* windowsDir, int url, wchar_
 
 // ---- fitting the screen -------------------------------------------------------------------------------------
 
-// For one font size: the line height and how many lines the text wraps into at textWide pixels.
+// For one font size: the line height and how many lines the text wraps into at textWide pixels. The game
+// measures both languages and gives the larger count: the RU / EN switch swaps the text inside one frame.
 typedef void (*GhNoticeMeasureFn)(void* ctx, int fontTall, int textWide, int* lineHeight, int* lines);
 
 struct GhNoticeLayout {
 	int fontTall;		// the font size asked for (Tahoma, pixels)
 	int margin;			// the frame keeps this far from every screen edge
-	int pad;			// client area edge to the text and to the button row
+	int pad;			// client area edge to the switch row, the text's sides and the button row
+	int switchTall;		// the RU / EN switch's row, right-aligned, above the text
+	int switchGap;		// switch row to the text
 	int gap;			// text to the button row
 	int rowTall;		// the checkbox / OK row
 	int textWide, textTall, lines;
@@ -423,10 +468,10 @@ struct GhNoticeLayout {
 };
 
 // The frame around the text for a screen of screenWide x screenTall: the frame's own edges take chromeWide
-// across and chromeTall down (title bar and borders: Frame::GetClientArea). The font starts at a size that
-// grows with the screen height and shrinks until everything fits; the text column is about 40 font
-// heights wide (shorter on a narrow screen). Below the smallest font the frame is clamped to the screen
-// and fits is false.
+// across and chromeTall down (title bar and borders: Frame::GetClientArea). Inside: the switch row, the
+// text, the checkbox / OK row. The font starts at a size that grows with the screen height and shrinks
+// until everything fits; the text column is about 40 font heights wide (shorter on a narrow screen).
+// Below the smallest font the frame is clamped to the screen and fits is false.
 inline GhNoticeLayout GhNotice_Fit(int screenWide, int screenTall, int chromeWide, int chromeTall,
 	GhNoticeMeasureFn measure, void* ctx) {
 	GhNoticeLayout lay;
@@ -441,6 +486,8 @@ inline GhNoticeLayout GhNotice_Fit(int screenWide, int screenTall, int chromeWid
 		lay.pad = tall > 12 ? tall : 12;
 		lay.gap = tall * 3 / 4 > 6 ? tall * 3 / 4 : 6;
 		lay.rowTall = tall + 14;
+		lay.switchTall = tall + 6;
+		lay.switchGap = tall / 3 > 4 ? tall / 3 : 4;
 		int textWide = tall * 40;
 		const int room = maxWide - chromeWide - 2 * lay.pad;
 		if (textWide > room) textWide = room;
@@ -451,7 +498,7 @@ inline GhNoticeLayout GhNotice_Fit(int screenWide, int screenTall, int chromeWid
 		lay.lines = lines;
 		lay.textTall = lines * lineHeight;
 		lay.frameWide = chromeWide + lay.pad + textWide + lay.pad;
-		lay.frameTall = chromeTall + lay.pad + lay.textTall + lay.gap + lay.rowTall + lay.pad;
+		lay.frameTall = chromeTall + lay.pad + lay.switchTall + lay.switchGap + lay.textTall + lay.gap + lay.rowTall + lay.pad;
 		if (lay.frameTall <= maxTall && lay.frameWide <= maxWide) {
 			lay.fits = true;
 			return lay;

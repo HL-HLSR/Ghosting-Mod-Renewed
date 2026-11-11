@@ -19,6 +19,10 @@
 //     dismissed; a failed write only means it shows again next start.
 //   - Russian when engine->GetUILanguage() is "russian" - the language the
 //     engine loaded the menu's and the mod's localization in - else English.
+//     A small RU / EN switch at the top right (its own row, under the title
+//     bar, above the text) swaps the text, the checkbox label and OK in place
+//     for this game start; the checkbox keeps its state, and the frame, fitted
+//     for the longer of the two texts, keeps its size. Not remembered.
 //   - The two links open in the default browser through explorer.exe, as the
 //     crash window opens its Discord link (gh_crash_dialog.cpp).
 //
@@ -232,6 +236,18 @@ public:
 		InvalidateLayout();
 	}
 
+	// The RU / EN switch: the other language's text, wrapped again at the next layout.
+	void SetNoticeText(const wchar_t* pText)
+	{
+		m_pText = pText;
+		m_nLen = (int)wcslen(pText);
+		m_nLinks = GhNotice_FindLinks(m_pText, m_nLen, m_Links, (int)ARRAYSIZE(m_Links));
+		m_nHover = -1;
+		m_nLines = 0;
+		InvalidateLayout();
+		Repaint();
+	}
+
 	// Lab hooks: the centre of a link's first run, in this panel.
 	bool LinkCenter(int url, int& x, int& y)
 	{
@@ -397,14 +413,153 @@ private:
 };
 
 //-----------------------------------------------------------------------------
-// The frame: title bar with its X, the text, then the checkbox and OK.
+// The RU / EN switch, top right above the text: "RU" and "EN", the active one
+// bright and underlined, the other dim (lighter under the mouse, hand cursor).
+// A click on the other one posts "NoticeLanguage" to the frame, which swaps
+// the text, the checkbox label and OK in place.
+//-----------------------------------------------------------------------------
+class CGhNoticeLangSwitch : public vgui::Panel
+{
+	DECLARE_CLASS_SIMPLE(CGhNoticeLangSwitch, vgui::Panel);
+public:
+	CGhNoticeLangSwitch(vgui::Panel* pParent, bool bRussian)
+		: BaseClass(pParent, "NoticeLanguage"), m_hFont(vgui::INVALID_FONT), m_nGap(8), m_bRussian(bRussian),
+		m_eHover(GH_NOTICE_SWITCH_NONE)
+	{
+		SetPaintBackgroundEnabled(false);
+		SetKeyBoardInputEnabled(false);
+		SetMouseInputEnabled(true);
+	}
+
+	void SetSwitchFont(vgui::HFont font, int gap)
+	{
+		m_hFont = font;
+		m_nGap = gap;
+		Repaint();
+	}
+
+	void SetRussian(bool bRussian)
+	{
+		m_bRussian = bRussian;
+		Repaint();
+	}
+
+	int ContentWide()
+	{
+		return GhNotice_SwitchWidth(LabelWide(GH_NOTICE_SWITCH_RU_LABEL), m_nGap, LabelWide(GH_NOTICE_SWITCH_EN_LABEL));
+	}
+
+	// A left click at x, y (this panel's coordinates): the item under it, if it is not the
+	// active one already, becomes the notice's language.
+	void ClickAt(int x, int y)
+	{
+		if (y < 0 || y >= GetTall())
+			return;
+		const GhNoticeSwitchItem item = Hit(x);
+		if (item == GH_NOTICE_SWITCH_NONE || GhNotice_SwitchIsRussian(item) == m_bRussian)
+			return;
+		if (GetParent())
+			PostMessage(GetParent(), new KeyValues("NoticeLanguage", "russian", GhNotice_SwitchIsRussian(item) ? 1 : 0));
+	}
+
+	// Lab hooks: the centre of an item, in this panel.
+	void ItemCenter(GhNoticeSwitchItem item, int& x, int& y)
+	{
+		const int wideRu = LabelWide(GH_NOTICE_SWITCH_RU_LABEL);
+		x = item == GH_NOTICE_SWITCH_RU ? wideRu / 2 : wideRu + m_nGap + LabelWide(GH_NOTICE_SWITCH_EN_LABEL) / 2;
+		y = GetTall() / 2;
+	}
+
+protected:
+	virtual void Paint()
+	{
+		if (!m_hFont)
+			return;
+		const int fontTall = vgui::surface()->GetFontTall(m_hFont);
+		const int y = (GetTall() - fontTall - 2) / 2;
+		vgui::surface()->DrawSetTextFont(m_hFont);
+		for (int i = 0; i < 2; ++i)
+		{
+			const GhNoticeSwitchItem item = i == 0 ? GH_NOTICE_SWITCH_RU : GH_NOTICE_SWITCH_EN;
+			const wchar_t* label = i == 0 ? GH_NOTICE_SWITCH_RU_LABEL : GH_NOTICE_SWITCH_EN_LABEL;
+			const int x = i == 0 ? 0 : LabelWide(GH_NOTICE_SWITCH_RU_LABEL) + m_nGap;
+			const bool bActive = GhNotice_SwitchIsRussian(item) == m_bRussian;
+			const Color c = bActive ? Color(255, 255, 255, 255) : item == m_eHover ? Color(205, 205, 205, 255) : Color(125, 125, 125, 255);
+			vgui::surface()->DrawSetTextColor(c);
+			vgui::surface()->DrawSetTextPos(x, y);
+			vgui::surface()->DrawPrintText(label, 2);
+			if (bActive)
+			{
+				vgui::surface()->DrawSetColor(c);
+				vgui::surface()->DrawFilledRect(x, y + fontTall + 1, x + LabelWide(label), y + fontTall + 2);
+			}
+		}
+	}
+
+	virtual void OnCursorMoved(int x, int y)
+	{
+		GhNoticeSwitchItem item = Hit(x);
+		if (item != GH_NOTICE_SWITCH_NONE && GhNotice_SwitchIsRussian(item) == m_bRussian)
+			item = GH_NOTICE_SWITCH_NONE;		// the active one is not a link
+		if (item != m_eHover)
+		{
+			m_eHover = item;
+			Repaint();
+		}
+		SetCursor(item != GH_NOTICE_SWITCH_NONE ? vgui::dc_hand : vgui::dc_arrow);
+	}
+
+	virtual void OnCursorExited()
+	{
+		if (m_eHover != GH_NOTICE_SWITCH_NONE)
+		{
+			m_eHover = GH_NOTICE_SWITCH_NONE;
+			Repaint();
+		}
+	}
+
+	virtual void OnMousePressed(vgui::MouseCode code)
+	{
+		if (code != MOUSE_LEFT)
+			return;
+		int x, y;
+		vgui::input()->GetCursorPos(x, y);
+		ScreenToLocal(x, y);
+		ClickAt(x, y);
+	}
+
+private:
+	int LabelWide(const wchar_t* label)
+	{
+		int w = 0, h = 0;
+		if (m_hFont)
+			vgui::surface()->GetTextSize(m_hFont, label, w, h);
+		return w;
+	}
+
+	GhNoticeSwitchItem Hit(int x)
+	{
+		return GhNotice_SwitchHit(x, LabelWide(GH_NOTICE_SWITCH_RU_LABEL), m_nGap, LabelWide(GH_NOTICE_SWITCH_EN_LABEL));
+	}
+
+	vgui::HFont m_hFont;
+	int m_nGap;
+	bool m_bRussian;
+	GhNoticeSwitchItem m_eHover;
+};
+
+//-----------------------------------------------------------------------------
+// The frame: title bar with its X, the RU / EN switch, the text, then the
+// checkbox and OK.
 //-----------------------------------------------------------------------------
 struct GhNoticeMeasureCtx
 {
-	const wchar_t* text;
-	int len;
+	const wchar_t* text[2];
+	int len[2];
 };
 
+// The line height and the larger line count of the two languages: one frame
+// size for both, so the switch never clips the text or resizes the window.
 static void GhNotice_Measure(void* ctx, int fontTall, int textWide, int* lineHeight, int* lines)
 {
 	const GhNoticeMeasureCtx* m = (const GhNoticeMeasureCtx*)ctx;
@@ -412,7 +567,24 @@ static void GhNotice_Measure(void* ctx, int fontTall, int textWide, int* lineHei
 	*lineHeight = (font ? vgui::surface()->GetFontTall(font) : fontTall) + GhNotice_Leading(fontTall);
 	if (*lineHeight < 1)
 		*lineHeight = 1;
-	*lines = font ? GhNotice_Wrap(m->text, m->len, textWide - GH_NOTICE_WRAP_SLACK, GhNotice_CharWidth, &font, NULL, 0) : 0;
+	*lines = 0;
+	for (int i = 0; font && i < 2; ++i)
+	{
+		const int n = m->text[i] ? GhNotice_Wrap(m->text[i], m->len[i], textWide - GH_NOTICE_WRAP_SLACK, GhNotice_CharWidth,
+			&font, NULL, 0) : 0;
+		if (n > *lines)
+			*lines = n;
+	}
+}
+
+static GhNoticeMeasureCtx GhNotice_MeasureCtx(const wchar_t* text0, const wchar_t* text1)
+{
+	GhNoticeMeasureCtx ctx;
+	ctx.text[0] = text0;
+	ctx.len[0] = text0 ? (int)wcslen(text0) : 0;
+	ctx.text[1] = text1;
+	ctx.len[1] = text1 ? (int)wcslen(text1) : 0;
+	return ctx;
 }
 
 class CGhNoticeFrame : public vgui::Frame
@@ -434,13 +606,39 @@ public:
 		SetMaximizeButtonVisible(false);
 		SetCloseButtonVisible(true);
 
+		m_pSwitch = new CGhNoticeLangSwitch(this, bRussian);
 		m_pBody = new CGhNoticeBody(this, GhNotice_Text(bRussian));
 		m_pDontShow = new vgui::CheckButton(this, "DontShowAgain", "");
 		m_pDontShow->SetText(GhNotice_DontShowLabel(bRussian));
 		m_pDontShow->SetSelected(false);
 		m_pOk = new vgui::Button(this, "Ok", "", this, "ok");
-		m_pOk->SetText(GH_NOTICE_OK_LABEL);
+		m_pOk->SetText(GhNotice_OkLabel(bRussian));
 		GetFocusNavGroup().SetDefaultButton(m_pOk);
+	}
+
+	bool IsRussian() const { return m_bRussian; }
+
+	// CRC32 of what the controls hold now (their UTF-8): the text the body draws,
+	// the checkbox label and OK. The log lines prove the swap byte for byte.
+	void ReadBack(unsigned int& text, unsigned int& label, unsigned int& ok)
+	{
+		wchar_t buf[256];
+		text = GhNotice_WideCrc(m_pBody->Text());
+		buf[0] = 0;
+		m_pDontShow->GetText(buf, sizeof(buf));
+		label = GhNotice_WideCrc(buf);
+		buf[0] = 0;
+		m_pOk->GetText(buf, sizeof(buf));
+		ok = GhNotice_WideCrc(buf);
+	}
+
+	// Lines of one language's text at the fitted font and width.
+	int LinesFor(bool bRussian)
+	{
+		GhNoticeMeasureCtx ctx = GhNotice_MeasureCtx(GhNotice_Text(bRussian), NULL);
+		int lineHeight = 0, lines = 0;
+		GhNotice_Measure(&ctx, m_Layout.fontTall, m_Layout.textWide, &lineHeight, &lines);
+		return lines;
 	}
 
 	// Font and size for the current screen. The Frame's edges (title bar,
@@ -454,13 +652,14 @@ public:
 		SetSize(probe, probe);
 		int cx, cy, cw, ch;
 		GetClientArea(cx, cy, cw, ch);
-		GhNoticeMeasureCtx ctx = { m_pBody->Text(), m_pBody->Length() };
+		GhNoticeMeasureCtx ctx = GhNotice_MeasureCtx(GH_NOTICE_TEXT_RU, GH_NOTICE_TEXT_EN);	// one size for both languages
 		m_Layout = GhNotice_Fit(sw, sh, probe - cw, probe - ch, GhNotice_Measure, &ctx);
 		m_nScreenWide = sw;
 		m_nScreenTall = sh;
 
 		vgui::HFont font = GhNotice_Font(m_Layout.fontTall);
 		m_pBody->SetTextFont(font, GhNotice_Leading(m_Layout.fontTall));
+		m_pSwitch->SetSwitchFont(font, m_Layout.fontTall);
 		if (font)
 		{
 			m_pDontShow->SetFont(font);
@@ -492,6 +691,13 @@ public:
 	bool LabClick(const char* what)
 	{
 		vgui::Button* button = NULL;
+		if (!Q_stricmp(what, "ru") || !Q_stricmp(what, "en"))
+		{
+			int x = 0, y = 0;
+			m_pSwitch->ItemCenter(!Q_stricmp(what, "ru") ? GH_NOTICE_SWITCH_RU : GH_NOTICE_SWITCH_EN, x, y);
+			m_pSwitch->ClickAt(x, y);
+			return true;
+		}
 		if (!Q_stricmp(what, "tick")) button = m_pDontShow;
 		else if (!Q_stricmp(what, "ok")) button = m_pOk;
 		else if (!Q_stricmp(what, "x")) button = dynamic_cast<vgui::Button*>(FindChildByName("frame_close"));
@@ -517,14 +723,41 @@ protected:
 		int x, y, w, h;
 		GetClientArea(x, y, w, h);
 		const GhNoticeLayout& L = m_Layout;
-		m_pBody->SetBounds(x + L.pad, y + L.pad, L.textWide, L.textTall);
-		const int rowY = y + L.pad + L.textTall + L.gap;
+		// The switch: right-aligned in its own row under the title bar, so it touches neither the title nor the text.
+		const int switchWide = m_pSwitch->ContentWide() + 2;
+		m_pSwitch->SetBounds(x + w - L.pad - switchWide, y + L.pad, switchWide, L.switchTall);
+		const int textY = y + L.pad + L.switchTall + L.switchGap;
+		m_pBody->SetBounds(x + L.pad, textY, L.textWide, L.textTall);
+		const int rowY = textY + L.textTall + L.gap;
 		int okWide = L.fontTall * 6;
 		if (okWide < 64)
 			okWide = 64;
 		m_pOk->SetBounds(x + w - L.pad - okWide, rowY, okWide, L.rowTall);
 		const int checkWide = (x + w - L.pad - okWide - L.pad) - (x + L.pad);
 		m_pDontShow->SetBounds(x + L.pad, rowY, checkWide > 0 ? checkWide : 1, L.rowTall);
+	}
+
+	// From the RU / EN switch: the text, the checkbox label and OK in the other
+	// language, in place. The frame keeps its size (fitted for both languages),
+	// the checkbox keeps its state, nothing closes.
+	MESSAGE_FUNC_INT(OnNoticeLanguage, "NoticeLanguage", russian)
+	{
+		const bool bRussian = russian != 0;
+		if (bRussian == m_bRussian || m_bClosed)
+			return;
+		m_bRussian = bRussian;
+		m_pBody->SetNoticeText(GhNotice_Text(bRussian));
+		m_pDontShow->SetText(GhNotice_DontShowLabel(bRussian));
+		m_pOk->SetText(GhNotice_OkLabel(bRussian));
+		m_pSwitch->SetRussian(bRussian);
+		InvalidateLayout();
+		Repaint();
+		unsigned int text = 0, label = 0, ok = 0;
+		ReadBack(text, label, ok);
+		int fx, fy, fw, fh;
+		GetBounds(fx, fy, fw, fh);
+		DevMsg("[GH notice] language: %s (switch) text_crc=%08x label_crc=%08x ok_crc=%08x ticked=%d frame=%dx%d\n",
+			bRussian ? "russian" : "english", text, label, ok, m_pDontShow->IsSelected() ? 1 : 0, fw, fh);
 	}
 
 	virtual void OnCommand(const char* command)
@@ -557,6 +790,7 @@ protected:
 	}
 
 private:
+	CGhNoticeLangSwitch* m_pSwitch;
 	CGhNoticeBody* m_pBody;
 	vgui::CheckButton* m_pDontShow;
 	vgui::Button* m_pOk;
@@ -663,9 +897,13 @@ private:
 		pFrame->Fit();
 		pFrame->DoModal();
 		const GhNoticeLayout& L = pFrame->Layout();
-		DevMsg("[GH notice] shown: id=%s lang=%s ui_language=%s text_crc=%08x font=%d lines=%d text=%dx%d frame=%dx%d "
-			"screen=%dx%d fits=%d\n", GH_NOTICE_ID, bRussian ? "russian" : "english", szLanguage[0] ? szLanguage : "-",
-			GhNotice_TextCrc(bRussian), L.fontTall, L.lines, L.textWide, L.textTall, L.frameWide, L.frameTall,
+		unsigned int text = 0, label = 0, ok = 0;
+		pFrame->ReadBack(text, label, ok);
+		// lines = the text block (the longer language); lines_ru / lines_en = each language at this font and width.
+		DevMsg("[GH notice] shown: id=%s lang=%s ui_language=%s text_crc=%08x label_crc=%08x ok_crc=%08x font=%d lines=%d "
+			"lines_ru=%d lines_en=%d text=%dx%d frame=%dx%d screen=%dx%d fits=%d\n", GH_NOTICE_ID,
+			bRussian ? "russian" : "english", szLanguage[0] ? szLanguage : "-", text, label, ok, L.fontTall, L.lines,
+			pFrame->LinesFor(true), pFrame->LinesFor(false), L.textWide, L.textTall, L.frameWide, L.frameTall,
 			pFrame->ScreenWide(), pFrame->ScreenTall(), L.fits ? 1 : 0);
 		m_dOpenedAt = Plat_FloatTime();
 		m_bReportPending = true;
@@ -717,7 +955,7 @@ static void GhNotice_FrameClosed(GhNoticeClose how, bool bTicked)
 
 #ifdef GH_NOTICE_LAB_HOOKS
 //-----------------------------------------------------------------------------
-// Lab only: _gh_notice_lab state | click <tick|ok|x|hlsr|discord>. A click
+// Lab only: _gh_notice_lab state | click <tick|ok|x|hlsr|discord|ru|en>. A click
 // runs the control's own click handler (CGhNoticeFrame::LabClick). Mouse input
 // injected into vgui (IInputInternal) did not reach the buttons on the lab's
 // hidden desktop (2026-11-11: no tick, no close), so the hook starts one step
@@ -728,8 +966,13 @@ CON_COMMAND_F(_gh_notice_lab, "", FCVAR_HIDDEN | FCVAR_DONTRECORD)
 	CGhNoticeFrame* pFrame = s_GhNoticeSystem.LabFrame();
 	if (args.ArgC() >= 2 && !Q_stricmp(args[1], "state"))
 	{
-		Msg("[GH notice lab] state: open=%d ticked=%d modal=%d\n", pFrame ? 1 : 0, pFrame && pFrame->IsTicked() ? 1 : 0,
-			pFrame && vgui::input()->GetAppModalSurface() == pFrame->GetVPanel() ? 1 : 0);
+		unsigned int text = 0, label = 0, ok = 0;
+		if (pFrame)
+			pFrame->ReadBack(text, label, ok);
+		Msg("[GH notice lab] state: open=%d ticked=%d modal=%d lang=%s text_crc=%08x label_crc=%08x ok_crc=%08x\n",
+			pFrame ? 1 : 0, pFrame && pFrame->IsTicked() ? 1 : 0,
+			pFrame && vgui::input()->GetAppModalSurface() == pFrame->GetVPanel() ? 1 : 0,
+			!pFrame ? "-" : pFrame->IsRussian() ? "russian" : "english", text, label, ok);
 		return;
 	}
 	if (args.ArgC() >= 3 && !Q_stricmp(args[1], "click"))
@@ -742,6 +985,6 @@ CON_COMMAND_F(_gh_notice_lab, "", FCVAR_HIDDEN | FCVAR_DONTRECORD)
 		Msg("[GH notice lab] click %s\n", args[2]);
 		return;
 	}
-	Msg("[GH notice lab] usage: _gh_notice_lab state | click <tick|ok|x|hlsr|discord>\n");
+	Msg("[GH notice lab] usage: _gh_notice_lab state | click <tick|ok|x|hlsr|discord|ru|en>\n");
 }
 #endif

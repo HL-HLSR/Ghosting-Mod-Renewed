@@ -59,6 +59,12 @@ inline const wchar_t* GhNotice_DontShowLabel(bool russian) {
 	return russian ? L"Больше не показывать" : L"Don't show again";
 }
 
+// "OK" in both languages (the owner's wording); the RU / EN switch still sets it with the rest.
+inline const wchar_t* GhNotice_OkLabel(bool russian) {
+	(void)russian;
+	return GH_NOTICE_OK_LABEL;
+}
+
 // CRC32 of the text's UTF-8 (0 if it does not fit, which it does).
 inline unsigned int GhNotice_TextCrc(bool russian) {
 	char buf[2048];
