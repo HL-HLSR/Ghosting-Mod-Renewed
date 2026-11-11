@@ -1999,6 +1999,7 @@ struct GhHeldLine_t
 	int			nBadge[GH_CHAT_LINE_BADGES_MAX];	// GH_CHAT_BADGE_*, decided when the line arrived
 	int			nSource;		// GH_CHAT_SOURCE_*: какой словарь эмоутов действует
 	bool		bHeld;
+	double		dArrived;		// Plat_FloatTime; for the lab trace only
 	double		dDeadline;		// Plat_FloatTime, never curtime
 };
 
@@ -2148,6 +2149,15 @@ void CBaseHudChat::GhPumpHeldChat( bool bForceAll )
 		const GhHeldLine_t held = s_GhHeld[0];
 		s_GhHeld.Remove( 0 );
 
+		if ( held.bHeld && GhEmotes_TraceOn() )
+		{
+			char szWhy[96];
+			Q_snprintf( szWhy, sizeof( szWhy ), "line released after %d ms (%s)",
+						(int)( ( dNow - held.dArrived ) * 1000.0 ),
+						bForceAll ? "forced" : ( dNow >= held.dDeadline ? "deadline" : "answered" ) );
+			GhEmotes_TraceText( szWhy );
+		}
+
 		// m_ColorCustom is not a parameter - it is set by the caller just before
 		// the call and read much later, in GetTextColorForClient. Without this,
 		// two held lines from two differently coloured ghosts would both render
@@ -2252,7 +2262,8 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	held.nBadge[1] = nBadge2;
 	held.nSource = nSource;
 	held.bHeld = bHeld;
-	held.dDeadline = Plat_FloatTime() + (double)GhEmotes_HoldSeconds();
+	held.dArrived = Plat_FloatTime();
+	held.dDeadline = held.dArrived + (double)GhEmotes_HoldSeconds();
 
 	GhPumpHeldChat( false );
 
