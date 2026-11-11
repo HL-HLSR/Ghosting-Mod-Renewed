@@ -235,7 +235,7 @@ struct GhNoticeStart {
 
 enum GhNoticeClose {
 	GH_NOTICE_CLOSE_OK,		// the OK button (or Enter on it)
-	GH_NOTICE_CLOSE_X,		// the window's X (or Esc): as OK without the tick
+	GH_NOTICE_CLOSE_X,		// the window's X (or Esc where vgui lets it close a modal frame): as OK without the tick
 	GH_NOTICE_CLOSE_LEVEL	// a level or demo started under it (console, lab automation): not dismissed
 };
 
