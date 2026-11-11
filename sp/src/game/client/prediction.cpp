@@ -1770,6 +1770,23 @@ void CPrediction::SetViewOrigin( Vector& org )
 	if ( !player )
 		return;
 
+	// gh: a demo segment recorded at a load has signon frames with an empty cmdinfo (origin
+	// 0,0,0) whose ticks fall between its first packets, and the engine's demo view
+	// interpolation then moves the player out of the world origin for ~0.1 s. Such a point
+	// lies on the line from 0,0,0 to where the network puts the player: keep that position.
+	if ( engine->IsPlayingDemo() )
+	{
+		const Vector net = player->GetNetworkOrigin();
+		const float flNet2 = net.LengthSqr();
+		if ( flNet2 > 64.0f * 64.0f )
+		{
+			const float s = DotProduct( org, net ) / flNet2;
+			if ( s > -0.01f && s < 0.98f && ( org - net ).Length() > 32.0f &&
+				( org - net * s ).Length() < 0.02f * sqrtf( flNet2 ) + 1.0f )
+				return;
+		}
+	}
+
 	player->SetLocalOrigin( org );
 	player->m_vecNetworkOrigin = org;
 
