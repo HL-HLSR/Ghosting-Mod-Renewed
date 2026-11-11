@@ -16,3 +16,5 @@ void GhDemoCancelPlayback();
 // Client display only: held, validated recorded local seconds, never a clock
 // written back to the server. False until a timer-bearing record is available.
 bool GhDemoGetRecordedHudTime(float& seconds);
+// -ghrender: a recorded run timer message (seconds) reached the HUD.
+void GhDemoRenderTimerMessage(float seconds);

@@ -469,6 +469,8 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 	}
 	m_bHaveTimeMessage=true;
 	m_iMessageDemoTick=engine->IsPlayingDemo()?engine->GetDemoPlaybackTick():-1;
+	if(engine->IsPlayingDemo())
+		GhDemoRenderTimerMessage(newTicks*(gpGlobals->interval_per_tick>0.0f?gpGlobals->interval_per_tick:0.01f));
 	m_bTimeAdvancing = (newTicks > totalTicks);
 	totalTicks = newTicks;
 	m_dTimeRecvStamp = Plat_FloatTime();
