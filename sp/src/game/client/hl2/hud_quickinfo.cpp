@@ -117,7 +117,7 @@ void CHUDQuickInfo::Init( void )
 
 	m_lastAmmo		= 0;
 	// gh: unknown until the first Paint. This runs at every load and at every demo record or
-	// playback start (HudReset); health that is already low then is not a drop, no beep.
+	// playback start (HudReset); in a demo, health that is already low then is not a drop, no beep.
 	m_lastHealth	= INT_MIN;
 
 	m_warnAmmo		= false;
@@ -265,6 +265,9 @@ void CHUDQuickInfo::Paint()
 	
 	// Check our health for a warning
 	int	health	= player->GetHealth();
+	// Outside a demo the first health counts from 100, as in HL2: a low-HP load still beeps.
+	if ( m_lastHealth == INT_MIN && !engine->IsRecordingDemo() && !engine->IsPlayingDemo() )
+		m_lastHealth = 100;
 	if ( health != m_lastHealth )
 	{
 		const bool bDropped = m_lastHealth != INT_MIN;
