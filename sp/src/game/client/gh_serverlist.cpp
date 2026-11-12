@@ -949,6 +949,8 @@ void CGhServerBrowser::OnPageChanged()
 {
 	const int tab = CurrentTab();
 	Msg( GHSL_PREFIX "tab %d (%s)\n", tab, GhSl_TextUtf8( s_TabTitle[tab] ) );
+	if ( !IsVisible() )
+		return;		// AddPage posts this while the dialog is built hidden (gh_servers_* commands): no queries then
 	if ( !m_bAsked[tab] )
 		Refresh();	// also while another tab's refresh runs: the tabs ask independently
 }
@@ -1107,6 +1109,9 @@ bool CGhServerBrowser::AddAddress( const char *pszText )
 	if ( const GhSlEntry *pKnown = FindAny( e.szAddress ) )
 		e = *pKnown;
 	e.state = GHSL_S_IDLE;
+	e.nTries = 0;			// a fresh query, not the other tab's tries and request id
+	e.requestId = 0;
+	e.nRenewals = 0;
 	const int index = fav.AddToTail( e );
 	SaveTab( GHSL_PAGE_FAV );
 	RebuildRows( GHSL_PAGE_FAV );
