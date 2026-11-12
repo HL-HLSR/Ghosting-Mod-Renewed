@@ -1265,6 +1265,7 @@ public:
 		SetDepressedBorder( NULL );
 		SetKeyFocusBorder( NULL );
 		SetContentAlignment( Label::a_west );
+		SetTextInset( 0, 0 );		// Button's 6 px inset; Menu.cpp gives its items 0 - text lines up with GameUI's
 	}
 };
 
@@ -1327,7 +1328,7 @@ public:
 		const int n = bMap ? 2 : 1;
 		int rx = 0, ry = 0;
 		ipanel()->GetAbsPos( root, rx, ry );
-		int y = iy + ih;
+		int y = iy + ih * 5 / 2;	// a gap of one and a half items under Quit (owner 2026-11-12)
 		int rw = 0, rt = 0;
 		ipanel()->GetSize( root, rw, rt );
 		m_bCorner = ( y + n * ih > ry + rt );
