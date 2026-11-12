@@ -32,6 +32,7 @@
 
 #include <vgui/IVGui.h>
 #include <vgui/IPanel.h>
+#include <vgui/IInput.h>
 #include <vgui/ISurface.h>
 #include <vgui/ILocalize.h>
 #include <vgui_controls/Frame.h>
@@ -109,6 +110,7 @@ enum GhSlTextId {
 	GHSL_RACE_LOADING,
 	GHSL_RACE_STAGING,
 	GHSL_RACE_RUNNING,
+	GHSL_MENU_DISCONNECT,
 	GHSL_MENU_RACE,
 	GHSL_TEXT_COUNT
 };
@@ -159,7 +161,8 @@ static const char *const s_GhSlTextUtf8[GHSL_TEXT_COUNT][2] = {
 	{ "\xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD0\xB0: \xD0\xB7\xD0\xB0\xD0\xB3\xD1\x80\xD1\x83\xD0\xB7\xD0\xBA\xD0\xB0", "race: loading" },	// RACE_LOADING
 	{ "\xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD0\xB0: \xD0\xBD\xD0\xB0 \xD1\x81\xD1\x82\xD0\xB0\xD1\x80\xD1\x82\xD0\xB5", "race: at the start" },	// RACE_STAGING
 	{ "\xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD0\xB0 \xD0\xB8\xD0\xB4\xD1\x91\xD1\x82", "race running" },	// RACE_RUNNING
-	{ "\xD0\x9D\xD0\x90\xD0\xA7\xD0\x90\xD0\xA2\xD0\xAC \xD0\x93\xD0\x9E\xD0\x9D\xD0\x9A\xD0\xA3", "START RACE" },	// MENU_RACE (the game menu's entry)
+	{ "\xD0\x9E\xD0\xA2\xD0\x9A\xD0\x9B\xD0\xAE\xD0\xA7\xD0\x98\xD0\xA2\xD0\xAC\xD0\xA1\xD0\xAF", "DISCONNECT" },	// MENU_DISCONNECT (the game menu's button)
+	{ "\xD0\x9D\xD0\x90\xD0\xA7\xD0\x90\xD0\xA2\xD0\xAC \xD0\x93\xD0\x9E\xD0\x9D\xD0\x9A\xD0\xA3", "START RACE" },	// MENU_RACE (the game menu's button)
 };
 
 static bool s_bRussian = false;
@@ -1177,27 +1180,14 @@ void GhServerList_Open()
 }
 
 //-----------------------------------------------------------------------------
-// The game menu's online entries: Disconnect and Start race
+// The game menu's online buttons: Disconnect and Start race
 //
-// GameMenu.res lists them first ("GhDisconnect", "GhRace"). GameUI (a closed engine DLL) has no
-// "only while online" flag, and in game it applies its own flags to the menu's items every frame,
-// so hiding them would not hold (lab-seen 2026-11-11). Instead, while server.dll is not connected
-// to a ghost server, the two are taken out of the menu panel (no parent, hidden): GameUI's pass
-// no longer reaches them and the menu lays itself out without them. Connected, they go back in
-// and GameUI shows them like any other item (Start race is "OnlyInGame": a race needs a map).
-// GameUI's panels are reached only through vgui2's shared panel interface and messages (IPanel,
-// "GetText", "SetText", "Invalidate"), never as C++ objects: GameUI's classes are not this DLL's.
+// Two buttons of this DLL, shown while server.dll is connected to a ghost server, at the top of
+// GameUI's menu area: a panel under GameUI's root (like the Servers dialog), so they show and hide
+// with GameUI. GameUI's own panels are only read (where its menu, items and title are), never
+// changed: taking items out of its menu crashed GameUI (2026-11-12, GameUI.dll+0xE7DB6).
 //-----------------------------------------------------------------------------
 bool GhostHud_RaceActive();	// GhostHud.cpp
-
-// GameUI names a menu item's panel after its "label" (lab-seen 2026-11-11).
-static const char *const s_GhMenuItemNames[2] = { "#GameUI_GameMenu_Disconnect", "START RACE" };
-static VPanelHandle s_hGhMenuItem[2];
-static VPanelHandle s_hGhMenu;		// GameUI's menu, the items' home
-static double s_flGhMenuNextFind = 0.0;
-static int s_nGhMenuTries = 0;
-static int s_nGhMenuLogged = -1;	// the state the console last heard about
-static int s_nGhMenuStray = 0;		// times an item out of the menu was found shown (something else showed it)
 
 typedef bool ( *GhOnlineConnectedFn )();
 
@@ -1216,117 +1206,176 @@ static bool GhMenu_Connected()
 	return s_pfn && s_pfn();
 }
 
-static VPANEL GhMenu_Find( VPANEL panel, const char *pszName, int depth )
+// The first panel of class pszClass under panel, depth first (read only).
+static VPANEL GhMenu_FindClass( VPANEL panel, const char *pszClass, int depth )
 {
-	if ( !Q_strcmp( ipanel()->GetName( panel ), pszName ) && Q_stristr( ipanel()->GetClassName( panel ), "MenuItem" ) )
+	if ( !Q_strcmp( ipanel()->GetClassName( panel ), pszClass ) )
 		return panel;
-	if ( depth >= 4 )	// GameUI's root, its base panel, the menu, the item
+	if ( depth >= 2 )	// GameUI's root, its base panel, the menu
 		return 0;
 	for ( int i = 0; i < ipanel()->GetChildCount( panel ); ++i )
 	{
-		VPANEL found = GhMenu_Find( ipanel()->GetChild( panel, i ), pszName, depth + 1 );
+		VPANEL found = GhMenu_FindClass( ipanel()->GetChild( panel, i ), pszClass, depth + 1 );
 		if ( found )
 			return found;
 	}
 	return 0;
 }
 
-static void GhMenu_Send( VPANEL panel, KeyValues *msg )
+// The topmost shown item of GameUI's menu (read only). False when none is laid out.
+static bool GhMenu_TopItem( VPANEL menu, int &x, int &y, int &wide, int &tall )
 {
-	if ( panel )
-		ipanel()->SendMessage( panel, msg, 0 );
-	msg->deleteThis();
-}
-
-// The menu and its owner (which places it on the screen) lay themselves out again.
-static void GhMenu_Relayout( VPANEL menu )
-{
-	GhMenu_Send( menu, new KeyValues( "Invalidate" ) );
-	GhMenu_Send( ipanel()->GetParent( menu ), new KeyValues( "Invalidate" ) );
-}
-
-// Puts each item in the menu (bIn) or takes it out, hidden.
-static void GhMenu_Place( VPANEL menu, bool bIn )
-{
-	bool bMoved = false;
-	for ( int k = 0; k < 2; ++k )
+	bool bFound = false;
+	for ( int i = 0; i < ipanel()->GetChildCount( menu ); ++i )
 	{
-		VPANEL item = s_hGhMenuItem[k].Get();
-		if ( !item )
+		VPANEL child = ipanel()->GetChild( menu, i );
+		if ( !ipanel()->IsVisible( child ) || !Q_stristr( ipanel()->GetClassName( child ), "MenuItem" ) )
 			continue;
-		const bool bHome = ( ipanel()->GetParent( item ) == menu );
-		if ( !bHome && ipanel()->IsVisible( item ) )
-			++s_nGhMenuStray;
-		if ( bIn && !bHome )
+		int cx, cy, cw, ct;
+		ipanel()->GetAbsPos( child, cx, cy );
+		ipanel()->GetSize( child, cw, ct );
+		if ( ct > 0 && ( !bFound || cy < y ) )
 		{
-			ipanel()->SetParent( item, menu );
-			ipanel()->SetVisible( item, k == 0 || engine->IsInGame() );
-			bMoved = true;
-		}
-		else if ( !bIn && ( bHome || ipanel()->IsVisible( item ) ) )
-		{
-			ipanel()->SetVisible( item, false );
-			ipanel()->SetParent( item, 0 );
-			bMoved = true;
+			x = cx; y = cy; wide = cw; tall = ct;
+			bFound = true;
 		}
 	}
-	if ( bMoved )
-		GhMenu_Relayout( menu );
+	return bFound;
 }
 
-static void GhMenu_Sync()
+// The lowest edge of GameUI's title above its menu (its GameMenuButton* buttons, read only); 0 if none.
+static int GhMenu_TitleBottom( VPANEL basePanel, int menuTop )
 {
-	VPANEL menu = s_hGhMenu.Get();
-	// GameUI may rebuild its items in the same menu panel: a lost item means look again.
-	if ( menu && ( !s_hGhMenuItem[0].Get() || !s_hGhMenuItem[1].Get() ) )
+	int bottom = 0;
+	for ( int i = 0; basePanel && i < ipanel()->GetChildCount( basePanel ); ++i )
 	{
-		s_hGhMenu.Set( 0 );
-		menu = 0;
+		VPANEL child = ipanel()->GetChild( basePanel, i );
+		if ( !ipanel()->IsVisible( child ) || Q_strncmp( ipanel()->GetName( child ), "GameMenuButton", 14 ) )
+			continue;
+		int cx, cy, cw, ct;
+		ipanel()->GetAbsPos( child, cx, cy );
+		ipanel()->GetSize( child, cw, ct );
+		if ( cy < menuTop )
+			bottom = MAX( bottom, cy + ct );
 	}
-	if ( !menu && Plat_FloatTime() >= s_flGhMenuNextFind )
+	return bottom;
+}
+
+// One button, drawn like GameUI's menu items (platform SourceScheme: MenuLarge, MainMenu.*).
+class CGhMenuButton : public Button
+{
+	DECLARE_CLASS_SIMPLE( CGhMenuButton, Button );
+public:
+	CGhMenuButton( Panel *parent, const char *name, const wchar_t *text, const char *cmd )
+		: BaseClass( parent, name, text, parent, cmd )
 	{
-		// GameUI makes its menu at start (and again if it remakes it; the old items went with the
-		// old menu). Every frame for the first 600 tries, so a new menu never shows Disconnect for
-		// long; then once a second (a GameMenu.res without the two entries).
-		s_flGhMenuNextFind = ( ++s_nGhMenuTries > 600 ) ? Plat_FloatTime() + 1.0 : 0.0;
-		VPANEL root = enginevgui->GetPanel( PANEL_GAMEUIDLL );
-		VPANEL item0 = root ? GhMenu_Find( root, s_GhMenuItemNames[0], 0 ) : 0;
-		VPANEL item1 = root ? GhMenu_Find( root, s_GhMenuItemNames[1], 0 ) : 0;
-		if ( item0 && item1 && ipanel()->GetParent( item0 ) == ipanel()->GetParent( item1 ) )
+		SetKeyBoardInputEnabled( false );
+	}
+	virtual void ApplySchemeSettings( IScheme *pScheme )
+	{
+		BaseClass::ApplySchemeSettings( pScheme );
+		const Color clear( 0, 0, 0, 0 );
+		SetFont( pScheme->GetFont( "MenuLarge", IsProportional() ) );
+		SetDefaultColor( GetSchemeColor( "MainMenu.TextColor", pScheme ), clear );
+		SetArmedColor( GetSchemeColor( "MainMenu.ArmedTextColor", pScheme ), clear );
+		SetDepressedColor( GetSchemeColor( "MainMenu.DepressedTextColor", pScheme ), clear );
+		SetDefaultBorder( NULL );
+		SetDepressedBorder( NULL );
+		SetKeyFocusBorder( NULL );
+		SetContentAlignment( Label::a_west );
+	}
+};
+
+class CGhMenuButtons : public Panel
+{
+	DECLARE_CLASS_SIMPLE( CGhMenuButtons, Panel );
+public:
+	CGhMenuButtons( VPANEL parent ) : BaseClass( NULL, "GhMenuButtons" ), m_bCorner( false ), m_flNextFind( 0.0 )
+	{
+		SetParent( parent );
+		SetScheme( "SourceScheme" );	// GameUI's scheme: the menu's font and colours
+		SetPaintBackgroundEnabled( false );
+		SetKeyBoardInputEnabled( false );
+		SetZPos( 10 );
+		m_pButton[0] = new CGhMenuButton( this, "GhDisconnect", GhSl_Text( GHSL_MENU_DISCONNECT ), "disconnect" );
+		m_pButton[1] = new CGhMenuButton( this, "GhRace", GhSl_Text( GHSL_MENU_RACE ), "race" );
+		SetVisible( false );
+	}
+
+	virtual void OnCommand( const char *command )
+	{
+		if ( !Q_strcmp( command, "disconnect" ) )
+			engine->ClientCmd_Unrestricted( "gh_servers_disconnect" );
+		else if ( !Q_strcmp( command, "race" ) )
+			engine->ClientCmd_Unrestricted( "gh_servers_race" );
+		else
+			BaseClass::OnCommand( command );
+	}
+
+	// Every frame: shown while connected and GameUI's menu is up (Start race only on a real map),
+	// right above GameUI's top item when that leaves its title clear; otherwise in the screen's top
+	// left, in line with the menu (HL2's title sits right on the menu: lab 2026-11-12, 1280x720).
+	void Place( bool bOnline )
+	{
+		VPANEL root = GetVParent();
+		VPANEL menu = m_hGameMenu.Get();
+		if ( !menu && Plat_FloatTime() >= m_flNextFind )
 		{
-			menu = ipanel()->GetParent( item0 );
-			s_hGhMenu.Set( menu );
-			s_nGhMenuTries = 0;
-			s_hGhMenuItem[0].Set( item0 );
-			s_hGhMenuItem[1].Set( item1 );
-			// Start race in the language GameUI shows Disconnect in (its own localization, from
-			// the start language), so the two never differ: Cyrillic there, Russian here.
-			KeyValues *kv = new KeyValues( "GetText" );
-			bool bCyrillic = false;
-			if ( ipanel()->RequestInfo( item0, kv ) )
-			{
-				for ( const wchar_t *w = kv->GetWString( "text" ); *w && !bCyrillic; ++w )
-					bCyrillic = ( *w >= 0x0400 && *w <= 0x04FF );
-			}
-			kv->deleteThis();
-			wchar_t text[64];
-			V_UTF8ToUnicode( s_GhSlTextUtf8[GHSL_MENU_RACE][bCyrillic ? 0 : 1], text, sizeof( text ) );
-			KeyValues *msg = new KeyValues( "SetText" );
-			msg->SetWString( "text", text );
-			GhMenu_Send( item1, msg );
-			GhMenu_Relayout( menu );
+			m_flNextFind = Plat_FloatTime() + 1.0;
+			menu = root ? GhMenu_FindClass( root, "CGameMenu", 0 ) : 0;
+			m_hGameMenu.Set( menu );
 		}
+		int ix = 0, iy = 0, iw = 0, ih = 0;
+		if ( !bOnline || !menu || !ipanel()->IsVisible( menu ) || !GhMenu_TopItem( menu, ix, iy, iw, ih ) )
+		{
+			if ( IsVisible() )
+				SetVisible( false );
+			return;
+		}
+		const bool bMap = engine->IsInGame() && !engine->IsLevelMainMenuBackground();
+		const int n = bMap ? 2 : 1;
+		int rx = 0, ry = 0;
+		ipanel()->GetAbsPos( root, rx, ry );
+		int y = iy - n * ih;
+		m_bCorner = ( y < GhMenu_TitleBottom( ipanel()->GetParent( menu ), iy ) );
+		if ( m_bCorner )
+			y = ih / 2;
+		SetBounds( ix - rx, y - ry, iw, n * ih );
+		for ( int k = 0; k < 2; ++k )
+		{
+			m_pButton[k]->SetBounds( 0, k * ih, iw, ih );
+			m_pButton[k]->SetVisible( k < n );
+		}
+		if ( !IsVisible() )
+			SetVisible( true );
 	}
-	if ( !menu )
-		return;
+
+	Button *m_pButton[2];
+	bool m_bCorner;
+	VPanelHandle m_hGameMenu;
+	double m_flNextFind;
+};
+
+static DHANDLE<CGhMenuButtons> s_hGhMenuButtons;
+static int s_nGhMenuLogged = -1;	// the state the console last heard about
+
+static void GhMenu_Update()
+{
+	if ( !s_hGhMenuButtons.Get() )
+	{
+		VPANEL root = enginevgui->GetPanel( PANEL_GAMEUIDLL );
+		if ( !root )
+			return;
+		s_hGhMenuButtons = new CGhMenuButtons( root );
+	}
 	const bool bOnline = GhMenu_Connected();
-	GhMenu_Place( menu, bOnline );
-	const int nState = bOnline ? ( engine->IsInGame() ? 2 : 1 ) : 0;
+	s_hGhMenuButtons->Place( bOnline );
+	const int nState = bOnline ? ( engine->IsInGame() && !engine->IsLevelMainMenuBackground() ? 2 : 1 ) : 0;
 	if ( nState != s_nGhMenuLogged )
 	{
 		s_nGhMenuLogged = nState;
 		static const char *const s_pszState[3] = {
-			"Disconnect and Start race hidden (not connected to a ghost server)",
+			"no Disconnect / Start race (not connected to a ghost server)",
 			"Disconnect shown (connected to a ghost server, no map: Start race needs one)",
 			"Disconnect and Start race shown (connected to a ghost server)" };
 		Msg( GHSL_PREFIX "game menu: %s\n", s_pszState[nState] );
@@ -1347,26 +1396,17 @@ public:
 		(void)frametime;
 		if ( s_hDialog.Get() )
 			s_hDialog->Poll();
-		GhMenu_Sync();
+		GhMenu_Update();
 	}
 	virtual void Shutdown()
 	{
 		if ( s_hDialog.Get() )
 			s_hDialog->MarkForDeletion();
 		s_hDialog = NULL;
+		if ( s_hGhMenuButtons.Get() )
+			s_hGhMenuButtons->MarkForDeletion();
+		s_hGhMenuButtons = NULL;
 		GhSlNet_Close();
-		// The two menu items back home (hidden), so GameUI frees them with its menu.
-		if ( VPANEL menu = s_hGhMenu.Get() )
-		{
-			for ( int k = 0; k < 2; ++k )
-			{
-				if ( VPANEL item = s_hGhMenuItem[k].Get() )
-				{
-					if ( ipanel()->GetParent( item ) != menu )
-						ipanel()->SetParent( item, menu );
-				}
-			}
-		}
 	}
 };
 static CGhServerListSystem s_GhServerListSystem;
@@ -1465,64 +1505,67 @@ CON_COMMAND( gh_servers_race, "Start a race on the ghost server, or join the one
 
 #ifdef GH_NOTICE_LAB_HOOKS
 // Lab builds only (build-notice-lab-client.cmd; never in a release DLL), for check_menu_lab.py:
-// "print" lists GameUI's menu items as vgui2 sees them (ours by their GameMenu.res keys; one out
-// of the menu counts as hidden), "press GhDisconnect|GhRace" fires one the way a click does (the
-// item's own "PressButton").
-CON_COMMAND( _gh_menu_lab, "lab: print | press GhDisconnect|GhRace" )
+// prints the two buttons, GameUI's menu items (read only) and where vgui's cursor is and what it
+// is over, so a check can aim real mouse messages and see they arrived.
+CON_COMMAND( _gh_menu_lab, "lab: print the game menu's online buttons, GameUI's items and the cursor | type <letters>" )
 {
-	static const char *const s_pszKeys[2] = { "GhDisconnect", "GhRace" };
-	VPANEL menu = s_hGhMenu.Get();
-	if ( args.ArgC() >= 3 && !Q_strcmp( args[1], "press" ) )
+	if ( args.ArgC() >= 3 && !Q_strcmp( args[1], "type" ) )
 	{
-		VPANEL target = 0;
-		for ( int k = 0; k < 2; ++k )
+		// Letters as vgui's input hands a typed key to the panel with key focus (its "KeyTyped" message):
+		// the hidden lab desktop gets no keyboard of its own.
+		VPANEL focus = input()->GetFocus();
+		for ( const char *p = args[2]; *p && focus; ++p )
 		{
-			if ( !Q_strcmp( args[2], s_pszKeys[k] ) )
-				target = s_hGhMenuItem[k].Get();
+			KeyValues *msg = new KeyValues( "KeyTyped", "unichar", *p );
+			ipanel()->SendMessage( focus, msg, 0 );
+			msg->deleteThis();
 		}
-		GhMenu_Send( target, new KeyValues( "PressButton" ) );
-		Msg( GHSL_PREFIX "game menu lab: %s %s\n", target ? "pressed" : "no item", args[2] );
+		Msg( GHSL_PREFIX "game menu lab: typed %s into %s\n", args[2], focus ? ipanel()->GetName( focus ) : "-" );
 		return;
 	}
-	int x = 0, y = 0, wide = 0, tall = 0, sw = 0, sh = 0;
-	for ( int k = 0; k < 2; ++k )
+	int x = 0, y = 0, wide = 0, tall = 0;
+	CGhMenuButtons *pButtons = s_hGhMenuButtons.Get();
+	if ( pButtons )
 	{
-		VPANEL item = s_hGhMenuItem[k].Get();
-		if ( !item )
-			continue;
-		const bool bIn = ( ipanel()->GetParent( item ) == menu );
-		ipanel()->GetAbsPos( item, x, y );
-		ipanel()->GetSize( item, wide, tall );
-		Msg( GHSL_PREFIX "game menu lab: item %s visible=%d y=%d tall=%d\n", s_pszKeys[k],
-			bIn && ipanel()->IsVisible( item ) ? 1 : 0, bIn ? y : 0, bIn ? tall : 0 );
-		KeyValues *kv = new KeyValues( "GetText" );
-		char utf8[256] = { 0 };
-		if ( ipanel()->RequestInfo( item, kv ) )
-			GhSl_ToUtf8( kv->GetWString( "text" ), utf8, sizeof( utf8 ) );
-		kv->deleteThis();
-		Msg( GHSL_PREFIX "game menu lab: text %s %s\n", s_pszKeys[k], utf8 );
+		pButtons->GetBounds( x, y, wide, tall );
+		Msg( GHSL_PREFIX "game menu lab: buttons visible=%d corner=%d x=%d y=%d wide=%d tall=%d race=%d\n",
+			pButtons->IsVisible() && ipanel()->IsVisible( pButtons->GetVParent() ) ? 1 : 0, pButtons->m_bCorner ? 1 : 0,
+			x, y, wide, tall, pButtons->m_pButton[1]->IsVisible() ? 1 : 0 );
+		for ( int k = 0; k < 2; ++k )
+		{
+			wchar_t wbuf[128];
+			char utf8[256];
+			pButtons->m_pButton[k]->GetText( wbuf, sizeof( wbuf ) );
+			GhSl_ToUtf8( wbuf, utf8, sizeof( utf8 ) );
+			Msg( GHSL_PREFIX "game menu lab: text %s %s\n", pButtons->m_pButton[k]->GetName(), utf8 );
+		}
 	}
+	VPANEL menu = pButtons ? pButtons->m_hGameMenu.Get() : 0;
 	for ( int i = 0; menu && i < ipanel()->GetChildCount( menu ); ++i )
 	{
 		VPANEL child = ipanel()->GetChild( menu, i );
-		if ( !Q_stristr( ipanel()->GetClassName( child ), "MenuItem" ) || child == s_hGhMenuItem[0].Get()
-			|| child == s_hGhMenuItem[1].Get() )
+		if ( !Q_stristr( ipanel()->GetClassName( child ), "MenuItem" ) )
 			continue;
 		ipanel()->GetAbsPos( child, x, y );
 		ipanel()->GetSize( child, wide, tall );
-		Msg( GHSL_PREFIX "game menu lab: item %s visible=%d y=%d tall=%d\n", ipanel()->GetName( child ),
-			ipanel()->IsVisible( child ) ? 1 : 0, y, tall );
+		Msg( GHSL_PREFIX "game menu lab: item %s visible=%d x=%d y=%d wide=%d tall=%d\n", ipanel()->GetName( child ),
+			ipanel()->IsVisible( child ) ? 1 : 0, x, y, wide, tall );
 	}
-	x = y = wide = tall = 0;
+	int mx = 0, my = 0, mw = 0, mt = 0, cx = 0, cy = 0, sw = 0, sh = 0;
 	if ( menu )
 	{
-		ipanel()->GetAbsPos( menu, x, y );
-		ipanel()->GetSize( menu, wide, tall );
+		ipanel()->GetAbsPos( menu, mx, my );
+		ipanel()->GetSize( menu, mw, mt );
 	}
+	input()->GetCursorPos( cx, cy );
+	VPANEL over = input()->GetMouseOver();
 	surface()->GetScreenSize( sw, sh );
-	Msg( GHSL_PREFIX "game menu lab: state online=%d ingame=%d found=%d stray=%d menu_y=%d menu_tall=%d "
-		"menu_visible=%d screen_tall=%d russian=%d\n", GhMenu_Connected() ? 1 : 0, engine->IsInGame() ? 1 : 0,
-		( s_hGhMenuItem[0].Get() ? 1 : 0 ) + ( s_hGhMenuItem[1].Get() ? 1 : 0 ), s_nGhMenuStray, y, tall,
-		menu && ipanel()->IsVisible( menu ) ? 1 : 0, sh, s_bRussian ? 1 : 0 );
+	Msg( GHSL_PREFIX "game menu lab: state online=%d map=%d background=%d menu_visible=%d menu_x=%d menu_y=%d "
+		"menu_wide=%d menu_tall=%d title_bottom=%d screen=%dx%d cursor=%d,%d over=%s focus=%s russian=%d\n",
+		GhMenu_Connected() ? 1 : 0, engine->IsInGame() ? 1 : 0, engine->IsLevelMainMenuBackground() ? 1 : 0,
+		menu && ipanel()->IsVisible( menu ) ? 1 : 0, mx, my, mw, mt,
+		menu ? GhMenu_TitleBottom( ipanel()->GetParent( menu ), my ) : 0, sw, sh, cx, cy,
+		over ? ipanel()->GetName( over ) : "-", input()->GetFocus() ? ipanel()->GetName( input()->GetFocus() ) : "-",
+		s_bRussian ? 1 : 0 );
 }
 #endif
