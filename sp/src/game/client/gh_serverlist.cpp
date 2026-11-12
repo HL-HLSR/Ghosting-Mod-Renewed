@@ -40,6 +40,10 @@
 #include <vgui_controls/Button.h>
 #include <vgui_controls/TextEntry.h>
 #include <vgui_controls/Label.h>
+#include <vgui_controls/PropertySheet.h>
+#include <vgui_controls/Menu.h>
+#include <vgui_controls/MenuItem.h>
+#include <vgui_controls/InputDialog.h>
 #include <vgui_controls/PHandle.h>
 #include "ienginevgui.h"
 #include "filesystem.h"
@@ -112,6 +116,25 @@ enum GhSlTextId {
 	GHSL_RACE_RUNNING,
 	GHSL_MENU_DISCONNECT,
 	GHSL_MENU_RACE,
+	GHSL_TAB_FAVORITES,
+	GHSL_TAB_HISTORY,
+	GHSL_TAB_LAN,
+	GHSL_BTN_REFRESH_ALL,
+	GHSL_BTN_ADD_SERVER,
+	GHSL_MENU_INFO,
+	GHSL_MENU_REFRESH,
+	GHSL_MENU_FAVORITE,
+	GHSL_MENU_UNFAVORITE,
+	GHSL_INFO_ADDRESS,
+	GHSL_INFO_VERSION,
+	GHSL_INFO_PING,
+	GHSL_INFO_PLAYERS,
+	GHSL_RACE_NONE,
+	GHSL_AND_MORE,
+	GHSL_ST_HISTORY_EMPTY,
+	GHSL_ST_LAN_EMPTY,
+	GHSL_ST_LAN_SCAN,
+	GHSL_ST_ALREADY,
 	GHSL_TEXT_COUNT
 };
 
@@ -163,6 +186,25 @@ static const char *const s_GhSlTextUtf8[GHSL_TEXT_COUNT][2] = {
 	{ "\xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD0\xB0 \xD0\xB8\xD0\xB4\xD1\x91\xD1\x82", "race running" },	// RACE_RUNNING
 	{ "\xD0\x9E\xD0\xA2\xD0\x9A\xD0\x9B\xD0\xAE\xD0\xA7\xD0\x98\xD0\xA2\xD0\xAC\xD0\xA1\xD0\xAF", "DISCONNECT" },	// MENU_DISCONNECT (the game menu's button)
 	{ "\xD0\x9D\xD0\x90\xD0\xA7\xD0\x90\xD0\xA2\xD0\xAC \xD0\x93\xD0\x9E\xD0\x9D\xD0\x9A\xD0\xA3", "START RACE" },	// MENU_RACE (the game menu's button)
+	{ "\xD0\x98\xD0\xB7\xD0\xB1\xD1\x80\xD0\xB0\xD0\xBD\xD0\xBD\xD0\xBE\xD0\xB5", "Favorites" },	// TAB_FAVORITES
+	{ "\xD0\x98\xD1\x81\xD1\x82\xD0\xBE\xD1\x80\xD0\xB8\xD1\x8F", "History" },	// TAB_HISTORY
+	{ "\xD0\x9B\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xBB\xD1\x8C\xD0\xBD\xD0\xB0\xD1\x8F \xD1\x81\xD0\xB5\xD1\x82\xD1\x8C", "LAN" },	// TAB_LAN
+	{ "\xD0\x9E\xD0\xB1\xD0\xBD\xD0\xBE\xD0\xB2\xD0\xB8\xD1\x82\xD1\x8C \xD0\xB2\xD1\x81\xD0\xB5", "Refresh all" },	// BTN_REFRESH_ALL
+	{ "\xD0\x94\xD0\xBE\xD0\xB1\xD0\xB0\xD0\xB2\xD0\xB8\xD1\x82\xD1\x8C \xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80", "Add server" },	// BTN_ADD_SERVER
+	{ "\xD0\x98\xD0\xBD\xD1\x84\xD0\xBE\xD1\x80\xD0\xBC\xD0\xB0\xD1\x86\xD0\xB8\xD1\x8F \xD0\xBE \xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80\xD0\xB5", "Server info" },	// MENU_INFO
+	{ "\xD0\x9E\xD0\xB1\xD0\xBD\xD0\xBE\xD0\xB2\xD0\xB8\xD1\x82\xD1\x8C \xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80", "Refresh server" },	// MENU_REFRESH
+	{ "\xD0\x92 \xD0\xB8\xD0\xB7\xD0\xB1\xD1\x80\xD0\xB0\xD0\xBD\xD0\xBD\xD0\xBE\xD0\xB5", "Add to favorites" },	// MENU_FAVORITE
+	{ "\xD0\xA3\xD0\xB4\xD0\xB0\xD0\xBB\xD0\xB8\xD1\x82\xD1\x8C \xD0\xB8\xD0\xB7 \xD0\xB8\xD0\xB7\xD0\xB1\xD1\x80\xD0\xB0\xD0\xBD\xD0\xBD\xD0\xBE\xD0\xB3\xD0\xBE", "Remove from favorites" },	// MENU_UNFAVORITE
+	{ "\xD0\x90\xD0\xB4\xD1\x80\xD0\xB5\xD1\x81: %ls", "Address: %ls" },	// INFO_ADDRESS
+	{ "ghserver %ls, \xD0\xBF\xD1\x80\xD0\xBE\xD1\x82\xD0\xBE\xD0\xBA\xD0\xBE\xD0\xBB %d", "ghserver %ls, protocol %d" },	// INFO_VERSION
+	{ "\xD0\x9F\xD0\xB8\xD0\xBD\xD0\xB3: %d \xD0\xBC\xD1\x81", "Ping: %d ms" },	// INFO_PING
+	{ "\xD0\x98\xD0\xB3\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB8: %d \xD0\xB8\xD0\xB7 %d", "Players: %d of %d" },	// INFO_PLAYERS
+	{ "\xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD0\xB8 \xD0\xBD\xD0\xB5\xD1\x82", "no race" },	// RACE_NONE
+	{ "\xD0\xB8 \xD0\xB5\xD1\x89\xD1\x91 %d", "and %d more" },	// AND_MORE
+	{ "\xD0\x97\xD0\xB4\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBF\xD0\xBE\xD1\x8F\xD0\xB2\xD1\x8F\xD1\x82\xD1\x81\xD1\x8F \xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80\xD1\x8B, \xD0\xBA \xD0\xBA\xD0\xBE\xD1\x82\xD0\xBE\xD1\x80\xD1\x8B\xD0\xBC \xD0\xB2\xD1\x8B \xD0\xBF\xD0\xBE\xD0\xB4\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB0\xD0\xBB\xD0\xB8\xD1\x81\xD1\x8C.", "Servers you connect to show up here." },	// ST_HISTORY_EMPTY
+	{ "\xD0\x92 \xD0\xBB\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xBB\xD1\x8C\xD0\xBD\xD0\xBE\xD0\xB9 \xD1\x81\xD0\xB5\xD1\x82\xD0\xB8 \xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBE\xD0\xB2 \xD0\xBD\xD0\xB5 \xD0\xBD\xD0\xB0\xD0\xB9\xD0\xB4\xD0\xB5\xD0\xBD\xD0\xBE.", "No servers found on the LAN." },	// ST_LAN_EMPTY
+	{ "\xD0\x9F\xD0\xBE\xD0\xB8\xD1\x81\xD0\xBA \xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBE\xD0\xB2 \xD0\xB2 \xD0\xBB\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xBB\xD1\x8C\xD0\xBD\xD0\xBE\xD0\xB9 \xD1\x81\xD0\xB5\xD1\x82\xD0\xB8...", "Looking for servers on the LAN..." },	// ST_LAN_SCAN
+	{ "\xD0\x92\xD1\x8B \xD1\x83\xD0\xB6\xD0\xB5 \xD0\xBD\xD0\xB0 \xD1\x8D\xD1\x82\xD0\xBE\xD0\xBC \xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80\xD0\xB5: %ls.", "Already connected to %ls." },	// ST_ALREADY
 };
 
 static bool s_bRussian = false;
@@ -265,7 +307,229 @@ static void GhSl_CleanName( const char *pszIn, char *pOut, int nOut )
 }
 
 //-----------------------------------------------------------------------------
-// The dialog
+// The dialog: tabs like the engine's server browser (no Internet tab: there is no master server)
+//-----------------------------------------------------------------------------
+static bool GhMenu_Connected();	// below: server.dll's online state
+enum GhSlTab { GHSL_PAGE_FAV, GHSL_PAGE_HISTORY, GHSL_PAGE_LAN, GHSL_PAGE_COUNT };
+static const GhSlTextId s_TabTitle[GHSL_PAGE_COUNT] = { GHSL_TAB_FAVORITES, GHSL_TAB_HISTORY, GHSL_TAB_LAN };
+static const GhSlTextId s_TabEmpty[GHSL_PAGE_COUNT] = { GHSL_ST_EMPTY, GHSL_ST_HISTORY_EMPTY, GHSL_ST_LAN_EMPTY };
+// Favorites in the file they always had; history beside it (a build before tabs reads only the first).
+static const char *const s_pszTabFile[GHSL_PAGE_COUNT] = { GHSL_FILE, "cfg/gh_serverhistory.txt", NULL };
+static const int GHSL_MAX_HISTORY = 32;
+static const double GHSL_INFO_REFRESH = 5.0;	// the info dialog asks again this often while open
+static const double GHSL_LAN_SECONDS = 2.0;		// how long a LAN scan collects answers
+static const int GHSL_COLUMNS = 7;
+static const char *const s_pszColumn[GHSL_COLUMNS] = { "lock", "name", "players", "map", "ping", "version", "address" };
+
+static const char *GhSl_TextUtf8( GhSlTextId id )
+{
+	if ( !s_bLanguageKnown )
+		GhSl_PickLanguage();
+	return s_GhSlTextUtf8[id][s_bRussian ? 0 : 1];
+}
+
+static GhSlTextId GhSl_RaceText( int race )
+{
+	switch ( race )
+	{
+	case GH_SL_RACE_LOBBY: return GHSL_RACE_LOBBY;
+	case GH_SL_RACE_COUNTDOWN_MAP:
+	case GH_SL_RACE_COUNTDOWN_START: return GHSL_RACE_COUNTDOWN;
+	case GH_SL_RACE_LOADING: return GHSL_RACE_LOADING;
+	case GH_SL_RACE_STAGING: return GHSL_RACE_STAGING;
+	case GH_SL_RACE_RACING: return GHSL_RACE_RUNNING;
+	default: return GHSL_TEXT_COUNT;
+	}
+}
+
+// Lays buttons (listed left to right) out right to left from xRight, each as wide as its own text
+// needs, so a longer Russian label pushes its neighbour instead of running into it. Returns the
+// left edge of the leftmost one.
+static int GhSl_LayoutRight( Button *const *pButtons, int n, int xRight, int y, int tall, int gap )
+{
+	for ( int i = n - 1; i >= 0; --i )
+	{
+		int w = 0, t = 0;
+		pButtons[i]->GetContentSize( w, t );
+		w = MAX( w + 24, 80 );
+		xRight -= w;
+		pButtons[i]->SetBounds( xRight, y, w, tall );
+		xRight -= gap;
+	}
+	return xRight + gap;
+}
+
+static int GhSl_ButtonWidth( Button *pButton )
+{
+	int w = 0, t = 0;
+	pButton->GetContentSize( w, t );
+	return MAX( w + 24, 80 );
+}
+
+// A server list page. Valve's browser connects on a double-click; ListPanel itself only turns one
+// into an Enter key, which it does nothing with on the PC.
+class CGhSlList : public ListPanel
+{
+	DECLARE_CLASS_SIMPLE( CGhSlList, ListPanel );
+public:
+	CGhSlList( Panel *parent, const char *name ) : BaseClass( parent, name ) {}
+	virtual void OnMouseDoublePressed( MouseCode code )
+	{
+		if ( code != MOUSE_LEFT )
+		{
+			BaseClass::OnMouseDoublePressed( code );
+			return;
+		}
+		OnMousePressed( code );
+		if ( GetSelectedItemsCount() > 0 )
+			PostActionSignal( new KeyValues( "ListPanelItemChosen", "itemID", GetSelectedItem( 0 ) ) );
+	}
+};
+
+static void GhSl_SetHeaders( ListPanel *pList, const GhSlTextId *pIds, int n )
+{
+	for ( int i = 0; i < n; ++i )
+	{
+		wchar_t buf[64];
+		Q_wcsncpy( buf, GhSl_Text( pIds[i] ), sizeof( buf ) );
+		pList->SetColumnHeaderText( i, buf );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Server info (like the engine's "Server info"): one server's details and players, asked again
+// every few seconds while it is open (CGhServerBrowser::Poll).
+//-----------------------------------------------------------------------------
+class CGhServerInfo : public Frame
+{
+	DECLARE_CLASS_SIMPLE( CGhServerInfo, Frame );
+public:
+	explicit CGhServerInfo( VPANEL parent );
+	void Show( const GhSlEntry &e );
+	void Print();
+	char m_szAddress[24];
+	double m_flNextRefresh;
+protected:
+	virtual void OnCommand( const char *command );
+	virtual void PerformLayout();
+private:
+	enum { LINES = 6 };
+	Label *m_pLine[LINES];
+	ListPanel *m_pPlayers;
+	Button *m_pButton[3];		// Connect, Refresh, Close
+};
+
+static DHANDLE<CGhServerInfo> s_hInfo;
+
+CGhServerInfo::CGhServerInfo( VPANEL parent ) : BaseClass( NULL, "GhServerInfo" )
+{
+	SetParent( parent );
+	SetScheme( scheme()->LoadSchemeFromFile( "resource/SourceScheme.res", "SourceScheme" ) );
+	SetProportional( false );
+	SetDeleteSelfOnClose( true );
+	SetSizeable( true );
+	SetMinimizeButtonVisible( false );
+	SetMaximizeButtonVisible( false );
+	SetMinimumSize( 360, 320 );
+	SetSize( 480, 420 );
+	SetTitle( GhSl_Text( GHSL_MENU_INFO ), true );
+	m_szAddress[0] = 0;
+	m_flNextRefresh = 0.0;
+	for ( int i = 0; i < LINES; ++i )
+		m_pLine[i] = new Label( this, VarArgs( "InfoLine%d", i ), L"" );
+	m_pPlayers = new ListPanel( this, "InfoPlayers" );
+	m_pPlayers->AddColumnHeader( 0, "pname", "", 200, 80, 2000, ListPanel::COLUMN_RESIZEWITHWINDOW );
+	m_pPlayers->AddColumnHeader( 1, "plauncher", "", 100, 60, 300 );
+	m_pPlayers->AddColumnHeader( 2, "prole", "", 140, 60, 600 );
+	const GhSlTextId pcols[] = { GHSL_PCOL_NAME, GHSL_PCOL_LAUNCHER, GHSL_PCOL_ROLE };
+	GhSl_SetHeaders( m_pPlayers, pcols, 3 );
+	m_pButton[0] = new Button( this, "InfoConnect", GhSl_Text( GHSL_BTN_CONNECT ), this, "connect" );
+	m_pButton[1] = new Button( this, "InfoRefresh", GhSl_Text( GHSL_BTN_REFRESH ), this, "refresh" );
+	m_pButton[2] = new Button( this, "InfoClose", GhSl_Text( GHSL_BTN_CLOSE ), this, "Close" );
+}
+
+void CGhServerInfo::PerformLayout()
+{
+	BaseClass::PerformLayout();
+	int x, y, wide, tall;
+	GetClientArea( x, y, wide, tall );
+	const int lineH = 20, btnH = 24, gap = 6;
+	for ( int i = 0; i < LINES; ++i )
+		m_pLine[i]->SetBounds( x, y + i * lineH, wide, lineH );
+	const int rowY = y + tall - btnH;
+	GhSl_LayoutRight( m_pButton, 3, x + wide, rowY, btnH, gap );
+	const int listY = y + LINES * lineH + gap;
+	m_pPlayers->SetBounds( x, listY, wide, MAX( 0, rowY - gap - listY ) );
+}
+
+void CGhServerInfo::Show( const GhSlEntry &e )
+{
+	Q_strncpy( m_szAddress, e.szAddress, sizeof( m_szAddress ) );
+	wchar_t buf[256], tmp[96];
+	const char *pszName = ( e.bHaveInfo && e.info.szName[0] ) ? e.info.szName : ( e.szSavedName[0] ? e.szSavedName : e.szAddress );
+	GhSl_ToWide( pszName, buf, sizeof( buf ) );
+	m_pLine[0]->SetText( buf );
+	GhSl_ToWide( e.szAddress, tmp, sizeof( tmp ) );
+	V_snwprintf( buf, ARRAYSIZE( buf ), GhSl_Text( GHSL_INFO_ADDRESS ), tmp );
+	m_pLine[1]->SetText( buf );
+	m_pPlayers->RemoveAll();
+	if ( !e.bHaveInfo || e.state == GHSL_S_NO_REPLY )
+	{
+		// What a refresh still running shows is the last answer; only a server that stopped
+		// answering loses it.
+		m_pLine[2]->SetText( GhSl_Text( e.state == GHSL_S_NO_REPLY ? GHSL_NO_REPLY : GHSL_ASKING ) );
+		for ( int i = 3; i < LINES; ++i )
+			m_pLine[i]->SetText( L"" );
+		return;
+	}
+	GhSl_ToWide( e.info.szVersion, tmp, sizeof( tmp ) );
+	V_snwprintf( buf, ARRAYSIZE( buf ), GhSl_Text( GHSL_INFO_VERSION ), tmp, e.info.protocol );
+	m_pLine[2]->SetText( buf );
+	V_snwprintf( buf, ARRAYSIZE( buf ), GhSl_Text( GHSL_INFO_PING ), e.nPingMs );
+	m_pLine[3]->SetText( buf );
+	const GhSlTextId race = GhSl_RaceText( e.info.race );
+	m_pLine[4]->SetText( GhSl_Text( race == GHSL_TEXT_COUNT ? GHSL_RACE_NONE : race ) );
+	V_snwprintf( buf, ARRAYSIZE( buf ), GhSl_Text( GHSL_INFO_PLAYERS ), e.info.players, e.info.maxPlayers );
+	m_pLine[5]->SetText( buf );
+	for ( int i = 0; i < e.info.nListed; ++i )
+	{
+		const GhSlPlayer &p = e.info.list[i];
+		wchar_t name[48], role[96];
+		GhSl_ToWide( p.szName, name, sizeof( name ) );
+		const wchar_t *launcher = ( p.flags & GH_SL_PLAYER_IDENTIFIED )
+			? GhSl_Text( ( p.flags & GH_SL_PLAYER_HLSR ) ? GHSL_HLSR_YES : GHSL_HLSR_NO )
+			: GhSl_Text( GHSL_HLSR_UNKNOWN );
+		role[0] = 0;
+		const struct { int flag; GhSlTextId text; } roles[] = {
+			{ GH_SL_PLAYER_OP, GHSL_ROLE_OP }, { GH_SL_PLAYER_RUNNER, GHSL_ROLE_RUNNER }, { GH_SL_PLAYER_SPECTATING, GHSL_ROLE_SPECTATING } };
+		for ( int r = 0; r < 3; ++r )
+		{
+			if ( !( p.flags & roles[r].flag ) )
+				continue;
+			if ( role[0] )
+				V_wcsncat( role, L", ", ARRAYSIZE( role ) );
+			V_wcsncat( role, GhSl_Text( roles[r].text ), ARRAYSIZE( role ) );
+		}
+		KeyValues *kv = new KeyValues( "player" );
+		kv->SetWString( "pname", name );
+		kv->SetWString( "plauncher", launcher );
+		kv->SetWString( "prole", role );
+		m_pPlayers->AddItem( kv, 0, false, false );
+		kv->deleteThis();
+	}
+	// The reply lists at most 32 (fewer when long names fill 512 bytes); the count is the lobby.
+	if ( e.info.players > e.info.nListed )
+	{
+		V_snwprintf( buf, ARRAYSIZE( buf ), GhSl_Text( GHSL_AND_MORE ), e.info.players - e.info.nListed );
+		KeyValues *kv = new KeyValues( "player" );
+		kv->SetWString( "pname", buf );
+		m_pPlayers->AddItem( kv, 0, false, false );
+		kv->deleteThis();
+	}
+}
+
+//-----------------------------------------------------------------------------
+// The browser
 //-----------------------------------------------------------------------------
 class CGhServerBrowser : public Frame
 {
@@ -276,10 +540,13 @@ public:
 	virtual ~CGhServerBrowser();
 
 	void Open();
-	bool AddAddress( const char *pszText );
-	bool RemoveAddress( const char *pszText );
-	void Refresh();
-	bool Connect( const char *pszAddressOrNull );
+	bool AddAddress( const char *pszText );		// to Favorites
+	bool RemoveAddress( const char *pszText );	// from Favorites
+	void Refresh();								// every server of the current tab (LAN: a new scan)
+	void RefreshAddress( const char *pszAddress );	// one server, wherever it is listed
+	bool Connect( const char *pszAddressOrNull );	// a listed address, or the current tab's selection
+	void OpenInfo( const char *pszAddress );
+	void ShowTab( int tab );
 	void PrintToConsole();
 	// Reads the replies and runs the retries. Called from the panel's tick and from a per-frame game
 	// system (CGhServerListSystem): a hidden panel (the menu closed in game) may not be ticked, and
@@ -291,44 +558,50 @@ protected:
 	virtual void PerformLayout();
 	virtual void OnTick();
 
-	MESSAGE_FUNC( OnItemSelected, "ItemSelected" );
 	MESSAGE_FUNC_INT( OnItemChosen, "ListPanelItemChosen", itemID );
-	MESSAGE_FUNC( OnTextNewLine, "TextNewLine" );
+	MESSAGE_FUNC_INT( OnOpenContextMenu, "OpenContextMenu", itemID );
+	MESSAGE_FUNC( OnPageChanged, "PageChanged" );
+	MESSAGE_FUNC_PARAMS( OnInputCompleted, "InputCompleted", data );
 
 private:
-	void Load();
-	void Save();
-	int Find( const unsigned char ip[4], unsigned short port ) const;
-	int SelectedEntry() const;
-	void RebuildRows();
-	void UpdateRow( int index );
+	void LoadTab( int tab );
+	void SaveTab( int tab );
+	int Find( int tab, const unsigned char ip[4], unsigned short port ) const;
+	const GhSlEntry *FindAny( const char *pszAddress ) const;
+	int CurrentTab() const;
+	int SelectedEntry( int tab ) const;
+	void RebuildRows( int tab );
+	void UpdateRow( int tab, int index );
 	void FillRow( KeyValues *kv, const GhSlEntry &e );
-	void ShowPlayers( int index );
 	void SendQuery( GhSlEntry &e );
 	void HandleDatagram( const unsigned char *p, int n, const unsigned char ip[4], unsigned short port );
-	void FinishEntry( GhSlEntry &e );
+	void HandleOne( int tab, int index, const unsigned char *p, int n );
+	void FinishEntry( int tab, int index );
 	void CheckRefreshDone();
+	void StartLanScan();
+	void PushHistory( const GhSlEntry &e );
 	void SetStatus( const wchar_t *pwsz );
 	void SetStatusF( GhSlTextId id, ... );
 	void PrintEntry( const GhSlEntry &e );
 
-	ListPanel *m_pServers;
-	ListPanel *m_pPlayers;
-	TextEntry *m_pAddress;
-	Label *m_pAddressLabel;
-	Label *m_pPlayersLabel;
+	PropertySheet *m_pSheet;
+	CGhSlList *m_pList[GHSL_PAGE_COUNT];
 	Label *m_pStatus;
-	Button *m_pAdd;
-	Button *m_pRemove;
-	Button *m_pRefresh;
-	Button *m_pConnect;
-	Button *m_pClose;
+	Button *m_pAddServer;
+	Button *m_pRight[3];		// Refresh (selected), Refresh all, Connect - bottom right, as in Valve's
+	DHANDLE<Menu> m_hMenu;
+	char m_szMenuAddress[24];	// the row the right-click menu is about
 
-	CUtlVector<GhSlEntry> m_Entries;
+	CUtlVector<GhSlEntry> m_Entries[GHSL_PAGE_COUNT];
+	bool m_bAsked[GHSL_PAGE_COUNT];
+	bool m_bDirty[GHSL_PAGE_COUNT];	// a name learned since the file was written
+	int m_nRefreshTab;			// the tab a whole refresh runs for (-1: single servers only)
 	bool m_bRefreshing;
-	bool m_bNamesChanged;
 	double m_flLastConnect;
 	double m_flLastPoll;
+	double m_flLanSent;
+	double m_flLanUntil;
+	unsigned int m_nLanRequestId;
 	bool m_bCentered;
 };
 
@@ -357,74 +630,71 @@ CGhServerBrowser::CGhServerBrowser( VPANEL parent )
 	SetMoveable( true );
 	SetMinimizeButtonVisible( false );
 	SetMaximizeButtonVisible( false );
-	SetMinimumSize( 640, 420 );
-	SetSize( 780, 520 );
+	SetMinimumSize( 560, 360 );
+	int sw = 0, sh = 0;
+	surface()->GetScreenSize( sw, sh );
+	SetSize( MIN( 780, MAX( 560, sw - 16 ) ), MIN( 520, MAX( 360, sh - 16 ) ) );
 	SetTitle( GhSl_Text( GHSL_TITLE ), true );
 	SetKeyBoardInputEnabled( true );
 	SetMouseInputEnabled( true );
 
+	m_szMenuAddress[0] = 0;
+	m_nRefreshTab = -1;
 	m_bRefreshing = false;
-	m_bNamesChanged = false;
 	m_flLastConnect = 0.0;
 	m_flLastPoll = 0.0;
+	m_flLanSent = 0.0;
+	m_flLanUntil = 0.0;
+	m_nLanRequestId = 0;
 	m_bCentered = false;
 
-	m_pServers = new ListPanel( this, "ServerList" );
-	m_pServers->AddColumnHeader( 0, "name", "", 250, 120, 2000, ListPanel::COLUMN_RESIZEWITHWINDOW );
-	m_pServers->AddColumnHeader( 1, "players", "", 70, 50, 200 );
-	m_pServers->AddColumnHeader( 2, "map", "", 170, 80, 600 );
-	m_pServers->AddColumnHeader( 3, "ping", "", 50, 40, 200 );
-	m_pServers->AddColumnHeader( 4, "version", "", 60, 40, 200 );
-	m_pServers->AddColumnHeader( 5, "address", "", 140, 80, 400 );
-	const GhSlTextId cols[] = { GHSL_COL_NAME, GHSL_COL_PLAYERS, GHSL_COL_MAP, GHSL_COL_PING, GHSL_COL_VERSION, GHSL_COL_ADDRESS };
-	for ( int i = 0; i < 6; ++i )
+	m_pSheet = new PropertySheet( this, "Tabs" );
+	m_pSheet->AddActionSignalTarget( this );
+	const GhSlTextId cols[GHSL_COLUMNS] = { GHSL_TEXT_COUNT, GHSL_COL_NAME, GHSL_COL_PLAYERS, GHSL_COL_MAP, GHSL_COL_PING, GHSL_COL_VERSION, GHSL_COL_ADDRESS };
+	static const int s_nWidth[GHSL_COLUMNS] = { 20, 230, 70, 160, 50, 60, 130 };
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
 	{
-		wchar_t buf[64];
-		Q_wcsncpy( buf, GhSl_Text( cols[i] ), sizeof( buf ) );
-		m_pServers->SetColumnHeaderText( i, buf );
+		m_bAsked[t] = false;
+		m_bDirty[t] = false;
+		CGhSlList *pList = new CGhSlList( m_pSheet, VarArgs( "ServerList%d", t ) );
+		for ( int c = 0; c < GHSL_COLUMNS; ++c )
+			pList->AddColumnHeader( c, s_pszColumn[c], "", s_nWidth[c], c == 0 ? 20 : 40, 2000,
+				c == 1 ? ListPanel::COLUMN_RESIZEWITHWINDOW : 0 );
+		// The lock column stays empty: no ghserver has a password.
+		for ( int c = 1; c < GHSL_COLUMNS; ++c )
+		{
+			wchar_t buf[64];
+			Q_wcsncpy( buf, GhSl_Text( cols[c] ), sizeof( buf ) );
+			pList->SetColumnHeaderText( c, buf );
+		}
+		pList->SetColumnSortable( 0, false );
+		pList->SetSortFunc( 2, GhSl_SortPlayers );
+		pList->SetSortFunc( 4, GhSl_SortPing );
+		pList->SetMultiselectEnabled( false );
+		pList->SetEmptyListText( GhSl_Text( s_TabEmpty[t] ) );
+		pList->AddActionSignalTarget( this );
+		m_pSheet->AddPage( pList, GhSl_TextUtf8( s_TabTitle[t] ) );
+		m_pList[t] = pList;
 	}
-	m_pServers->SetSortFunc( 1, GhSl_SortPlayers );
-	m_pServers->SetSortFunc( 3, GhSl_SortPing );
-	m_pServers->SetMultiselectEnabled( false );
-	m_pServers->SetEmptyListText( GhSl_Text( GHSL_ST_EMPTY ) );
-	m_pServers->AddActionSignalTarget( this );
 
-	m_pPlayers = new ListPanel( this, "PlayerList" );
-	m_pPlayers->AddColumnHeader( 0, "pname", "", 260, 100, 2000, ListPanel::COLUMN_RESIZEWITHWINDOW );
-	m_pPlayers->AddColumnHeader( 1, "plauncher", "", 120, 60, 300 );
-	m_pPlayers->AddColumnHeader( 2, "prole", "", 220, 60, 600 );
-	const GhSlTextId pcols[] = { GHSL_PCOL_NAME, GHSL_PCOL_LAUNCHER, GHSL_PCOL_ROLE };
-	for ( int i = 0; i < 3; ++i )
-	{
-		wchar_t buf[64];
-		Q_wcsncpy( buf, GhSl_Text( pcols[i] ), sizeof( buf ) );
-		m_pPlayers->SetColumnHeaderText( i, buf );
-	}
-	m_pPlayers->SetMultiselectEnabled( false );
-
-	m_pPlayersLabel = new Label( this, "PlayersLabel", GhSl_Text( GHSL_LBL_PLAYERS ) );
 	m_pStatus = new Label( this, "StatusLabel", L"" );
-	m_pAddressLabel = new Label( this, "AddressLabel", GhSl_Text( GHSL_LBL_ADDRESS ) );
-	m_pAddress = new TextEntry( this, "AddressEntry" );
-	m_pAddress->SetMaximumCharCount( 32 );
-	m_pAddress->SendNewLine( true );
-	m_pAddress->AddActionSignalTarget( this );
-
-	m_pAdd = new Button( this, "AddButton", GhSl_Text( GHSL_BTN_ADD ), this, "add" );
-	m_pRemove = new Button( this, "RemoveButton", GhSl_Text( GHSL_BTN_REMOVE ), this, "remove" );
-	m_pRefresh = new Button( this, "RefreshButton", GhSl_Text( GHSL_BTN_REFRESH ), this, "refresh" );
-	m_pConnect = new Button( this, "ConnectButton", GhSl_Text( GHSL_BTN_CONNECT ), this, "connect" );
-	m_pClose = new Button( this, "CloseButton", GhSl_Text( GHSL_BTN_CLOSE ), this, "Close" );
+	m_pAddServer = new Button( this, "AddServerButton", GhSl_Text( GHSL_BTN_ADD_SERVER ), this, "addserver" );
+	m_pRight[0] = new Button( this, "RefreshButton", GhSl_Text( GHSL_BTN_REFRESH ), this, "refreshone" );
+	m_pRight[1] = new Button( this, "RefreshAllButton", GhSl_Text( GHSL_BTN_REFRESH_ALL ), this, "refresh" );
+	m_pRight[2] = new Button( this, "ConnectButton", GhSl_Text( GHSL_BTN_CONNECT ), this, "connect" );
 
 	ivgui()->AddTickSignal( GetVPanel(), 50 );
 
-	Load();
-	RebuildRows();
+	LoadTab( GHSL_PAGE_FAV );
+	LoadTab( GHSL_PAGE_HISTORY );
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
+		RebuildRows( t );
 }
 
+// The socket is the module's, closed by the game system's Shutdown: a dialog made again (the lab's
+// language switch) would otherwise lose it to the old one's deferred delete.
 CGhServerBrowser::~CGhServerBrowser()
 {
-	GhSlNet_Close();
 }
 
 void CGhServerBrowser::Open()
@@ -435,12 +705,11 @@ void CGhServerBrowser::Open()
 		m_bCentered = true;
 	}
 	Activate();
-	Msg( GHSL_PREFIX "opened: %d saved server(s), %s text\n", m_Entries.Count(), s_bRussian ? "Russian" : "English" );
+	Msg( GHSL_PREFIX "opened: %d saved server(s), %d in history, %s text\n", m_Entries[GHSL_PAGE_FAV].Count(),
+		m_Entries[GHSL_PAGE_HISTORY].Count(), s_bRussian ? "Russian" : "English" );
 	// The engine's browser asks on open, and so does this one.
-	if ( m_Entries.Count() > 0 && !m_bRefreshing )
+	if ( !m_bRefreshing )
 		Refresh();
-	else if ( m_Entries.Count() == 0 )
-		SetStatus( GhSl_Text( GHSL_ST_EMPTY ) );
 }
 
 void CGhServerBrowser::PerformLayout()
@@ -450,69 +719,49 @@ void CGhServerBrowser::PerformLayout()
 	GetClientArea( x, y, wide, tall );
 	const int gap = 6;
 	const int btnH = 24;
-	const int labelH = 20;
-
 	const int rowY = y + tall - btnH;
-	const int statusY = rowY - gap - labelH;
-	const int listsTop = y;
-	const int listsBottom = statusY - gap;
-	const int listsH = listsBottom - listsTop - labelH - gap;
-	const int serversH = ( listsH * 62 ) / 100;
-	const int playersH = listsH - serversH;
-
-	m_pServers->SetBounds( x, listsTop, wide, serversH );
-	m_pPlayersLabel->SetBounds( x, listsTop + serversH + gap / 2, wide, labelH );
-	m_pPlayers->SetBounds( x, listsTop + serversH + labelH + gap, wide, playersH );
-	m_pStatus->SetBounds( x, statusY, wide, labelH );
-
-	int cx = x;
-	m_pAddressLabel->SetBounds( cx, rowY, 130, btnH );
-	cx += 132;
-	m_pAddress->SetBounds( cx, rowY, 160, btnH );
-	cx += 164;
-	m_pAdd->SetBounds( cx, rowY, 90, btnH );
-	cx += 94;
-	m_pRemove->SetBounds( cx, rowY, 90, btnH );
-
-	int rx = x + wide;
-	rx -= 90;
-	m_pClose->SetBounds( rx, rowY, 90, btnH );
-	rx -= 124;
-	m_pConnect->SetBounds( rx, rowY, 120, btnH );
-	rx -= 104;
-	m_pRefresh->SetBounds( rx, rowY, 100, btnH );
+	m_pSheet->SetBounds( x, y, wide, MAX( 0, rowY - gap - y ) );
+	const int left = GhSl_LayoutRight( m_pRight, 3, x + wide, rowY, btnH, gap );
+	const int addW = GhSl_ButtonWidth( m_pAddServer );
+	m_pAddServer->SetBounds( x, rowY, addW, btnH );
+	// The status line takes what is left between; at the narrowest it is simply not drawn.
+	const int statusX = x + addW + gap;
+	m_pStatus->SetBounds( statusX, rowY, MAX( 0, left - gap - statusX ), btnH );
 }
 
 //-----------------------------------------------------------------------------
-// The file
+// The files
 //-----------------------------------------------------------------------------
-void CGhServerBrowser::Load()
+void CGhServerBrowser::LoadTab( int tab )
 {
-	m_Entries.RemoveAll();
-	const bool bExists = g_pFullFileSystem->FileExists( GHSL_FILE, "MOD" );
-	if ( bExists )
+	CUtlVector<GhSlEntry> &list = m_Entries[tab];
+	list.RemoveAll();
+	const char *pszFile = s_pszTabFile[tab];
+	const int nMax = tab == GHSL_PAGE_HISTORY ? GHSL_MAX_HISTORY : GHSL_MAX_SERVERS;
+	if ( g_pFullFileSystem->FileExists( pszFile, "MOD" ) )
 	{
 		KeyValues *kv = new KeyValues( "GhServerList" );
-		if ( kv->LoadFromFile( g_pFullFileSystem, GHSL_FILE, "MOD" ) )
+		if ( kv->LoadFromFile( g_pFullFileSystem, pszFile, "MOD" ) )
 		{
-			for ( KeyValues *s = kv->GetFirstTrueSubKey(); s && m_Entries.Count() < GHSL_MAX_SERVERS; s = s->GetNextTrueSubKey() )
+			for ( KeyValues *s = kv->GetFirstTrueSubKey(); s && list.Count() < nMax; s = s->GetNextTrueSubKey() )
 			{
 				GhSlEntry e;
 				memset( &e, 0, sizeof( e ) );
 				if ( !GhServerList_ParseAddress( s->GetString( "address", "" ), e.ip, e.port, GHSL_DEFAULT_PORT ) )
 					continue;
-				if ( Find( e.ip, e.port ) >= 0 )
+				if ( Find( tab, e.ip, e.port ) >= 0 )
 					continue;
 				GhServerList_FormatAddress( e.ip, e.port, e.szAddress, sizeof( e.szAddress ) );
 				GhSl_CleanName( s->GetString( "name", "" ), e.szSavedName, sizeof( e.szSavedName ) );
 				e.state = GHSL_S_IDLE;
-				m_Entries.AddToTail( e );
+				list.AddToTail( e );
 			}
 		}
 		kv->deleteThis();
 		return;
 	}
-
+	if ( tab != GHSL_PAGE_FAV )
+		return;
 	// First run: the server a player used to type into the console, unless it is the default.
 	ConVarRef ip( "gh_online_ip" );
 	ConVarRef port( "gh_online_port" );
@@ -527,36 +776,55 @@ void CGhServerBrowser::Load()
 		{
 			GhServerList_FormatAddress( e.ip, e.port, e.szAddress, sizeof( e.szAddress ) );
 			e.state = GHSL_S_IDLE;
-			m_Entries.AddToTail( e );
-			Save();
+			list.AddToTail( e );
+			SaveTab( tab );
 		}
 	}
 }
 
-void CGhServerBrowser::Save()
+void CGhServerBrowser::SaveTab( int tab )
 {
+	m_bDirty[tab] = false;
+	if ( !s_pszTabFile[tab] )
+		return;
 	KeyValues *kv = new KeyValues( "GhServerList" );
-	for ( int i = 0; i < m_Entries.Count(); ++i )
+	for ( int i = 0; i < m_Entries[tab].Count(); ++i )
 	{
 		KeyValues *s = new KeyValues( "server" );
-		s->SetString( "address", m_Entries[i].szAddress );
-		s->SetString( "name", m_Entries[i].szSavedName );
+		s->SetString( "address", m_Entries[tab][i].szAddress );
+		s->SetString( "name", m_Entries[tab][i].szSavedName );
 		kv->AddSubKey( s );
 	}
-	if ( !kv->SaveToFile( g_pFullFileSystem, GHSL_FILE, "MOD" ) )
-		Warning( GHSL_PREFIX "could not write %s\n", GHSL_FILE );
+	if ( !kv->SaveToFile( g_pFullFileSystem, s_pszTabFile[tab], "MOD" ) )
+		Warning( GHSL_PREFIX "could not write %s\n", s_pszTabFile[tab] );
 	kv->deleteThis();
-	m_bNamesChanged = false;
 }
 
-int CGhServerBrowser::Find( const unsigned char ip[4], unsigned short port ) const
+int CGhServerBrowser::Find( int tab, const unsigned char ip[4], unsigned short port ) const
 {
-	for ( int i = 0; i < m_Entries.Count(); ++i )
+	for ( int i = 0; i < m_Entries[tab].Count(); ++i )
 	{
-		if ( m_Entries[i].port == port && memcmp( m_Entries[i].ip, ip, 4 ) == 0 )
+		if ( m_Entries[tab][i].port == port && memcmp( m_Entries[tab][i].ip, ip, 4 ) == 0 )
 			return i;
 	}
 	return -1;
+}
+
+// The entry for an address in any tab, the one with an answer first.
+const GhSlEntry *CGhServerBrowser::FindAny( const char *pszAddress ) const
+{
+	unsigned char ip[4];
+	unsigned short port = 0;
+	if ( !GhServerList_ParseAddress( pszAddress, ip, port, GHSL_DEFAULT_PORT ) )
+		return NULL;
+	const GhSlEntry *pFound = NULL;
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
+	{
+		const int i = Find( t, ip, port );
+		if ( i >= 0 && ( !pFound || ( !pFound->bHaveInfo && m_Entries[t][i].bHaveInfo ) ) )
+			pFound = &m_Entries[t][i];
+	}
+	return pFound;
 }
 
 //-----------------------------------------------------------------------------
@@ -576,17 +844,7 @@ void CGhServerBrowser::FillRow( KeyValues *kv, const GhSlEntry &e )
 		nPlayers = e.info.players;
 		wchar_t wmap[48];
 		GhSl_ToWide( e.info.szMap[0] ? e.info.szMap : "-", wmap, sizeof( wmap ) );
-		GhSlTextId race = GHSL_TEXT_COUNT;
-		switch ( e.info.race )
-		{
-		case GH_SL_RACE_LOBBY: race = GHSL_RACE_LOBBY; break;
-		case GH_SL_RACE_COUNTDOWN_MAP:
-		case GH_SL_RACE_COUNTDOWN_START: race = GHSL_RACE_COUNTDOWN; break;
-		case GH_SL_RACE_LOADING: race = GHSL_RACE_LOADING; break;
-		case GH_SL_RACE_STAGING: race = GHSL_RACE_STAGING; break;
-		case GH_SL_RACE_RACING: race = GHSL_RACE_RUNNING; break;
-		default: break;
-		}
+		const GhSlTextId race = GhSl_RaceText( e.info.race );
 		if ( race != GHSL_TEXT_COUNT )
 			V_snwprintf( map, ARRAYSIZE( map ), L"%ls (%ls)", wmap, GhSl_Text( race ) );
 		else
@@ -607,6 +865,7 @@ void CGhServerBrowser::FillRow( KeyValues *kv, const GhSlEntry &e )
 		else
 			Q_wcsncpy( map, L"", sizeof( map ) );
 	}
+	kv->SetWString( "lock", L"" );
 	kv->SetWString( "name", name );
 	kv->SetWString( "players", players );
 	kv->SetWString( "map", map );
@@ -617,106 +876,81 @@ void CGhServerBrowser::FillRow( KeyValues *kv, const GhSlEntry &e )
 	kv->SetInt( "ping_n", nPing );
 }
 
-void CGhServerBrowser::RebuildRows()
+void CGhServerBrowser::RebuildRows( int tab )
 {
-	// The row that was selected stays selected; with none, the first one is, so the players panel
-	// has something to show.
-	int selected = SelectedEntry();
-	if ( selected < 0 && m_Entries.Count() > 0 )
+	// The row that was selected stays selected; with none, the first one is.
+	int selected = SelectedEntry( tab );
+	if ( selected < 0 && m_Entries[tab].Count() > 0 )
 		selected = 0;
-	m_pServers->RemoveAll();
-	for ( int i = 0; i < m_Entries.Count(); ++i )
+	ListPanel *pList = m_pList[tab];
+	pList->RemoveAll();
+	for ( int i = 0; i < m_Entries[tab].Count(); ++i )
 	{
 		KeyValues *kv = new KeyValues( "server" );
-		FillRow( kv, m_Entries[i] );
-		const int itemID = m_pServers->AddItem( kv, (unsigned int)i, false, false );
+		FillRow( kv, m_Entries[tab][i] );
+		const int itemID = pList->AddItem( kv, (unsigned int)i, false, false );
 		kv->deleteThis();
 		if ( i == selected )
-			m_pServers->SetSingleSelectedItem( itemID );
+			pList->SetSingleSelectedItem( itemID );
 	}
-	ShowPlayers( SelectedEntry() );
 }
 
-void CGhServerBrowser::UpdateRow( int index )
+void CGhServerBrowser::UpdateRow( int tab, int index )
 {
-	for ( int row = 0; row < m_pServers->GetItemCount(); ++row )
+	ListPanel *pList = m_pList[tab];
+	for ( int row = 0; row < pList->GetItemCount(); ++row )
 	{
-		const int itemID = m_pServers->GetItemIDFromRow( row );
-		if ( itemID < 0 || (int)m_pServers->GetItemUserData( itemID ) != index )
+		const int itemID = pList->GetItemIDFromRow( row );
+		if ( itemID < 0 || (int)pList->GetItemUserData( itemID ) != index )
 			continue;
-		KeyValues *kv = m_pServers->GetItem( itemID );
+		KeyValues *kv = pList->GetItem( itemID );
 		if ( kv )
 		{
-			FillRow( kv, m_Entries[index] );
-			m_pServers->ApplyItemChanges( itemID );
+			FillRow( kv, m_Entries[tab][index] );
+			pList->ApplyItemChanges( itemID );
 		}
 		break;
 	}
-	if ( index == SelectedEntry() )
-		ShowPlayers( index );
+	CGhServerInfo *pInfo = s_hInfo.Get();
+	if ( pInfo && !Q_strcmp( pInfo->m_szAddress, m_Entries[tab][index].szAddress ) )
+		pInfo->Show( m_Entries[tab][index] );
 }
 
-int CGhServerBrowser::SelectedEntry() const
+int CGhServerBrowser::CurrentTab() const
 {
-	if ( m_pServers->GetSelectedItemsCount() < 1 )
+	Panel *pPage = m_pSheet->GetActivePage();
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
+	{
+		if ( pPage == m_pList[t] )
+			return t;
+	}
+	return GHSL_PAGE_FAV;
+}
+
+int CGhServerBrowser::SelectedEntry( int tab ) const
+{
+	ListPanel *pList = m_pList[tab];
+	if ( pList->GetSelectedItemsCount() < 1 )
 		return -1;
-	const int itemID = m_pServers->GetSelectedItem( 0 );
+	const int itemID = pList->GetSelectedItem( 0 );
 	if ( itemID < 0 )
 		return -1;
-	const int index = (int)m_pServers->GetItemUserData( itemID );
-	return ( index >= 0 && index < m_Entries.Count() ) ? index : -1;
+	const int index = (int)pList->GetItemUserData( itemID );
+	return ( index >= 0 && index < m_Entries[tab].Count() ) ? index : -1;
 }
 
-void CGhServerBrowser::ShowPlayers( int index )
+void CGhServerBrowser::ShowTab( int tab )
 {
-	m_pPlayers->RemoveAll();
-	if ( index < 0 || index >= m_Entries.Count() )
-		return;
-	const GhSlEntry &e = m_Entries[index];
-	if ( e.state != GHSL_S_DONE || !e.bHaveInfo )
-		return;
-	for ( int i = 0; i < e.info.nListed; ++i )
-	{
-		const GhSlPlayer &p = e.info.list[i];
-		wchar_t name[48], role[96];
-		GhSl_ToWide( p.szName, name, sizeof( name ) );
-		const wchar_t *launcher = ( p.flags & GH_SL_PLAYER_IDENTIFIED )
-			? GhSl_Text( ( p.flags & GH_SL_PLAYER_HLSR ) ? GHSL_HLSR_YES : GHSL_HLSR_NO )
-			: GhSl_Text( GHSL_HLSR_UNKNOWN );
-		role[0] = 0;
-		const struct { int flag; GhSlTextId text; } roles[] = {
-			{ GH_SL_PLAYER_OP, GHSL_ROLE_OP }, { GH_SL_PLAYER_RUNNER, GHSL_ROLE_RUNNER }, { GH_SL_PLAYER_SPECTATING, GHSL_ROLE_SPECTATING } };
-		for ( int r = 0; r < 3; ++r )
-		{
-			if ( !( p.flags & roles[r].flag ) )
-				continue;
-			if ( role[0] )
-				V_wcsncat( role, L", ", ARRAYSIZE( role ) );
-			V_wcsncat( role, GhSl_Text( roles[r].text ), ARRAYSIZE( role ) );
-		}
-		KeyValues *kv = new KeyValues( "player" );
-		kv->SetWString( "pname", name );
-		kv->SetWString( "plauncher", launcher );
-		kv->SetWString( "prole", role );
-		m_pPlayers->AddItem( kv, 0, false, false );
-		kv->deleteThis();
-	}
-	// The reply lists at most 32 (and fewer when long names fill 512 bytes); the count is the
-	// whole lobby.
-	if ( e.info.players > e.info.nListed )
-	{
-		wchar_t more[32];
-		V_snwprintf( more, ARRAYSIZE( more ), L"+%d", e.info.players - e.info.nListed );
-		KeyValues *kv = new KeyValues( "player" );
-		kv->SetWString( "pname", more );
-		m_pPlayers->AddItem( kv, 0, false, false );
-		kv->deleteThis();
-	}
+	if ( tab >= 0 && tab < GHSL_PAGE_COUNT )
+		m_pSheet->SetActivePage( m_pList[tab] );
 }
 
-void CGhServerBrowser::OnItemSelected()
+void CGhServerBrowser::OnPageChanged()
 {
-	ShowPlayers( SelectedEntry() );
+	const int tab = CurrentTab();
+	Msg( GHSL_PREFIX "tab %d (%s)\n", tab, GhSl_TextUtf8( s_TabTitle[tab] ) );
+	if ( !m_bAsked[tab] )
+		Refresh();	// also while another tab's refresh runs: the tabs ask independently
 }
 
 void CGhServerBrowser::OnItemChosen( int itemID )
@@ -725,9 +959,36 @@ void CGhServerBrowser::OnItemChosen( int itemID )
 	Connect( NULL );
 }
 
-void CGhServerBrowser::OnTextNewLine()
+// Right-click on a row: Connect, Server info, Refresh server, Add to / Remove from favorites.
+void CGhServerBrowser::OnOpenContextMenu( int itemID )
 {
-	OnCommand( "add" );
+	const int tab = CurrentTab();
+	if ( itemID < 0 )
+		return;
+	const int index = (int)m_pList[tab]->GetItemUserData( itemID );
+	if ( index < 0 || index >= m_Entries[tab].Count() )
+		return;
+	m_pList[tab]->SetSingleSelectedItem( itemID );
+	const GhSlEntry &e = m_Entries[tab][index];
+	Q_strncpy( m_szMenuAddress, e.szAddress, sizeof( m_szMenuAddress ) );
+	if ( m_hMenu.Get() )
+		m_hMenu->MarkForDeletion();
+	Menu *pMenu = new Menu( this, "GhServerMenu" );
+	pMenu->AddMenuItem( "connect", GhSl_Text( GHSL_BTN_CONNECT ), "ctx_connect", this );
+	pMenu->AddMenuItem( "info", GhSl_Text( GHSL_MENU_INFO ), "ctx_info", this );
+	pMenu->AddMenuItem( "refresh", GhSl_Text( GHSL_MENU_REFRESH ), "ctx_refresh", this );
+	const bool bFavorite = Find( GHSL_PAGE_FAV, e.ip, e.port ) >= 0;
+	pMenu->AddMenuItem( "favorite", GhSl_Text( bFavorite ? GHSL_MENU_UNFAVORITE : GHSL_MENU_FAVORITE ),
+		bFavorite ? "ctx_unfavorite" : "ctx_favorite", this );
+	Menu::PlaceContextMenu( this, pMenu );
+	m_hMenu = pMenu;
+	Msg( GHSL_PREFIX "menu for %s\n", m_szMenuAddress );
+}
+
+void CGhServerBrowser::OnInputCompleted( KeyValues *data )
+{
+	if ( AddAddress( data->GetString( "text", "" ) ) )
+		ShowTab( GHSL_PAGE_FAV );
 }
 
 //-----------------------------------------------------------------------------
@@ -774,23 +1035,12 @@ void CGhServerBrowser::PrintEntry( const GhSlEntry &e )
 //-----------------------------------------------------------------------------
 void CGhServerBrowser::OnCommand( const char *command )
 {
-	if ( !Q_stricmp( command, "add" ) )
+	if ( !Q_stricmp( command, "addserver" ) )
 	{
-		char szText[64];
-		m_pAddress->GetText( szText, sizeof( szText ) );
-		if ( AddAddress( szText ) )
-			m_pAddress->SetText( "" );
-		return;
-	}
-	if ( !Q_stricmp( command, "remove" ) )
-	{
-		const int index = SelectedEntry();
-		if ( index < 0 )
-		{
-			SetStatus( GhSl_Text( GHSL_ST_SELECT ) );
-			return;
-		}
-		RemoveAddress( m_Entries[index].szAddress );
+		InputDialog *pAsk = new InputDialog( this, GhSl_TextUtf8( GHSL_BTN_ADD_SERVER ), GhSl_TextUtf8( GHSL_LBL_ADDRESS ) );
+		pAsk->AddActionSignalTarget( this );
+		pAsk->MoveToCenterOfScreen();
+		pAsk->DoModal();
 		return;
 	}
 	if ( !Q_stricmp( command, "refresh" ) )
@@ -798,12 +1048,38 @@ void CGhServerBrowser::OnCommand( const char *command )
 		Refresh();
 		return;
 	}
+	if ( !Q_stricmp( command, "refreshone" ) )
+	{
+		const int tab = CurrentTab();
+		const int index = SelectedEntry( tab );
+		if ( index < 0 )
+			SetStatus( GhSl_Text( GHSL_ST_SELECT ) );
+		else
+			RefreshAddress( m_Entries[tab][index].szAddress );
+		return;
+	}
 	if ( !Q_stricmp( command, "connect" ) )
 	{
 		Connect( NULL );
 		return;
 	}
-	BaseClass::OnCommand( command );
+	// The right-click menu's entries, about m_szMenuAddress.
+	if ( !Q_stricmp( command, "ctx_connect" ) )
+		Connect( m_szMenuAddress );
+	else if ( !Q_stricmp( command, "ctx_info" ) )
+		OpenInfo( m_szMenuAddress );
+	else if ( !Q_stricmp( command, "ctx_refresh" ) )
+		RefreshAddress( m_szMenuAddress );
+	else if ( !Q_stricmp( command, "ctx_favorite" ) )
+		AddAddress( m_szMenuAddress );
+	else if ( !Q_stricmp( command, "ctx_unfavorite" ) )
+		RemoveAddress( m_szMenuAddress );
+	else
+	{
+		BaseClass::OnCommand( command );
+		return;
+	}
+	Msg( GHSL_PREFIX "menu: %s %s\n", command + 4, m_szMenuAddress );
 }
 
 bool CGhServerBrowser::AddAddress( const char *pszText )
@@ -816,29 +1092,33 @@ bool CGhServerBrowser::AddAddress( const char *pszText )
 		return false;
 	}
 	GhServerList_FormatAddress( e.ip, e.port, e.szAddress, sizeof( e.szAddress ) );
-	if ( Find( e.ip, e.port ) >= 0 )
+	CUtlVector<GhSlEntry> &fav = m_Entries[GHSL_PAGE_FAV];
+	if ( Find( GHSL_PAGE_FAV, e.ip, e.port ) >= 0 )
 	{
 		SetStatus( GhSl_Text( GHSL_ST_DUPLICATE ) );
 		return false;
 	}
-	if ( m_Entries.Count() >= GHSL_MAX_SERVERS )
+	if ( fav.Count() >= GHSL_MAX_SERVERS )
 	{
 		SetStatus( GhSl_Text( GHSL_ST_FULL ) );
 		return false;
 	}
+	// From another tab (the menu's "Add to favorites") it comes with what that tab already knows.
+	if ( const GhSlEntry *pKnown = FindAny( e.szAddress ) )
+		e = *pKnown;
 	e.state = GHSL_S_IDLE;
-	const int index = m_Entries.AddToTail( e );
-	Save();
-	RebuildRows();
+	const int index = fav.AddToTail( e );
+	SaveTab( GHSL_PAGE_FAV );
+	RebuildRows( GHSL_PAGE_FAV );
 	wchar_t addr[32];
 	GhSl_ToWide( e.szAddress, addr, sizeof( addr ) );
 	SetStatusF( GHSL_ST_ADDED, addr );
 	// Ask the new one right away, like the rest at the next refresh.
 	if ( GhSlNet_Open() )
 	{
-		SendQuery( m_Entries[index] );
+		SendQuery( fav[index] );
 		m_bRefreshing = true;
-		UpdateRow( index );
+		UpdateRow( GHSL_PAGE_FAV, index );
 	}
 	return true;
 }
@@ -852,17 +1132,18 @@ bool CGhServerBrowser::RemoveAddress( const char *pszText )
 		SetStatus( GhSl_Text( GHSL_ST_BAD_ADDRESS ) );
 		return false;
 	}
-	const int index = Find( ip, port );
+	const int index = Find( GHSL_PAGE_FAV, ip, port );
 	if ( index < 0 )
 	{
 		SetStatus( GhSl_Text( GHSL_ST_SELECT ) );
 		return false;
 	}
 	wchar_t addr[32];
-	GhSl_ToWide( m_Entries[index].szAddress, addr, sizeof( addr ) );
-	m_Entries.Remove( index );
-	Save();
-	RebuildRows();
+	GhSl_ToWide( m_Entries[GHSL_PAGE_FAV][index].szAddress, addr, sizeof( addr ) );
+	m_Entries[GHSL_PAGE_FAV].Remove( index );
+	m_pList[GHSL_PAGE_FAV]->ClearSelectedItems();	// the indices behind the old selection moved
+	SaveTab( GHSL_PAGE_FAV );
+	RebuildRows( GHSL_PAGE_FAV );
 	SetStatusF( GHSL_ST_REMOVED, addr );
 	return true;
 }
@@ -885,35 +1166,131 @@ void CGhServerBrowser::SendQuery( GhSlEntry &e )
 
 void CGhServerBrowser::Refresh()
 {
-	if ( m_Entries.Count() == 0 )
-	{
-		SetStatus( GhSl_Text( GHSL_ST_EMPTY ) );
-		return;
-	}
+	const int tab = CurrentTab();
 	if ( !GhSlNet_Open() )
 	{
 		SetStatus( GhSl_Text( GHSL_ST_SOCKET ) );
 		return;
 	}
-	for ( int i = 0; i < m_Entries.Count(); ++i )
+	m_bAsked[tab] = true;
+	if ( tab == GHSL_PAGE_LAN )
 	{
-		GhSlEntry &e = m_Entries[i];
+		StartLanScan();
+		return;
+	}
+	if ( m_Entries[tab].Count() == 0 )
+	{
+		SetStatus( GhSl_Text( s_TabEmpty[tab] ) );
+		return;
+	}
+	for ( int i = 0; i < m_Entries[tab].Count(); ++i )
+	{
+		GhSlEntry &e = m_Entries[tab][i];
 		e.state = GHSL_S_IDLE;
 		e.nTries = 0;
 		e.requestId = 0;
 		SendQuery( e );
 	}
+	m_nRefreshTab = tab;
 	m_bRefreshing = true;
-	RebuildRows();
-	SetStatusF( GHSL_ST_REFRESHING, m_Entries.Count() );
+	RebuildRows( tab );
+	SetStatusF( GHSL_ST_REFRESHING, m_Entries[tab].Count() );
+}
+
+void CGhServerBrowser::RefreshAddress( const char *pszAddress )
+{
+	unsigned char ip[4];
+	unsigned short port = 0;
+	if ( !GhServerList_ParseAddress( pszAddress, ip, port, GHSL_DEFAULT_PORT ) || !GhSlNet_Open() )
+		return;
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
+	{
+		const int i = Find( t, ip, port );
+		if ( i < 0 )
+			continue;
+		GhSlEntry &e = m_Entries[t][i];
+		if ( e.state == GHSL_S_WAIT_CHALLENGE || e.state == GHSL_S_WAIT_INFO )
+			continue;
+		e.state = GHSL_S_IDLE;
+		e.nTries = 0;
+		e.requestId = 0;
+		SendQuery( e );
+		m_bRefreshing = true;
+	}
+}
+
+// The LAN tab: the bare query, to the broadcast address and to this PC, on the default port and on
+// every port the lists use. ghserver answers it like any query - a 9-byte challenge to the asker,
+// never more than it was sent - and the info follows by unicast from each host that answered.
+// shortcut: 255.255.255.255 leaves through one interface only; per-interface subnet broadcasts
+// would be the upgrade if a LAN party with two network cards needs it.
+void CGhServerBrowser::StartLanScan()
+{
+	m_Entries[GHSL_PAGE_LAN].RemoveAll();
+	m_pList[GHSL_PAGE_LAN]->ClearSelectedItems();
+	RebuildRows( GHSL_PAGE_LAN );
+	CUtlVector<unsigned short> ports;
+	ports.AddToTail( GHSL_DEFAULT_PORT );
+	for ( int t = 0; t < GHSL_PAGE_LAN; ++t )
+	{
+		for ( int i = 0; i < m_Entries[t].Count() && ports.Count() < 16; ++i )
+		{
+			if ( ports.Find( m_Entries[t][i].port ) < 0 )
+				ports.AddToTail( m_Entries[t][i].port );
+		}
+	}
+	m_nLanRequestId = GhSl_NextRequestId();
+	unsigned char q[GH_SL_QUERY_BYTES];
+	GhServerList_BuildQuery( q, sizeof( q ), m_nLanRequestId, 0 );
+	static const unsigned char s_Broadcast[4] = { 255, 255, 255, 255 };
+	static const unsigned char s_Local[4] = { 127, 0, 0, 1 };
+	for ( int i = 0; i < ports.Count(); ++i )
+	{
+		GhSlNet_Send( s_Broadcast, ports[i], q, sizeof( q ) );
+		GhSlNet_Send( s_Local, ports[i], q, sizeof( q ) );
+	}
+	m_flLanSent = Plat_FloatTime();
+	m_flLanUntil = m_flLanSent + GHSL_LAN_SECONDS;
+	m_nRefreshTab = GHSL_PAGE_LAN;
+	m_bRefreshing = true;
+	SetStatus( GhSl_Text( GHSL_ST_LAN_SCAN ) );
+	Msg( GHSL_PREFIX "lan scan: %d port(s)\n", ports.Count() );
 }
 
 void CGhServerBrowser::HandleDatagram( const unsigned char *p, int n, const unsigned char ip[4], unsigned short port )
 {
-	const int index = Find( ip, port );
-	if ( index < 0 || n < 1 )
+	if ( n < 1 )
 		return;
-	GhSlEntry &e = m_Entries[index];
+	// A LAN scan's answer from a host the tab does not have yet: it joins the tab, then goes on
+	// like any server (HandleOne sends the query with the challenge).
+	unsigned int id = 0, challenge = 0;
+	if ( p[0] == GH_SL_TYPE_CHALLENGE && m_flLanUntil > 0.0 && Find( GHSL_PAGE_LAN, ip, port ) < 0
+		&& GhServerList_ParseChallenge( p, n, id, challenge ) && id == m_nLanRequestId
+		&& m_Entries[GHSL_PAGE_LAN].Count() < GHSL_MAX_SERVERS )
+	{
+		GhSlEntry e;
+		memset( &e, 0, sizeof( e ) );
+		memcpy( e.ip, ip, 4 );
+		e.port = port;
+		GhServerList_FormatAddress( e.ip, e.port, e.szAddress, sizeof( e.szAddress ) );
+		e.state = GHSL_S_WAIT_CHALLENGE;
+		e.requestId = id;
+		e.flSent = m_flLanSent;
+		e.nTries = 1;
+		m_Entries[GHSL_PAGE_LAN].AddToTail( e );
+		RebuildRows( GHSL_PAGE_LAN );
+	}
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
+	{
+		const int i = Find( t, ip, port );
+		if ( i >= 0 )
+			HandleOne( t, i, p, n );
+	}
+}
+
+void CGhServerBrowser::HandleOne( int tab, int index, const unsigned char *p, int n )
+{
+	GhSlEntry &e = m_Entries[tab][index];
 	if ( p[0] == GH_SL_TYPE_CHALLENGE )
 	{
 		unsigned int id = 0, challenge = 0;
@@ -932,7 +1309,7 @@ void CGhServerBrowser::HandleDatagram( const unsigned char *p, int n, const unsi
 		{
 			// A host that answers every challenge with a new one never lets us finish.
 			e.state = GHSL_S_NO_REPLY;
-			FinishEntry( e );
+			FinishEntry( tab, index );
 			return;
 		}
 		// The answer to the bare query, or a fresh one because ours had gone stale: either way
@@ -956,37 +1333,52 @@ void CGhServerBrowser::HandleDatagram( const unsigned char *p, int n, const unsi
 		if ( Q_strcmp( clean, e.szSavedName ) != 0 )
 		{
 			Q_strncpy( e.szSavedName, clean, sizeof( e.szSavedName ) );
-			m_bNamesChanged = true;
+			m_bDirty[tab] = true;
 		}
-		FinishEntry( e );
+		FinishEntry( tab, index );
 	}
 }
 
-void CGhServerBrowser::FinishEntry( GhSlEntry &e )
+void CGhServerBrowser::FinishEntry( int tab, int index )
 {
-	const int index = (int)( &e - m_Entries.Base() );
-	PrintEntry( e );
-	UpdateRow( index );
+	PrintEntry( m_Entries[tab][index] );
+	UpdateRow( tab, index );
 	CheckRefreshDone();
 }
 
 void CGhServerBrowser::CheckRefreshDone()
 {
-	if ( !m_bRefreshing )
+	if ( !m_bRefreshing || ( m_flLanUntil > 0.0 && Plat_FloatTime() < m_flLanUntil ) )
 		return;
-	int nAnswered = 0;
-	for ( int i = 0; i < m_Entries.Count(); ++i )
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
 	{
-		const GhSlState s = m_Entries[i].state;
-		if ( s == GHSL_S_WAIT_CHALLENGE || s == GHSL_S_WAIT_INFO )
-			return;
-		if ( s == GHSL_S_DONE )
-			++nAnswered;
+		for ( int i = 0; i < m_Entries[t].Count(); ++i )
+		{
+			const GhSlState s = m_Entries[t][i].state;
+			if ( s == GHSL_S_WAIT_CHALLENGE || s == GHSL_S_WAIT_INFO )
+				return;
+		}
 	}
 	m_bRefreshing = false;
-	if ( m_bNamesChanged )
-		Save();
-	SetStatusF( GHSL_ST_REFRESHED, nAnswered, m_Entries.Count() );
+	m_flLanUntil = 0.0;
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
+	{
+		if ( m_bDirty[t] )
+			SaveTab( t );
+	}
+	const int tab = m_nRefreshTab;
+	m_nRefreshTab = -1;
+	if ( tab < 0 )
+		return;
+	if ( m_Entries[tab].Count() == 0 )
+	{
+		SetStatus( GhSl_Text( s_TabEmpty[tab] ) );
+		return;
+	}
+	int nAnswered = 0;
+	for ( int i = 0; i < m_Entries[tab].Count(); ++i )
+		nAnswered += m_Entries[tab][i].state == GHSL_S_DONE ? 1 : 0;
+	SetStatusF( GHSL_ST_REFRESHED, nAnswered, m_Entries[tab].Count() );
 }
 
 void CGhServerBrowser::OnTick()
@@ -997,10 +1389,14 @@ void CGhServerBrowser::OnTick()
 
 void CGhServerBrowser::Poll()
 {
-	if ( !m_bRefreshing )
-		return;
 	const double flNow = Plat_FloatTime();
-	if ( flNow - m_flLastPoll < 0.015 )
+	CGhServerInfo *pInfo = s_hInfo.Get();
+	if ( pInfo && pInfo->IsVisible() && flNow >= pInfo->m_flNextRefresh )
+	{
+		pInfo->m_flNextRefresh = flNow + GHSL_INFO_REFRESH;
+		RefreshAddress( pInfo->m_szAddress );
+	}
+	if ( !m_bRefreshing || flNow - m_flLastPoll < 0.015 )
 		return;
 	m_flLastPoll = flNow;
 	// Whatever is waiting, a bounded number per call; nothing here ever blocks.
@@ -1015,47 +1411,81 @@ void CGhServerBrowser::Poll()
 		if ( n > 0 )
 			HandleDatagram( buf, n, ip, port );
 	}
-	if ( !m_bRefreshing )
-		return;
-	const double now = Plat_FloatTime();
-	for ( int i = 0; i < m_Entries.Count(); ++i )
+	for ( int t = 0; t < GHSL_PAGE_COUNT && m_bRefreshing; ++t )
 	{
-		GhSlEntry &e = m_Entries[i];
-		if ( e.state != GHSL_S_WAIT_CHALLENGE && e.state != GHSL_S_WAIT_INFO )
-			continue;
-		if ( now - e.flSent < GHSL_RETRY_SECONDS )
-			continue;
-		if ( e.nTries < GHSL_TRIES )
+		for ( int i = 0; i < m_Entries[t].Count(); ++i )
 		{
-			SendQuery( e );
-			continue;
+			GhSlEntry &e = m_Entries[t][i];
+			if ( e.state != GHSL_S_WAIT_CHALLENGE && e.state != GHSL_S_WAIT_INFO )
+				continue;
+			if ( flNow - e.flSent < GHSL_RETRY_SECONDS )
+				continue;
+			if ( e.nTries < GHSL_TRIES )
+			{
+				SendQuery( e );
+				continue;
+			}
+			e.state = GHSL_S_NO_REPLY;
+			FinishEntry( t, i );
 		}
-		e.state = GHSL_S_NO_REPLY;
-		FinishEntry( e );
-		if ( !m_bRefreshing )
-			break;
 	}
+	CheckRefreshDone();	// a LAN scan with nobody answering ends here
+}
+
+void CGhServerBrowser::OpenInfo( const char *pszAddress )
+{
+	const GhSlEntry *pEntry = FindAny( pszAddress );
+	if ( !pEntry )
+		return;
+	if ( !s_hInfo.Get() )
+		s_hInfo = new CGhServerInfo( GetVParent() );
+	CGhServerInfo *pInfo = s_hInfo.Get();
+	pInfo->Show( *pEntry );
+	pInfo->m_flNextRefresh = 0.0;	// asks at once (Poll)
+	pInfo->MoveToCenterOfScreen();
+	pInfo->Activate();
+	Msg( GHSL_PREFIX "info for %s\n", pEntry->szAddress );
+}
+
+// History: newest first, one row per address, GHSL_MAX_HISTORY at most.
+void CGhServerBrowser::PushHistory( const GhSlEntry &e )
+{
+	CUtlVector<GhSlEntry> &history = m_Entries[GHSL_PAGE_HISTORY];
+	const int old = Find( GHSL_PAGE_HISTORY, e.ip, e.port );
+	if ( old >= 0 )
+		history.Remove( old );
+	history.InsertBefore( 0, e );
+	while ( history.Count() > GHSL_MAX_HISTORY )
+		history.Remove( history.Count() - 1 );
+	m_pList[GHSL_PAGE_HISTORY]->ClearSelectedItems();
+	SaveTab( GHSL_PAGE_HISTORY );
+	RebuildRows( GHSL_PAGE_HISTORY );
+	Msg( GHSL_PREFIX "history: %d server(s), newest %s\n", history.Count(), e.szAddress );
 }
 
 bool CGhServerBrowser::Connect( const char *pszAddressOrNull )
 {
-	int index = -1;
+	const GhSlEntry *pEntry = NULL;
 	if ( pszAddressOrNull && pszAddressOrNull[0] )
 	{
-		unsigned char ip[4];
-		unsigned short port = 0;
-		if ( !GhServerList_ParseAddress( pszAddressOrNull, ip, port, GHSL_DEFAULT_PORT ) )
+		pEntry = FindAny( pszAddressOrNull );
+		if ( !pEntry )
 		{
-			SetStatus( GhSl_Text( GHSL_ST_BAD_ADDRESS ) );
+			unsigned char ip[4];
+			unsigned short port = 0;
+			SetStatus( GhSl_Text( GhServerList_ParseAddress( pszAddressOrNull, ip, port, GHSL_DEFAULT_PORT )
+				? GHSL_ST_SELECT : GHSL_ST_BAD_ADDRESS ) );
 			return false;
 		}
-		index = Find( ip, port );
 	}
 	else
 	{
-		index = SelectedEntry();
+		const int tab = CurrentTab();
+		const int index = SelectedEntry( tab );
+		if ( index >= 0 )
+			pEntry = &m_Entries[tab][index];
 	}
-	if ( index < 0 )
+	if ( !pEntry )
 	{
 		SetStatus( GhSl_Text( GHSL_ST_SELECT ) );
 		return false;
@@ -1066,7 +1496,7 @@ bool CGhServerBrowser::Connect( const char *pszAddressOrNull )
 		SetStatusF( GHSL_ST_WAIT, (int)( GHSL_CONNECT_GUARD - ( now - m_flLastConnect ) ) + 1 );
 		return false;
 	}
-	const GhSlEntry &e = m_Entries[index];
+	const GhSlEntry e = *pEntry;	// a copy: the history below moves entries
 	char szIp[16];
 	Q_snprintf( szIp, sizeof( szIp ), "%d.%d.%d.%d", e.ip[0], e.ip[1], e.ip[2], e.ip[3] );
 	// The console route: leave whatever server we are on, point the two cvars at this one,
@@ -1083,15 +1513,16 @@ bool CGhServerBrowser::Connect( const char *pszAddressOrNull )
 		Warning( GHSL_PREFIX "the online commands are missing (server.dll not loaded?)\n" );
 		return false;
 	}
-	m_flLastConnect = now;
-	m_pServers->ClearSelectedItems();
-	for ( int row = 0; row < m_pServers->GetItemCount(); ++row )
+	// Already on this very server: connecting again would only be refused (the host keeps a v2
+	// session's name for 2 s after its goodbye, so the new announce finds it taken).
+	if ( GhMenu_Connected() && !Q_strcmp( cvIp.GetString(), szIp ) && cvPort.GetInt() == (int)e.port )
 	{
-		const int itemID = m_pServers->GetItemIDFromRow( row );
-		if ( itemID >= 0 && (int)m_pServers->GetItemUserData( itemID ) == index )
-			m_pServers->SetSingleSelectedItem( itemID );
+		wchar_t already[32];
+		GhSl_ToWide( e.szAddress, already, sizeof( already ) );
+		SetStatusF( GHSL_ST_ALREADY, already );
+		return false;
 	}
-	ShowPlayers( index );
+	m_flLastConnect = now;
 	CCommand disconnect;
 	disconnect.Tokenize( "gh_online_disconnect" );
 	pDisconnect->Dispatch( disconnect );
@@ -1100,6 +1531,7 @@ bool CGhServerBrowser::Connect( const char *pszAddressOrNull )
 	CCommand connect;
 	connect.Tokenize( "gh_online_connect" );
 	pConnect->Dispatch( connect );
+	PushHistory( e );
 	wchar_t addr[32];
 	GhSl_ToWide( e.szAddress, addr, sizeof( addr ) );
 	const bool bInGame = engine->IsInGame();
@@ -1108,51 +1540,117 @@ bool CGhServerBrowser::Connect( const char *pszAddressOrNull )
 	return true;
 }
 
-// What the dialog shows, as text: the title, the column headers, every row's cells and the
-// selected server's players, each converted back to UTF-8. For the lab and for bug reports.
+void CGhServerInfo::OnCommand( const char *command )
+{
+	CGhServerBrowser *pBrowser = s_hDialog.Get();
+	if ( pBrowser && !Q_stricmp( command, "connect" ) )
+		pBrowser->Connect( m_szAddress );
+	else if ( pBrowser && !Q_stricmp( command, "refresh" ) )
+		pBrowser->RefreshAddress( m_szAddress );
+	else
+		BaseClass::OnCommand( command );
+}
+
+//-----------------------------------------------------------------------------
+// What the dialogs show, as text, with where things are: the tabs, the column headers, every row's
+// cells, the buttons' bounds and the width their text needs, the right-click menu's items and the
+// info dialog. For the lab (it reads bounds instead of screenshots) and for bug reports.
+//-----------------------------------------------------------------------------
+static void GhSl_PrintBounds( const char *pszWhat, Panel *pPanel )
+{
+	int x = 0, y = 0, w = 0, t = 0;
+	ipanel()->GetAbsPos( pPanel->GetVPanel(), x, y );
+	pPanel->GetSize( w, t );
+	int cw = 0, ct = 0;
+	char text[256] = { 0 };
+	if ( Label *pLabel = dynamic_cast<Label *>( pPanel ) )
+	{
+		wchar_t wbuf[128];
+		pLabel->GetText( wbuf, sizeof( wbuf ) );
+		GhSl_ToUtf8( wbuf, text, sizeof( text ) );
+		pLabel->GetContentSize( cw, ct );
+	}
+	Msg( GHSL_PREFIX "%s %s \"%s\" x=%d y=%d w=%d h=%d need=%d visible=%d\n", pszWhat, pPanel->GetName(), text,
+		x, y, w, t, cw, pPanel->IsVisible() ? 1 : 0 );
+}
+
+static void GhSl_PrintList( const char *pszWhat, ListPanel *pList, int nColumns )
+{
+	wchar_t wbuf[256];
+	char utf8[512];
+	for ( int row = 0; row < pList->GetItemCount(); ++row )
+	{
+		const int itemID = pList->GetItemIDFromRow( row );
+		char line[1024] = { 0 };
+		for ( int c = 0; c < nColumns; ++c )
+		{
+			pList->GetCellText( itemID, c, wbuf, sizeof( wbuf ) );
+			GhSl_ToUtf8( wbuf, utf8, sizeof( utf8 ) );
+			Q_strncat( line, c ? " | " : "", sizeof( line ), COPY_ALL_CHARACTERS );
+			Q_strncat( line, utf8, sizeof( line ), COPY_ALL_CHARACTERS );
+		}
+		// Where the row is on the screen (its name cell), for a mouse that aims at it.
+		int cx = 0, cy = 0, cw = 0, ch = 0, lx = 0, ly = 0;
+		pList->GetCellBounds( row, nColumns > 1 ? 1 : 0, cx, cy, cw, ch );
+		ipanel()->GetAbsPos( pList->GetVPanel(), lx, ly );
+		Msg( GHSL_PREFIX "%s %d: %s   @ x=%d y=%d w=%d h=%d%s\n", pszWhat, row, line, lx + cx, ly + cy, cw, ch,
+			pList->IsItemSelected( itemID ) ? "   <- selected" : "" );
+	}
+}
+
+void CGhServerInfo::Print()
+{
+	int x = 0, y = 0, w = 0, t = 0;
+	GetBounds( x, y, w, t );
+	Msg( GHSL_PREFIX "info dialog %s x=%d y=%d w=%d h=%d visible=%d\n", m_szAddress, x, y, w, t, IsVisible() ? 1 : 0 );
+	for ( int i = 0; i < LINES; ++i )
+		GhSl_PrintBounds( "info line", m_pLine[i] );
+	GhSl_PrintList( "info player", m_pPlayers, 3 );
+	for ( int i = 0; i < 3; ++i )
+		GhSl_PrintBounds( "info button", m_pButton[i] );
+}
+
 void CGhServerBrowser::PrintToConsole()
 {
 	char utf8[512];
-	wchar_t wbuf[256];
 	GhSl_ToUtf8( GhSl_Text( GHSL_TITLE ), utf8, sizeof( utf8 ) );
-	Msg( GHSL_PREFIX "title \"%s\", %s text, %d server(s)%s\n", utf8, s_bRussian ? "Russian" : "English",
-		m_Entries.Count(), IsVisible() ? ", visible" : "" );
+	int fx = 0, fy = 0, fw = 0, ft = 0, sw = 0, sh = 0;
+	GetBounds( fx, fy, fw, ft );
+	surface()->GetScreenSize( sw, sh );
+	Msg( GHSL_PREFIX "title \"%s\", %s text, %d server(s)%s, frame x=%d y=%d w=%d h=%d, screen %dx%d\n", utf8,
+		s_bRussian ? "Russian" : "English", m_Entries[GHSL_PAGE_FAV].Count(), IsVisible() ? ", visible" : "",
+		fx, fy, fw, ft, sw, sh );
+	const int current = CurrentTab();
+	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
+		Msg( GHSL_PREFIX "tab %d \"%s\" %d row(s)%s\n", t, GhSl_TextUtf8( s_TabTitle[t] ), m_Entries[t].Count(),
+			t == current ? " <- active" : "" );
 	char header[512] = { 0 };
-	for ( int c = 0; c < 6; ++c )
+	for ( int c = 0; c < GHSL_COLUMNS; ++c )
 	{
 		char text[128];
-		if ( !m_pServers->GetColumnHeaderText( c, text, sizeof( text ) ) )
+		if ( !m_pList[current]->GetColumnHeaderText( c, text, sizeof( text ) ) )
 			continue;
 		Q_strncat( header, c ? " | " : "", sizeof( header ), COPY_ALL_CHARACTERS );
 		Q_strncat( header, text, sizeof( header ), COPY_ALL_CHARACTERS );
 	}
 	Msg( GHSL_PREFIX "columns: %s\n", header );
-	for ( int row = 0; row < m_pServers->GetItemCount(); ++row )
+	GhSl_PrintList( "row", m_pList[current], GHSL_COLUMNS );
+	GhSl_PrintBounds( "button", m_pAddServer );
+	for ( int i = 0; i < 3; ++i )
+		GhSl_PrintBounds( "button", m_pRight[i] );
+	GhSl_PrintBounds( "label", m_pStatus );
+	if ( Menu *pMenu = m_hMenu.Get() )
 	{
-		const int itemID = m_pServers->GetItemIDFromRow( row );
-		char line[1024] = { 0 };
-		for ( int c = 0; c < 6; ++c )
+		for ( int i = 0; i < pMenu->GetChildCount(); ++i )
 		{
-			m_pServers->GetCellText( itemID, c, wbuf, sizeof( wbuf ) );
-			GhSl_ToUtf8( wbuf, utf8, sizeof( utf8 ) );
-			Q_strncat( line, c ? " | " : "", sizeof( line ), COPY_ALL_CHARACTERS );
-			Q_strncat( line, utf8, sizeof( line ), COPY_ALL_CHARACTERS );
+			Panel *pItem = pMenu->GetChild( i );
+			if ( pItem && pMenu->IsVisible() && dynamic_cast<MenuItem *>( pItem ) )
+				GhSl_PrintBounds( "menuitem", pItem );
 		}
-		Msg( GHSL_PREFIX "row %d: %s%s\n", row, line, m_pServers->IsItemSelected( itemID ) ? "   <- selected" : "" );
 	}
-	for ( int row = 0; row < m_pPlayers->GetItemCount(); ++row )
-	{
-		const int itemID = m_pPlayers->GetItemIDFromRow( row );
-		char line[512] = { 0 };
-		for ( int c = 0; c < 3; ++c )
-		{
-			m_pPlayers->GetCellText( itemID, c, wbuf, sizeof( wbuf ) );
-			GhSl_ToUtf8( wbuf, utf8, sizeof( utf8 ) );
-			Q_strncat( line, c ? " | " : "", sizeof( line ), COPY_ALL_CHARACTERS );
-			Q_strncat( line, utf8, sizeof( line ), COPY_ALL_CHARACTERS );
-		}
-		Msg( GHSL_PREFIX "player %d: %s\n", row, line );
-	}
+	if ( CGhServerInfo *pInfo = s_hInfo.Get() )
+		pInfo->Print();
+	wchar_t wbuf[256];
 	m_pStatus->GetText( wbuf, sizeof( wbuf ) );
 	GhSl_ToUtf8( wbuf, utf8, sizeof( utf8 ) );
 	Msg( GHSL_PREFIX "status: %s\n", utf8 );
@@ -1397,6 +1895,9 @@ public:
 		if ( s_hDialog.Get() )
 			s_hDialog->MarkForDeletion();
 		s_hDialog = NULL;
+		if ( s_hInfo.Get() )
+			s_hInfo->MarkForDeletion();
+		s_hInfo = NULL;
 		if ( s_hGhMenuButtons.Get() )
 			s_hGhMenuButtons->MarkForDeletion();
 		s_hGhMenuButtons = NULL;
@@ -1498,6 +1999,50 @@ CON_COMMAND( gh_servers_race, "Start a race on the ghost server, or join the one
 }
 
 #ifdef GH_NOTICE_LAB_HOOKS
+// Lab builds only, for check_serverlist_lab.py: switch the Servers dialog's tab, its language (the
+// dialogs are made again in it) or its size, to read its layout (gh_servers_print) in each.
+CON_COMMAND( _gh_servers_lab, "lab: tab <0-2> | info <IP:port> | lang russian|english | size <w> <h>" )
+{
+	CGhServerBrowser *pDialog = GhSl_Dialog();
+	if ( !pDialog || args.ArgC() < 3 )
+		return;
+	if ( !Q_strcmp( args[1], "tab" ) )
+		pDialog->ShowTab( atoi( args[2] ) );
+	else if ( !Q_strcmp( args[1], "info" ) )
+	{
+		// The tokenizer splits "IP:port" at the colon: put it back together.
+		char szAddr[64] = { 0 };
+		for ( int i = 2; i < args.ArgC(); ++i )
+			Q_strncat( szAddr, args[i], sizeof( szAddr ), COPY_ALL_CHARACTERS );
+		pDialog->OpenInfo( szAddr );
+	}
+	else if ( !Q_strcmp( args[1], "size" ) && args.ArgC() >= 4 )
+	{
+		pDialog->SetSize( atoi( args[2] ), atoi( args[3] ) );
+		pDialog->MoveToCenterOfScreen();
+		pDialog->InvalidateLayout( true, false );
+		if ( CGhServerInfo *pInfo = s_hInfo.Get() )
+		{
+			pInfo->SetSize( MAX( 360, atoi( args[2] ) * 2 / 3 ), MAX( 320, atoi( args[3] ) * 2 / 3 ) );
+			pInfo->InvalidateLayout( true, false );
+		}
+	}
+	else if ( !Q_strcmp( args[1], "lang" ) )
+	{
+		s_bRussian = !Q_strcmp( args[2], "russian" );
+		for ( int i = 0; i < GHSL_TEXT_COUNT; ++i )
+			V_UTF8ToUnicode( s_GhSlTextUtf8[i][s_bRussian ? 0 : 1], s_GhSlTextWide[i], sizeof( s_GhSlTextWide[i] ) );
+		s_bLanguageKnown = true;
+		pDialog->MarkForDeletion();
+		s_hDialog = NULL;
+		if ( s_hInfo.Get() )
+			s_hInfo->MarkForDeletion();
+		s_hInfo = NULL;
+		GhServerList_Open();
+	}
+	Msg( GHSL_PREFIX "lab: %s %s done\n", args[1], args[2] );
+}
+
 // Lab builds only (build-notice-lab-client.cmd; never in a release DLL), for check_menu_lab.py:
 // prints the two buttons, GameUI's menu items (read only) and where vgui's cursor is and what it
 // is over, so a check can aim real mouse messages and see they arrived.

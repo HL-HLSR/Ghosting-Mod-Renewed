@@ -44,6 +44,9 @@ bool GhSlNet_Open()
 		closesocket( s );
 		return false;
 	}
+	// The LAN tab asks 255.255.255.255 (gh_serverlist.cpp, StartLanScan).
+	BOOL bBroadcast = TRUE;
+	setsockopt( s, SOL_SOCKET, SO_BROADCAST, (const char *)&bBroadcast, sizeof( bBroadcast ) );
 	BOOL bReport = FALSE;
 	DWORD nReturned = 0;
 	WSAIoctl( s, SIO_UDP_CONNRESET, &bReport, sizeof( bReport ), NULL, 0, &nReturned, NULL, NULL );
