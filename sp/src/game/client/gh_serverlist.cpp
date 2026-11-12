@@ -1222,8 +1222,8 @@ static VPANEL GhMenu_FindClass( VPANEL panel, const char *pszClass, int depth )
 	return 0;
 }
 
-// The topmost shown item of GameUI's menu (read only). False when none is laid out.
-static bool GhMenu_TopItem( VPANEL menu, int &x, int &y, int &wide, int &tall )
+// The lowest shown item of GameUI's menu (read only). False when none is laid out.
+static bool GhMenu_BottomItem( VPANEL menu, int &x, int &y, int &wide, int &tall )
 {
 	bool bFound = false;
 	for ( int i = 0; i < ipanel()->GetChildCount( menu ); ++i )
@@ -1234,31 +1234,13 @@ static bool GhMenu_TopItem( VPANEL menu, int &x, int &y, int &wide, int &tall )
 		int cx, cy, cw, ct;
 		ipanel()->GetAbsPos( child, cx, cy );
 		ipanel()->GetSize( child, cw, ct );
-		if ( ct > 0 && ( !bFound || cy < y ) )
+		if ( ct > 0 && ( !bFound || cy > y ) )
 		{
 			x = cx; y = cy; wide = cw; tall = ct;
 			bFound = true;
 		}
 	}
 	return bFound;
-}
-
-// The lowest edge of GameUI's title above its menu (its GameMenuButton* buttons, read only); 0 if none.
-static int GhMenu_TitleBottom( VPANEL basePanel, int menuTop )
-{
-	int bottom = 0;
-	for ( int i = 0; basePanel && i < ipanel()->GetChildCount( basePanel ); ++i )
-	{
-		VPANEL child = ipanel()->GetChild( basePanel, i );
-		if ( !ipanel()->IsVisible( child ) || Q_strncmp( ipanel()->GetName( child ), "GameMenuButton", 14 ) )
-			continue;
-		int cx, cy, cw, ct;
-		ipanel()->GetAbsPos( child, cx, cy );
-		ipanel()->GetSize( child, cw, ct );
-		if ( cy < menuTop )
-			bottom = MAX( bottom, cy + ct );
-	}
-	return bottom;
 }
 
 // One button, drawn like GameUI's menu items (platform SourceScheme: MenuLarge, MainMenu.*).
@@ -1322,8 +1304,8 @@ public:
 	}
 
 	// Every frame: shown while connected and GameUI's menu is up (Start race only on a real map),
-	// right above GameUI's top item when that leaves its title clear; otherwise in the screen's top
-	// left, in line with the menu (HL2's title sits right on the menu: lab 2026-11-12, 1280x720).
+	// right under GameUI's last item (Quit), at the menu's own pitch (owner 2026-11-12: above it the HL2
+	// title leaves no room); in the screen's top left only if that would run off the screen.
 	void Place( bool bOnline )
 	{
 		VPANEL root = GetVParent();
@@ -1335,7 +1317,7 @@ public:
 			m_hGameMenu.Set( menu );
 		}
 		int ix = 0, iy = 0, iw = 0, ih = 0;
-		if ( !bOnline || !menu || !ipanel()->IsVisible( menu ) || !GhMenu_TopItem( menu, ix, iy, iw, ih ) )
+		if ( !bOnline || !menu || !ipanel()->IsVisible( menu ) || !GhMenu_BottomItem( menu, ix, iy, iw, ih ) )
 		{
 			if ( IsVisible() )
 				SetVisible( false );
@@ -1345,8 +1327,10 @@ public:
 		const int n = bMap ? 2 : 1;
 		int rx = 0, ry = 0;
 		ipanel()->GetAbsPos( root, rx, ry );
-		int y = iy - n * ih;
-		m_bCorner = ( y < GhMenu_TitleBottom( ipanel()->GetParent( menu ), iy ) );
+		int y = iy + ih;
+		int rw = 0, rt = 0;
+		ipanel()->GetSize( root, rw, rt );
+		m_bCorner = ( y + n * ih > ry + rt );
 		if ( m_bCorner )
 			y = ih / 2;
 		SetBounds( ix - rx, y - ry, iw, n * ih );
@@ -1570,10 +1554,9 @@ CON_COMMAND( _gh_menu_lab, "lab: print the game menu's online buttons, GameUI's 
 	VPANEL over = input()->GetMouseOver();
 	surface()->GetScreenSize( sw, sh );
 	Msg( GHSL_PREFIX "game menu lab: state online=%d map=%d background=%d menu_visible=%d menu_x=%d menu_y=%d "
-		"menu_wide=%d menu_tall=%d title_bottom=%d screen=%dx%d cursor=%d,%d over=%s focus=%s russian=%d\n",
+		"menu_wide=%d menu_tall=%d screen=%dx%d cursor=%d,%d over=%s focus=%s russian=%d\n",
 		GhMenu_Connected() ? 1 : 0, engine->IsInGame() ? 1 : 0, engine->IsLevelMainMenuBackground() ? 1 : 0,
-		menu && ipanel()->IsVisible( menu ) ? 1 : 0, mx, my, mw, mt,
-		menu ? GhMenu_TitleBottom( ipanel()->GetParent( menu ), my ) : 0, sw, sh, cx, cy,
+		menu && ipanel()->IsVisible( menu ) ? 1 : 0, mx, my, mw, mt, sw, sh, cx, cy,
 		over ? ipanel()->GetName( over ) : "-", input()->GetFocus() ? ipanel()->GetName( input()->GetFocus() ) : "-",
 		s_bRussian ? 1 : 0 );
 }
