@@ -1296,10 +1296,19 @@ public:
 		SetScheme( "SourceScheme" );	// GameUI's scheme: the menu's font and colours
 		SetPaintBackgroundEnabled( false );
 		SetKeyBoardInputEnabled( false );
-		SetZPos( 10 );
+		SetZPos( 0 );		// GameUI's dialogs (Options, Quit, Servers) come to the front over us
 		m_pButton[0] = new CGhMenuButton( this, "GhDisconnect", GhSl_Text( GHSL_MENU_DISCONNECT ), "disconnect" );
 		m_pButton[1] = new CGhMenuButton( this, "GhRace", GhSl_Text( GHSL_MENU_RACE ), "race" );
 		SetVisible( false );
+	}
+
+	// vgui ticks during level loads too (the game-system pass that calls Place may not): gone with
+	// GameUI's menu, never clickable over the loading screen.
+	virtual void OnThink()
+	{
+		VPANEL menu = m_hGameMenu.Get();
+		if ( !menu || !ipanel()->IsVisible( menu ) )
+			SetVisible( false );
 	}
 
 	virtual void OnCommand( const char *command )
