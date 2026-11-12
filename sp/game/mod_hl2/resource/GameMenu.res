@@ -1,21 +1,5 @@
 "GameMenu"
 {
-	// Shown only while connected to a ghost server: GameUI has no such flag, so
-	// client.dll (gh_serverlist.cpp) takes the two out of the menu while not
-	// connected. It finds them by label: keep both labels as they are.
-	"GhDisconnect"
-	{
-		"label" "#GameUI_GameMenu_Disconnect"
-		"command" "engine gh_servers_disconnect"
-		"InGameOrder" "1"
-	}
-	"GhRace"
-	{
-		"label" "START RACE"
-		"command" "engine gh_servers_race"
-		"InGameOrder" "2"
-		"OnlyInGame" "1"
-	}
 	"1"
 	{
 		"label" "#GameUI_GameMenu_ResumeGame"
