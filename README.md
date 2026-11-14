@@ -1,45 +1,128 @@
-# Ghosting Mod: Renewed
+<div align="center">
 
-Мод для спидрана **Half-Life 2** (и эпизодов) на Source SDK 2013 Singleplayer: призраки своих и чужих ранов,
-онлайн-призраки, чат и гонки, таймер, демо и быстрые сохранения/загрузки.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-white.png">
+  <img src=".github/assets/logo-black.png" width="640" alt="Ghosting Mod: Renewed logo">
+</picture>
 
-English: [README.en.md](README.en.md)
+<br>
 
-## Что умеет
+**Race your own ghosts through Half-Life 2. The speedrun mod of HL1 Movement Fun%.**
 
-- **Призраки.** Запись рана в файл `.run` и воспроизведение любых ранов призраками рядом с игроком.
-- **Онлайн.** Подключение к серверу призраков ([Ghosting Server](https://github.com/HL-HLSR/Ghosting-Server)):
-  призраки других игроков в реальном времени, чат, гонки, спреи. Окно «Найти серверы» в главном меню.
-- **Таймер** по правилам спидрана, связь с LiveSplit.
-- **Демо:** запись по сегментам, воспроизведение, рендер рана для лаунчера (`-ghrender`).
-- **Быстрые сохранения и загрузки**, окно краша с логом.
-- **`-truehl1`** — движение как в Half-Life 1 (GoldSrc). Без параметра движение не меняется.
-- Интеграция с лаунчером **HLSR**: статус, чат стрима с эмоутами.
+[![release](https://img.shields.io/github/v/release/ScriptedSnark/source-sdk-2013?label=release&color=7c3aed)](https://github.com/ScriptedSnark/source-sdk-2013/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/ScriptedSnark/source-sdk-2013/total?label=downloads&color=7c3aed)](https://github.com/ScriptedSnark/source-sdk-2013/releases)
+[![engine](https://img.shields.io/badge/engine-Source%20SDK%202013-ea580c)](https://github.com/ValveSoftware/source-sdk-2013)
+[![platform](https://img.shields.io/badge/platform-Windows-0078d4)](#installation)
+[![language](https://img.shields.io/badge/C%2B%2B-VS2013-00599c)](#building)
+[![license](https://img.shields.io/badge/license-Source%201%20SDK-7c3aed)](LICENSE)
 
-## Проверка ранов
+### [Download the latest release](https://github.com/ScriptedSnark/source-sdk-2013/releases/latest)
 
-Код проверки ранов (античит) в этот репозиторий не входит. Официальные сборки подключают отдельный закрытый модуль
-`ghosting_verify.dll`. Без него мод работает полностью, но раны не считаются проверенными.
+One archive for the `ghostingmod` folder. Or install it through the [HLSR launcher](https://github.com/HL-HLSR/HLSR-Releases), which keeps it up to date.
 
-## Сборка
+Speedrun builds are released in [ScriptedSnark/source-sdk-2013](https://github.com/ScriptedSnark/source-sdk-2013/releases), because the auto-updater built into the game takes updates from there. Full releases come out here, in this repository.
 
-Нужны Windows и **Visual Studio 2013** (MSBuild 12.0, набор инструментов v120).
+[About](#about) • [Features](#features) • [Installation](#installation) • [Online play](#online-play) • [Building](#building) • [Credits](#credits) • [License](#license)
+
+<sub>Русская версия: [README.ru.md](README.ru.md)</sub>
+
+</div>
+
+## About
+
+Ghosting Mod: Renewed is a fork of the original [Ghosting Mod](https://github.com/HL2-Ghosting-Team/src) by Gocnak and the
+HL2 Ghosting Team, rebuilt on Source SDK 2013 Singleplayer.
+
+It is the main mod for the **HL1 Movement Fun%** speedrun category: Half-Life 2 played with Half-Life 1 style movement.
+Every run leaves a ghost behind, so the next attempt races the last one. On a ghost server, other runners race you live.
+
+## Features
+
+**Ghosts**
+Every run is recorded to a `.run` file. Load any run and its ghost moves through the level next to you, with its own
+name, color and trail, so you see exactly where time was won or lost.
+
+**Online ghosts and races**
+Join a ghost server to see other runners live, chat with them, start a race from the lobby and leave sprays. The
+in-game server browser keeps Favorites, History and LAN servers, shows each server's name, players and ping, and
+connects with a double-click.
+
+**HL1 movement**
+Half-Life 1 style movement out of the box. The `-truehl1` launch option switches to exact GoldSrc movement, camera and
+view-model bob for those who want the original feel.
+
+**Speedrun timer**
+An in-game timer built for runs, with load-removed time and a link to LiveSplit.
+
+**Demos**
+Segmented demo recording that keeps going through saves, loads and restarts, playback with a timer overlay, and
+`-ghrender` to render a whole run as video for the launcher.
+
+**Fast saves and loads**
+Shorter load times on save loads and map changes, without touching the game's look.
+
+**Quality of life**
+Configurable crosshair, speedometer and keystroke HUD, Twitch stream chat with 7TV emotes through the launcher, and a
+crash window that packs the log and the memory dump into one archive.
+
+## Installation
+
+1. Download `gh2013_hl1mov_*.7z` from the [latest release](https://github.com/ScriptedSnark/source-sdk-2013/releases/latest).
+2. Extract it into the `ghostingmod` folder of your installation and replace the files.
+3. Start the game. The standalone package checks for new releases on every launch (`update.bat`).
+
+With the [HLSR launcher](https://github.com/HL-HLSR/HLSR-Releases) there is nothing to extract: install Ghosting from
+the launcher and it updates itself.
+
+## Online play
+
+Ghosts of other players come from a ghost server. Host your own with
+[Ghosting Server](https://github.com/HL-HLSR/Ghosting-Server): Node.js, one UDP port, a Windows start script and a
+Linux service.
+
+In game: **Main menu > Find servers > Add server**, enter `IP:port` and double-click the server. While connected,
+**Disconnect** and **Start race** appear under the main menu. The console works too:
+
+```
+gh_online_ip 1.2.3.4
+gh_online_port 22228
+gh_online_connect
+```
+
+## Building
+
+Needs Windows and **Visual Studio 2013** (MSBuild 12.0, v120 toolset).
 
 ```bat
 cd sp\src
 creategameprojects.bat
 ```
 
-Откройте `sp\src\games.sln` и соберите конфигурацию **Release | Win32**
-(или `MSBuild client_hl2.vcxproj /p:Configuration=Release /p:Platform=Win32`, так же для `server_hl2`,
-`client_episodic`, `server_episodic`). Готовые `client.dll` и `server.dll` кладутся в `bin` папки мода.
+Open `sp\src\games.sln` and build **Release | Win32**, or build one project from the command line:
 
-## Благодарности и лицензия
+```bat
+MSBuild game\client\client_hl2.vcxproj /p:Configuration=Release /p:Platform=Win32
+MSBuild game\server\server_hl2.vcxproj /p:Configuration=Release /p:Platform=Win32
+```
 
-- Основа — **Source SDK 2013** © Valve Corporation, лицензия Source 1 SDK: [LICENSE](LICENSE),
-  [thirdpartylegalnotices.txt](thirdpartylegalnotices.txt). Распространение — только бесплатно.
-- Оригинальный **Ghosting Mod** — ScriptedSnark.
-- Сторонний код и идеи — [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+The `client_episodic` and `server_episodic` projects build the Episode One and Two variant. Copy the resulting
+`client.dll` and `server.dll` into the mod's `bin` folder.
 
-Half-Life, Half-Life 2, Steam и Source — товарные знаки Valve Corporation. Мод — независимый проект сообщества
-и не связан с Valve.
+## Credits
+
+- **Gocnak** and the HL2 Ghosting Team (YaLTeR, Margen67, natehak, Trek32): the original
+  [Ghosting Mod](https://github.com/HL2-Ghosting-Team/src).
+- **ScriptedSnark**: the Source SDK 2013 version of Ghosting Mod this fork grew from.
+- **Prolert**: Ghosting Mod: Renewed.
+- **Valve**: Source SDK 2013.
+- **Bunnymod XT** by YaLTeR: the crosshair settings and the launcher status idea, see
+  [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+## License
+
+Source SDK 2013 is licensed under the Source 1 SDK License: [LICENSE](LICENSE) and
+[thirdpartylegalnotices.txt](thirdpartylegalnotices.txt). The mod and its source may be distributed free of charge
+only. Third-party code and ideas are listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+Half-Life, Half-Life 2, Steam and Source are trademarks of Valve Corporation. Ghosting Mod: Renewed is an independent
+community project and is not affiliated with or endorsed by Valve.
