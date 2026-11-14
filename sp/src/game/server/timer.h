@@ -5,6 +5,7 @@
 #include "fasttimer.h"
 #include "filesystem.h"
 #include "utlbuffer.h"
+#include "gh_lsmirror.h"
 
 extern IFileSystem* filesystem;
 
@@ -20,12 +21,12 @@ public:
 	BlaTimer() : m_bIsRunning(false), m_flSecondsRecord(0.0f)
 	{
 		inLevelLoad = false;
-		curTime = 0.0f;
-		totalTicks = 0.0f;
-		startTick = 0;
-		offset = 0.0f;
-		offsetBefore = 0.0f;
-		startTime = 0.0f;
+		m_bCompleted = false;
+		m_flCompletedTicks = 0.0f;
+		m_szCompletedMap[0] = 0;
+		m_bPendingStart = false;
+		m_iLastTick = -1;// sentinel: rebased on the first FrameUpdate()
+		m_dLastRealTime = 0.0;
 		m_vStart.Init();
 		m_vGoal.Init();
 	}
@@ -37,54 +38,126 @@ public:
 		return timer;
 	}
 
-	void Init(float offsetAfterLoad)
-	{
-		//offset = offsetAfterLoad - offsetBefore;
-		startTick = offsetAfterLoad;
-		SetLevelLoad(false);
-		//m_bIsRunning = false;
-		/*
-		// Make sure the maps directory is there (you never know...).
-		filesystem->CreateDirHierarchy("maps", "MOD");
-
-		CUtlBuffer buffer;
-		char *pszPath = GetMapFilePath();
-		DevMsg("Trying to get record: %s\n", pszPath);
-		if (filesystem->ReadFile(pszPath, "MOD", buffer))
-		{
-			char *pszRecord = new char[buffer.Size() + 1];
-			buffer.GetString(pszRecord);
-			pszRecord[buffer.Size()] = '\0';
-			if (sscanf(pszRecord, "%f %f %f" NEWLINE "%f %f %f" NEWLINE "%f",
-				&m_vStart.x, &m_vStart.y, &m_vStart.z,
-				&m_vGoal.x, &m_vGoal.y, &m_vGoal.z,
-				&m_flSecondsRecord) != 7)
-				Warning("Record file %s is malformed\n", pszPath);
-			delete[] pszRecord;
-		}
-		delete[] pszPath;
-
-		CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
-		if (!pPlayer)
-			return;*/
-			//pPlayer->SetStartPosition(m_vStart);
-			//pPlayer->SetGoalPosition(m_vGoal);
-	}
-
-	void SetOffsetBefore(float newOff) {
-		offsetBefore = newOff;
-	}
-
+	// Begins (or restarts) the run. Mirrors SourceSplit: the play-time clock is
+	// zeroed and rebased onto the current engine tick, so the trigger tick
+	// itself counts as 0 and the very first counted tick is the one *after* it.
 	void Start()
 	{
-		//offsetBefore = 0.0f;
-		//offset = 0.0f;
-		//startTime = gpGlobals->realtime;
-		totalTicks = 0;
-		startTick = gpGlobals->tickcount;
-		//Msg("Starttime: %f\n", startTime);
+		GhostEngine::ResetPlayTime();
+		m_iLastTick = GhostEngine::GetHostTick();
+		m_dLastRealTime = Plat_FloatTime();
+		m_bPendingStart = false;
+		// A new run cannot inherit the previous one's finish.
+		ClearCompleted();
+		SetLevelLoad(false);
 		SetRunning(true);
-		//DispatchStateChangeMessage();
+	}
+
+	// A start that has been ARMED (e.g. logic_start_train on d1_trainstation_01)
+	// but is waiting for a precise trigger - the player reaching SourceSplit's
+	// start position - before the run actually begins. See GhostEngine::BeginRun
+	// and the poll in CServerGameDLL::GameFrame.
+	void ArmPendingStart() { m_bPendingStart = true; }
+	void ClearPendingStart() { m_bPendingStart = false; }
+	bool IsPendingStart() { return m_bPendingStart; }
+
+	// Called (via the "_gh_ingame" command the client sends) the moment the
+	// CLIENT reaches SignOnState==Full - i.e. engine->IsInGame() goes true on the
+	// client. That is the exact signal SourceSplit gates on (it reads
+	// CBaseClientState::m_nSignonState). The server-side ClientActive /
+	// player-spawn callbacks fire several ticks earlier (before the client has
+	// received its first full snapshot), so resuming there leaked a few ticks
+	// into the timer on every load. Rebasing here, on the client's own
+	// transition, matches SourceSplit's session boundary. The server resets
+	// gpGlobals->tickcount to 0 on every map load, so we always rebase rather
+	// than trusting the absolute tick value.
+	void OnClientReady()
+	{
+		// Also when stopped, if a load gap is still open: a run stopped inside
+		// the load window (ArmRun or the finish firing before the client reached
+		// Full, gh_timer_stop at the menu) left inLevelLoad set, nothing else
+		// clears it, and FrameUpdate kept pinning the base - flPlayTime, the
+		// ghost and recording clock, stayed frozen until the next Start().
+		// Stopped with no gap open: nothing to rebase, leave the clock alone.
+		if (!m_bIsRunning && !inLevelLoad)
+			return;
+		 
+		// ScriptedSnark: REMOVE (- 1) IF IT'S INACCURATE!
+		m_iLastTick = GhostEngine::GetHostTick();
+		m_dLastRealTime = Plat_FloatTime();
+		SetLevelLoad(false);
+	}
+
+	// Advances the shared play-time clock once per server frame from the engine's
+	// monotonic host_tickcount delta (GhostEngine::GetHostTick), not from
+	// gpGlobals->tickcount. This is the same clock SourceSplit accumulates from.
+	//
+	// Why not gpGlobals->tickcount (sv.m_nTickCount)? The engine rewinds it to the
+	// *saved* time on every save/load (host_saverestore.cpp:
+	// sv.m_nTickCount = header.time / interval). With a delta accumulator that
+	// discontinuity has to be cancelled by the load-gap rebasing below, and any
+	// imprecision in that cancellation leaked extra ticks on every load - so
+	// spamming save+load drifted the timer ahead of SourceSplit. host_tickcount
+	// never rewinds (process-lifetime ++ only), so the delta is always clean and
+	// there is nothing to mis-cancel.
+	//
+	// On every level load / changelevel / save load the base tick is still rebased
+	// onto the first fully-simulated tick of the new session (inLevelLoad pin +
+	// OnClientReady), so the loading gap is never counted - exactly like
+	// SourceSplit gating on SignOnState==Full.
+	//
+	// bPaused is engine->IsPaused(): host_tickcount keeps advancing off real time
+	// while paused (server ticks freeze, but the host frame loop does not), so the
+	// normal delta path below already counts pause time - we always count it, so
+	// the timer never stops on pause. The wall-clock branch is only a fallback for
+	// when host_tickcount isn't available and we're stuck reading the frozen
+	// server tick.
+	void FrameUpdate(bool bPaused)
+	{
+		int curTick = GhostEngine::GetHostTick();
+		double curRealTime = Plat_FloatTime();
+
+		// First frame after construction: just adopt the current tick/time as the
+		// base so we never count the (potentially huge) interval elapsed before us.
+		if (m_iLastTick < 0)
+		{
+			m_iLastTick = curTick;
+			m_dLastRealTime = curRealTime;
+			return;
+		}
+
+		if (inLevelLoad)
+		{
+			// Frozen between LevelShutdown/ClientDisconnect and the next
+			// ClientActive (the real session boundary). Keep the bases pinned so
+			// the entire loading gap is discarded; OnClientReady() is what rebases
+			// and resumes counting at exactly the right tick. Polling
+			// UTIL_GetLocalPlayer() here was imprecise - the edict can be valid a
+			// few ticks before/after the engine considers the client active,
+			// which leaked a tick or so into the timer on every load.
+			m_iLastTick = curTick;
+			m_dLastRealTime = curRealTime;
+			return;
+		}
+
+		int delta = curTick - m_iLastTick;
+		if (delta > 0)
+		{
+			// host_tickcount is monotonic and keeps advancing through pauses, so
+			// this single path counts both active and paused time correctly.
+			GhostEngine::AddPlayTicks(delta);
+		}
+		else if (bPaused && !GhostEngine::HasHostTick())
+		{
+			// Fallback only (no IEngineTool / host_tickcount): the server tick is
+			// frozen during a pause, so advance off wall-clock time instead.
+			double dt = curRealTime - m_dLastRealTime;
+			if (dt > 0.0)
+				GhostEngine::AddPlaySeconds(dt);
+		}
+
+		m_iLastTick = curTick;
+		m_dLastRealTime = curRealTime;
 	}
 
 	void SetLevelLoad(bool newVal) {
@@ -97,11 +170,8 @@ public:
 
 	void Stop()
 	{
-		//m_ftTimer->End();
 		m_bIsRunning = false;
-		SetOffsetBefore(0.0f);
-		totalTicks = 0;
-		//DispatchStateChangeMessage();
+		m_bPendingStart = false;
 		/*float flSecondsTime = GetCurrentTime();
 		if (flSecondsTime < m_flSecondsRecord || m_flSecondsRecord == 0.0f)
 		{
@@ -116,30 +186,62 @@ public:
 		return m_bIsRunning;
 	}
 
+	// The run reached its real ending. Set from exactly one place - the
+	// d3_breen_01 finish trigger in CStripWeapons::InputStripWeapons - and
+	// cleared by Start(). Neither Stop(), nor gh_stop, nor a pause, nor a level
+	// change sets it: those are ways for a run to end WITHOUT finishing, and
+	// telling them apart is the whole point of this flag.
+	//
+	// It exists because nothing already on the wire could answer the question.
+	// BlaTimer_Time only flows while the timer runs; RunComplete is emitted by
+	// endRun(), which gh_stop also calls (and does send when
+	// the verification module says so). A presence picture that says "finished"
+	// must not be one keypress away from being wrong.
+	// The finish belongs to the map it happened on and to the run length it
+	// happened at. Both are remembered here so a later map, or a later run,
+	// cannot inherit them: IsCompletedOn() answers for one map only.
+	void MarkCompleted(float flFinalTicks)
+	{
+		// Первое завершение забега и есть его завершение. Вход концовки на
+		// d3_breen_01 носит имя weaponstrip_end_game, и таких сущностей на
+		// карте несколько: одна ent_fire срабатывает на всех. Первая уже
+		// остановила таймер, поэтому вторая приходит сюда с нулевым временем
+		// и затирала настоящий результат нулём - а нулевое время лаунчер
+		// справедливо считает сбросом и картинку финиша не показывал.
+		if (m_bCompleted)
+			return;
+
+		m_bCompleted = true;
+		m_flCompletedTicks = flFinalTicks;
+		Q_strncpy(m_szCompletedMap, gpGlobals->mapname.ToCStr(), sizeof(m_szCompletedMap));
+	}
+
+	bool IsCompletedOn(const char* pszMap)
+	{
+		if (!m_bCompleted || !pszMap || !pszMap[0])
+			return false;
+		return Q_stricmp(m_szCompletedMap, pszMap) == 0;
+	}
+
+	float CompletedTicks() { return m_flCompletedTicks; }
+
+	void ClearCompleted()
+	{
+		m_bCompleted = false;
+		m_flCompletedTicks = 0.0f;
+		m_szCompletedMap[0] = 0;
+	}
+
 	void SetRunning(bool newb) {
 		m_bIsRunning = newb;
 	}
 
-	void CalcTime() {
-		curTime = (float)gpGlobals->tickcount;
-		totalTicks += curTime - startTick;
-		startTick = curTime;
-	}
-
+	// Current run time expressed in ticks (the HUD multiplies this by the tick
+	// interval). Derived straight from the shared play-time clock that
+	// FrameUpdate() maintains, so it inherits the load-rebasing above.
 	float GetCurrentTime()
 	{
-		if (m_bIsRunning) CalcTime();
-		//return totalTicks;
-		return m_bIsRunning ? GhostEngine::GetPlayTime() / gpGlobals->interval_per_tick : totalTicks;
-	}
-
-	void DispatchTimeToBeatMessage()
-	{
-		CSingleUserRecipientFilter user(UTIL_GetLocalPlayer());
-		user.MakeReliable();
-		UserMessageBegin(user, "BlaTimer_TimeToBeat");
-		WRITE_FLOAT(m_flSecondsRecord);
-		MessageEnd();
+		return m_bIsRunning ? GhostEngine::GetPlayTime() / gpGlobals->interval_per_tick : 0.0f;
 	}
 
 	void DispatchTimeMessage()
@@ -148,6 +250,19 @@ public:
 		user.MakeReliable();
 		UserMessageBegin(user, "BlaTimer_Time");
 		WRITE_FLOAT(GetCurrentTime());
+		// Source of the value the HUD is about to draw:
+		//   0 = our own clock, mirroring is off
+		//   1 = the value came from LiveSplit (written by the mirror path)
+		//   2 = gh_timer_mirror is on, but LiveSplit is not answering - this is
+		//       still our own clock, and the caption says so
+		//
+		// State 2 exists because the old two-state byte made an enabled mirror
+		// with a dead connection look identical to no mirror at all: the caption
+		// simply never appeared and there was nothing on screen to explain why.
+		// The caption still cannot claim a source the number did not come from.
+		// BlaTimer_Time is registered with size -1, so the extra byte needs no
+		// registration change.
+		WRITE_BYTE(GhLsMirror_IsEnabled() ? 2 : 0);
 		MessageEnd();
 	}
 
@@ -165,39 +280,20 @@ public:
 		WriteMapFile();
 	}
 
-	float GetOffsetBefore() {
-		return offsetBefore;
-	}
-
 private:
 	Vector m_vStart;
 	Vector m_vGoal;
-	CFastTimer* m_ftTimer;
-	CCycleCount m_ccCycles;
 	bool inLevelLoad;
 	bool m_bIsRunning;
-	bool m_IsPaused;
+	bool m_bCompleted;//the run reached its real ending (see MarkCompleted)
+	float m_flCompletedTicks;//run length at that ending
+	char m_szCompletedMap[64];//the map it happened on
+	bool m_bPendingStart;//armed start waiting for the position trigger (see ArmPendingStart)
 	float m_flSecondsRecord;
-	float offset;
-	float offsetBefore;
-	float curTime;
-	float startTime;
 
-	float totalTicks;//to be sent to the hud and converted into HH:MM:SS
-	float startTick;//the tick in which the level/reload started
+	int m_iLastTick;//last engine tick seen by FrameUpdate(), the rebasing base
+	double m_dLastRealTime;//last wall-clock time, used to advance through pauses
 
-
-	// Inform the HUD about status changes of the timer so it can fire up some
-	// fancy animation effects.
-	void DispatchStateChangeMessage()
-	{
-		CSingleUserRecipientFilter user(UTIL_GetLocalPlayer());
-		user.MakeReliable();
-
-		UserMessageBegin(user, "BlaTimer_StateChange");
-		WRITE_BOOL(m_bIsRunning);
-		MessageEnd();
-	}
 
 	void WriteMapFile()
 	{

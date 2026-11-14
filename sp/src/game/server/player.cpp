@@ -72,6 +72,9 @@
 #include "GhostEngine.h"
 #include "timer.h"
 #include "GhostRecord.h"
+#include "GhostOnlineEngine.h"
+#include "gh_lsmirror.h"
+#include "gh_spraynet.h"
 
 #if defined USES_ECON_ITEMS
 #include "econ_wearable.h"
@@ -84,6 +87,7 @@
 #include "combine_mine.h"
 #include "weapon_physcannon.h"
 #endif
+#include "truehl1/truehl1_movement.h"	// -truehl1: TrueHL1_ApplyInputRules (OpenAG cl_autojump / +ducktap)
 
 ConVar autoaim_max_dist( "autoaim_max_dist", "2160" ); // 2160 = 180 feet
 ConVar autoaim_max_deflect( "autoaim_max_deflect", "0.99" );
@@ -3641,6 +3645,13 @@ ConVar xc_crouch_debounce( "xc_crouch_debounce", "0", FCVAR_NONE );
 //-----------------------------------------------------------------------------
 void CBasePlayer::PlayerRunCommand(CUserCmd *ucmd, IMoveHelper *moveHelper)
 {
+	// -truehl1: OpenAG's cl_autojump / +ducktap intent bits (truehl1.h) -> the HL1 jump / duck
+	// buttons OpenAG's client would have sent, on the player's exact state at the start of this
+	// command. First, on the client's own buttons: the server's changes below (frozen, toggled
+	// duck) and in CPlayerMove::RunCommand (the map's forced / disabled buttons) apply after it.
+	// The bits are stripped always, also without -truehl1.
+	TrueHL1_ApplyInputRules( this, ucmd );
+
 	m_touchedPhysObject = false;
 
 	if ( pl.fixangle == FIXANGLE_NONE)
@@ -5608,6 +5619,12 @@ void CSprayCan::Think( void )
 			MASK_SOLID_BRUSHONLY, pPlayer, COLLISION_GROUP_NONE, & tr);
 
 		UTIL_PlayerDecalTrace( &tr, playernum );
+
+		// gh: and tell the lobby, from the one place that already knows where
+		// the spray landed. Doing it client side would mean tracing twice and
+		// hoping the two agreed.
+		if ( tr.fraction != 1.0f )
+			GhSprayNet_SendStamp( tr.endpos );
 	}
 	
 	// Just painted last custom frame.
@@ -7583,15 +7600,73 @@ void CStripWeapons::InputStripWeapons(inputdata_t &data)
 {
 	CBasePlayer* pLocalPlayer = UTIL_GetLocalPlayer();
 
-	if (!Q_strcmp(GetEntityName().ToCStr(), "weaponstrip_end_game")
+	// Finish diagnostics: print every strip input with the exact values the
+	// finish condition below checks, so a run that "kept timing past the
+	// ending" can be diagnosed from the console instead of guessing which of
+	// the three conditions failed.
+	if (pLocalPlayer)
+	{
+		Msg("[gh_finish] StripWeapons input: entity='%s' dist=%.1f weapon=%s timer=%s\n",
+			GetEntityName().ToCStr(),
+			pLocalPlayer->GetAbsOrigin().DistTo(Vector(-2449.5f, -1380.2f, -446.f)),
+			pLocalPlayer->GetActiveWeapon() ? pLocalPlayer->GetActiveWeapon()->GetClassname() : "NONE",
+			BlaTimer::timer()->IsRunning() ? "running" : "stopped");
+	}
+
+	// The same three conditions as always, with the player null-checked first:
+	// the diagnostic above guarded it, the condition here did not.
+	const bool bFinishTrigger = pLocalPlayer
+		&& !Q_strcmp(GetEntityName().ToCStr(), "weaponstrip_end_game")
 		&& pLocalPlayer->GetAbsOrigin().DistTo(Vector(-2449.5f, -1380.2f, -446.f)) > 256.f
-		&& pLocalPlayer->GetActiveWeapon())
+		&& pLocalPlayer->GetActiveWeapon();
+
+	// Only a TIMED run finishes here. With the timer stopped (a d3_breen_01
+	// save loaded outside a run, gh_timer_stop) GetCurrentTime() is 0, and
+	// this used to mark a 0-tick completion, write DONE with time 0 and send
+	// the race host a 0-second finish.
+	if (bFinishTrigger && BlaTimer::timer()->IsRunning())
 	{
 		float finalTick = BlaTimer::timer()->GetCurrentTime();
 
 		BlaTimer::timer()->Stop();
+		// The only place a run is ever marked finished. Stop() above is the
+		// same call gh_timer_stop makes, so the flag - not the stop - is what
+		// the launcher's finish picture keys off.
+		BlaTimer::timer()->MarkCompleted(finalTick);
 		GhostRecord::endRun(finalTick);
 
+		engine->ClientCommand(pLocalPlayer->edict(), "stop");
+
+		// Race: this is the d3_breen_01 finish trigger - report it to the host so
+		// it can mark us DONE and rank finishers. No-ops unless connected online.
+		//
+		// Время уходит вместе с отметкой, чтобы хост объявил результат числом,
+		// а не одним лишь местом. Собственное время - те же тики, что записаны
+		// в забег. Лайвсплитовское берётся из уже идущего фонового опроса
+		// (GetSeconds), а не отдельным синхронным запросом: на финише и так
+		// пишется хвост метаданных со своим запросом, и второй такой же стоил
+		// бы ещё сотню миллисекунд заминки ровно в тот кадр, когда игрок
+		// пересекает конец забега. Если зеркало выключено или молчит, уходит
+		// -1, и хост просто не пишет вторую строку.
+		float flLiveSplitSeconds = -1.0f;
+		if (!GhLsMirror_GetSeconds(flLiveSplitSeconds))
+			flLiveSplitSeconds = -1.0f;
+
+		GhostOnlineEngine::getEngine()->sendCheckpoint(
+			2, finalTick * gpGlobals->interval_per_tick, flLiveSplitSeconds);
+	}
+	else if (bFinishTrigger && GhostRecord::myFile && GhostRecord::shouldRecord)
+	{
+		// No timed run, but a recording is open: close it exactly as gh_stop
+		// does (same run-clock ticks, GH_VERIFY_END_STOP), with no
+		// finish mark and no race checkpoint. endRun clears shouldRecord on
+		// entry while myFile stays open until the native demo is closed
+		// (possibly over several frames), so a second weaponstrip_end_game
+		// input arriving meanwhile is skipped instead of racing that close.
+		// The completion flag is not used here: it outlives the finish it was
+		// set for (only a timer Start() clears it).
+		CCommand noArgs;
+		GhostRecord::stop(noArgs);
 		engine->ClientCommand(pLocalPlayer->edict(), "stop");
 	}
 

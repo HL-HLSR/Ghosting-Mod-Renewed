@@ -25,6 +25,86 @@
 #include "networkstringtable_clientdll.h"
 #include "voice_status.h"
 #include "filesystem.h"
+#include "gh_demo_recorder.h"
+#include "gh_demo_playback.h"
+#include "gh_demo_render.h"
+#include "gh_demo_client_api.h"
+#include "gh_cmdflags.h"
+#include "gh_keyshud.h"
+#include "gh_load_profile.h"
+#include "sgt_host_bridge.h"
+static void GhOptimizeProfileChanged(IConVar*, const char*, float) {
+	GhOptimizeBridge_LegacyChanged(SGT_SETTING_PROFILE);
+}
+
+ConVar gh_load_profile("gh_load_profile", "0", FCVAR_REPLICATED | FCVAR_DONTRECORD,
+	"1 = print a timeline of every map/save load and of the mod's own work around it ([GH load] lines). "
+	"2 = clean timing: only the load milestones, nothing else is timed or printed.", GhOptimizeProfileChanged);
+static bool s_GhWaitFirstFrame = false;
+static bool s_GhWaitWorldRender = false;	// armed by LevelInitPostEntity, see GhLoadWorldRendered
+// `_gh_load_mark <text>`: a timeline mark from a bind or script, e.g.
+// bind F9 "_gh_load_mark quickload; load quick".
+CON_COMMAND_F( _gh_load_mark, "", FCVAR_HIDDEN | FCVAR_DONTRECORD )
+{
+	char what[128];
+	Q_snprintf( what, sizeof( what ), "mark %s", args.ArgS() );
+	GhLoadMilestone( what );
+}
+// `client first world render`: CViewRender::Render calls this right after it has
+// submitted the main 3D view (world and entities) of a frame (view.cpp). Printed
+// once, on the first such frame after each LevelInitPostEntity. It is a logic
+// mark at render submission, not a presented frame: the queued material system
+// (mat_queue_mode) and the GPU finish and present that frame later.
+void GhLoadWorldRendered()
+{
+	if ( !s_GhWaitWorldRender )
+		return;
+	s_GhWaitWorldRender = false;
+	GhLoadMilestone( "client first world render" );
+}
+// Frames much longer than the recent average while profiling: what hitches.
+static void GhLoadFrameHitch()
+{
+	static double s_last = 0.0, s_avg = 0.0, s_second = 0.0, s_worst = 0.0;
+	static int s_frames = 0;
+	if ( !GhLoadProfileOn() ) { s_last = 0.0; return; }
+	const double now = Plat_FloatTime();
+	if ( s_last > 0.0 && now - s_last > s_worst ) s_worst = now - s_last;
+	++s_frames;
+	if ( !s_second ) s_second = now;
+	if ( now - s_second >= 1.0 )
+	{
+		Msg( "[GH load] %.4f client fps %.0f, worst frame %.1f ms\n", now, s_frames / ( now - s_second ), s_worst * 1000.0 );
+		s_second = now; s_frames = 0; s_worst = 0.0;
+	}
+	if ( s_last > 0.0 && engine->IsInGame() )
+	{
+		const double dt = now - s_last;
+		if ( s_avg > 0.0 && dt > 0.025 && dt > s_avg * 3.0 )
+			Msg( "[GH load] %.4f client frame hitch %.1f ms (avg %.1f)\n", now, dt * 1000.0, s_avg * 1000.0 );
+		s_avg = s_avg > 0.0 ? s_avg * 0.95 + dt * 0.05 : dt;
+	}
+	s_last = now;
+}
+
+static CGhDemoOverlay* s_GhDemoOverlay = NULL;
+void GhDemoUpdate() {
+    if(!ThreadInMainThread())return;
+    g_GhDemoRecorder.Update(); g_GhDemoPlayback.Update(); g_GhDemoRender.Update();
+    if (!s_GhDemoOverlay && enginevgui && engine->IsPlayingDemo()) s_GhDemoOverlay = new CGhDemoOverlay;
+    if (s_GhDemoOverlay) s_GhDemoOverlay->Refresh();
+}
+bool GhDemoReportPending() { return g_GhDemoRecorder.ReportPending() || g_GhDemoPlayback.HashPending(); }
+bool GhDemoRunActive() { return g_GhDemoRecorder.ReportPending(); }
+bool GhDemoExternalCommand(const CCommand& command) { return g_GhDemoPlayback.ExternalCommand(command); }
+void GhDemoCancelPlayback() { g_GhDemoPlayback.Cancel(false); }
+bool GhDemoAlignView() { return g_GhDemoPlayback.AlignView(); }
+bool GhDemoGetRecordedHudTime(float& seconds) { return engine->IsPlayingDemo()&&g_GhDemoRdView.GetRecordedHudTime(seconds); }
+void GhDemoBeginFrame() { g_GhDemoPlayback.BeginFrame(); }
+void GhDemoRenderedFrame() { g_GhDemoPlayback.RenderedFrame(); g_GhDemoRender.WorldRendered(); }
+void GhDemoHudPainted() { g_GhDemoPlayback.HudPainted(); g_GhDemoRender.FramePainted(); }
+void GhDemoRenderTimerMessage(float seconds) { g_GhDemoRender.TimerMessage(seconds); }
+void GhDemoViewerEscape() { g_GhDemoPlayback.ViewerEscape(); }
 #include "c_te_legacytempents.h"
 #include "c_rope.h"
 #include "engine/ishadowmgr.h"
@@ -168,6 +248,10 @@ extern vgui::IInputInternal *g_InputInternal;
 #ifdef SIXENSE
 #include "sixense/in_sixense.h"
 #endif
+
+#include "GhostClient.h"
+
+#include "gh_verify_api.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -978,6 +1062,8 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 
 	// Initialize the console variables.
 	ConVar_Register( FCVAR_CLIENTDLL );
+	GhVerify_Load(); // the optional verification module (gh_verify_api.h), before the SGT bridge
+	GhOptimizeBridge_Initialize(engine, NULL, filesystem, materials);
 
 	g_pcv_ThreadMode = g_pCVar->FindVar( "host_thread_mode" );
 
@@ -1085,6 +1171,8 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 	HookHapticMessages(); // Always hook the messages
 #endif
 
+	InstallGhostBindHook();
+
 	return true;
 }
 
@@ -1129,6 +1217,7 @@ bool CHLClient::ReplayPostInit()
 void CHLClient::PostInit()
 {
 	IGameSystem::PostInitAllSystems();
+	GhMarkCommandsDontRecord(); // gh: see gh_cmdflags.h
 
 #ifdef SIXENSE
 	// allow sixnese input to perform post-init operations
@@ -1159,6 +1248,17 @@ void CHLClient::PostInit()
 //-----------------------------------------------------------------------------
 void CHLClient::Shutdown( void )
 {
+    g_GhDemoPlayback.Shutdown();
+    g_GhDemoRecorder.End(true);
+    g_GhDemoRecorder.SetClock(NULL);
+    g_GhDemoRecorder.ShutdownAddon();
+	GhOptimizeBridge_Shutdown();
+	// gh: take the quit/exit and demo command vtable hooks back off before this
+	// DLL goes. The commands are the engine's and outlive us; the replacement
+	// vtables are ours and do not.
+	RemoveGhostBindHook();
+	GhVerify_Unload(); // after the last hook call (gh_verify_api.h)
+
     if (g_pAchievementsAndStatsInterface)
     {
         g_pAchievementsAndStatsInterface->ReleasePanel();
@@ -1237,6 +1337,7 @@ int CHLClient::HudVidInit( void )
 	gHUD.VidInit();
 
 	GetClientVoiceMgr()->VidInit();
+    g_GhDemoPlayback.HudResetComplete();
 
 	return 1;
 }
@@ -1256,6 +1357,14 @@ void CHLClient::HudProcessInput( bool bActive )
 //-----------------------------------------------------------------------------
 void CHLClient::HudUpdate( bool bActive )
 {
+	if ( s_GhWaitFirstFrame && engine->IsInGame() ) { s_GhWaitFirstFrame = false; GhLoadMilestone( "client first in-game frame" ); }
+	GhLoadFrameHitch();
+	{
+		static CGhFrameCost s_cost( "client demo recorder update per frame" );
+		CGhFrameCostScope cost( s_cost );
+		CGhLoadScope scope( "client demo recorder update", 2.0f, __FILE__, __LINE__ );
+		g_GhDemoRecorder.Update();
+	}
 	float frametime = gpGlobals->frametime;
 
 #if defined( TF_CLIENT_DLL )
@@ -1295,8 +1404,13 @@ void CHLClient::HudUpdate( bool bActive )
 //-----------------------------------------------------------------------------
 void CHLClient::HudReset( void )
 {
+	CGhLoadScope scope( "client HudReset" , 0.0f, __FILE__, __LINE__ );
 	gHUD.VidInit();
 	PhysicsReset();
+	// gh: this engine calls HudReset exactly when it opens a demo file
+	// (StartupDemoFile) and never calls OnDemoRecordStart.
+	g_GhDemoRecorder.OnHudReset();
+    g_GhDemoPlayback.HudResetComplete();
 }
 
 //-----------------------------------------------------------------------------
@@ -1481,6 +1595,10 @@ void CHLClient::EncodeUserCmdToBuffer( bf_write& buf, int slot )
 void CHLClient::DecodeUserCmdFromBuffer( bf_read& buf, int slot )
 {
 	input->DecodeUserCmdFromBuffer( buf, slot );
+	// gh: only demo playback decodes usercmds; 'slot' is the recorded command's
+	// sequence number, so the key panel can show the runner's buttons.
+	GhKeys_NoteDemoUserCmd( slot );
+    if(GhKeys_DemoInputReady())g_GhDemoPlayback.RecordedInputDecoded();
 }
 
 //-----------------------------------------------------------------------------
@@ -1567,6 +1685,12 @@ void CHLClient::View_Fade( ScreenFade_t *pSF )
 //-----------------------------------------------------------------------------
 void CHLClient::LevelInitPreEntity( char const* pMapName )
 {
+	GhOptimizeBridge_HostEvent(SGT_PHASE_LEVEL_INIT, pMapName, false, engine->GetMaxClients());
+    GhLoadMilestone( "client LevelInitPreEntity" );
+    s_GhWaitFirstFrame = true;
+    s_GhWaitWorldRender = false;	// re-armed by LevelInitPostEntity
+    // Arm the recorder before FULL signon, including very short save/loads.
+    { CGhLoadScope scope( "client recorder arm" , 0.0f, __FILE__, __LINE__ ); g_GhDemoRecorder.UpdateJoining(true); }
 	// HACK: Bogus, but the logic is too complicated in the engine
 	if (g_bLevelInitialized)
 		return;
@@ -1626,6 +1750,9 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 	g_RagdollLVManager.SetLowViolence( pMapName );
 
 	gHUD.LevelInit();
+    // A normal demo level start completes HUD LevelInit without necessarily
+    // issuing HudReset/HudVidInit (those are separate engine notifications).
+    g_GhDemoPlayback.HudResetComplete();
 
 #if defined( REPLAY_ENABLED )
 	// Initialize replay ragdoll recorder
@@ -1642,6 +1769,8 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 //-----------------------------------------------------------------------------
 void CHLClient::LevelInitPostEntity( )
 {
+	GhLoadMilestone( "client LevelInitPostEntity" );
+	s_GhWaitWorldRender = true;
 	IGameSystem::LevelInitPostEntityAllSystems();
 	C_PhysPropClientside::RecreateAll();
 	internalCenterPrint->Clear();
@@ -1671,6 +1800,14 @@ void CHLClient::ResetStringTablePointers()
 //-----------------------------------------------------------------------------
 void CHLClient::LevelShutdown( void )
 {
+	GhOptimizeBridge_HostEvent(SGT_PHASE_LEVEL_SHUTDOWN, NULL, false, engine->GetMaxClients());
+	GhLoadMark( "client LevelShutdown" );
+	s_GhWaitWorldRender = false;	// a level that never rendered does not leave it armed for the next
+	{
+		CGhLoadScope scope( "client demo segment stop" , 0.0f, __FILE__, __LINE__ );
+		g_GhDemoRecorder.OnLevelShutdown();
+	}
+    g_GhDemoPlayback.OnLevelShutdown();
 	// HACK: Bogus, but the logic is too complicated in the engine
 	if (!g_bLevelInitialized)
 		return;
@@ -2229,7 +2366,40 @@ void OnRenderEnd()
 
 void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 {
+	if ( curStage == FRAME_START )
+	{
+		GhOptimizeBridge_HostEvent( SGT_PHASE_CLIENT_FRAME_START, NULL, false, 0 );
+		if(GhOptimizeTrace_Enabled())
+		{
+			unsigned flags=engine->IsInGame()?SGT_TRACE_INGAME:0;
+			if(engine->IsPaused())flags|=SGT_TRACE_PAUSED;
+			if(engine->IsPlayingDemo())flags|=SGT_TRACE_DEMO;
+			GhOptimizeTrace_Frame(flags,engine->GetLevelName(),gpGlobals->tickcount);
+		}
+	}
+	const char*ghStage="client.frame_stage";
+	switch(curStage){
+	case FRAME_START:ghStage="client.FRAME_START";break;
+	case FRAME_RENDER_START:ghStage="client.FRAME_RENDER_START";break;
+	case FRAME_RENDER_END:ghStage="client.FRAME_RENDER_END";break;
+	case FRAME_NET_UPDATE_START:ghStage="client.FRAME_NET_UPDATE_START";break;
+	case FRAME_NET_UPDATE_END:ghStage="client.FRAME_NET_UPDATE_END";break;
+	default:break;
+	}
+	GH_HITCH_SCOPE(ghStage,"");
 	g_CurFrameStage = curStage;
+	// gh_load_profile: entity network updates and rendering that stall a frame.
+	static double s_ghNetStart = 0.0, s_ghRenderStart = 0.0;
+	if ( GhLoadProfileOn() )
+	{
+		const double now = Plat_FloatTime();
+		if ( curStage == FRAME_NET_UPDATE_START ) s_ghNetStart = now;
+		else if ( curStage == FRAME_RENDER_START ) s_ghRenderStart = now;
+		else if ( curStage == FRAME_NET_UPDATE_END && s_ghNetStart && now - s_ghNetStart > 0.003 )
+			GhLoadMark( VarArgs( "client entity network update took %.2f ms", ( now - s_ghNetStart ) * 1000.0 ) );
+		else if ( curStage == FRAME_RENDER_END && s_ghRenderStart && now - s_ghRenderStart > 0.020 )
+			GhLoadMark( VarArgs( "client render took %.2f ms", ( now - s_ghRenderStart ) * 1000.0 ) );
+	}
 
 	switch( curStage )
 	{
@@ -2329,11 +2499,13 @@ void CHLClient::SaveReadFields( CSaveRestoreData *pSaveData, const char *pname, 
 
 void CHLClient::PreSave( CSaveRestoreData *s )
 {
+	GH_HITCH_SCOPE("client.save.PreSave", "");
 	g_pGameSaveRestoreBlockSet->PreSave( s );
 }
 
 void CHLClient::Save( CSaveRestoreData *s )
 {
+	GH_HITCH_SCOPE("client.save.Blocks", "");
 	CSave saveHelper( s );
 	g_pGameSaveRestoreBlockSet->Save( &saveHelper );
 }
@@ -2425,6 +2597,13 @@ CStandardRecvProxies* CHLClient::GetStandardRecvProxies()
 
 bool CHLClient::CanRecordDemo( char *errorMsg, int length ) const
 {
+	// gh: a run's demo session owns the recorder; a hand-typed `record` would
+	// replace its segments.
+	if ( !g_GhDemoRecorder.AllowRecord() )
+	{
+		Q_strncpy( errorMsg, "A Ghosting run is recording demos; use gh_stop first.", length );
+		return false;
+	}
 	if ( GetClientModeNormal() )
 	{
 		return GetClientModeNormal()->CanRecordDemo( errorMsg, length );
@@ -2435,6 +2614,7 @@ bool CHLClient::CanRecordDemo( char *errorMsg, int length ) const
 
 void CHLClient::OnDemoRecordStart( char const* pDemoBaseName )
 {
+    // Never called by this engine; see CHLClient::HudReset.
 }
 
 void CHLClient::OnDemoRecordStop()
@@ -2443,6 +2623,9 @@ void CHLClient::OnDemoRecordStop()
 
 void CHLClient::OnDemoPlaybackStart( char const* pDemoBaseName )
 {
+    GhKeys_ResetDemoInput();
+    g_GhDemoPlayback.OnStarted();
+    if ( !g_GhDemoPlayback.IsActive() ) g_GhDemoRdView.Reset(); // a plain playdemo
 #if defined( REPLAY_ENABLED )
 	// Load any ragdoll override frames from disk
 	char szRagdollFile[MAX_OSPATH];
@@ -2453,6 +2636,8 @@ void CHLClient::OnDemoPlaybackStart( char const* pDemoBaseName )
 
 void CHLClient::OnDemoPlaybackStop()
 {
+    GhKeys_ResetDemoInput();
+    g_GhDemoPlayback.OnStopped();
 #ifdef DEMOPOLISH_ENABLED
 	if ( DemoPolish_GetController().m_bInit )
 	{

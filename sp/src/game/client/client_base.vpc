@@ -5,7 +5,12 @@
 //-----------------------------------------------------------------------------
 
 $Macro OUTBINNAME	"client"
-$Macro OUTBINDIR	"$SRCDIR\..\game\$GAMENAME\bin"
+// Собранная DLL публикуется прямо в игровой каталог мода, а не в стоковый
+// game\mod_hl2\bin. Задано ЗДЕСЬ, а не правкой в сгенерированном .vcxproj:
+// creategameprojects.bat перезаписывает проекты целиком, и ручная правка пути
+// после первого же пересоздания молча исчезала - сборка продолжала идти, DLL
+// продолжала появляться, но не там, где её запускает игра.
+$Macro OUTBINDIR	"$SRCDIR\..\..\..\ghosting 2013\ghostingmod\bin"
 $Macro DEVKITBINDIR	"$GAMENAME\bin"							[$X360]
 // It's important to include $GAMENAME in the generated_proto directory
 // to avoid race conditions when multiple games are in one solution.
@@ -51,12 +56,16 @@ $Configuration
 
 	$Compiler
 	{
-		$AdditionalIncludeDirectories	".\;$BASE;$SRCDIR\vgui2\include;$SRCDIR\vgui2\controls;$SRCDIR\game\shared;.\game_controls;$SRCDIR\thirdparty\sixensesdk\include"
-		$PreprocessorDefinitions		"$BASE;NO_STRING_T;CLIENT_DLL;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;PROTECTED_THINGS_ENABLE;strncpy=use_Q_strncpy_instead;_snprintf=use_Q_snprintf_instead" 
+		$AdditionalIncludeDirectories	".\;$BASE;$SRCDIR\vgui2\include;$SRCDIR\vgui2\controls;$SRCDIR\game\shared;.\game_controls;$SRCDIR\thirdparty\sixensesdk\include;$SRCDIR\thirdparty\zlib-1.3.2"
+		$PreprocessorDefinitions		"$BASE;NO_STRING_T;CLIENT_DLL;SGT_INTEGRATION_BUILD;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;PROTECTED_THINGS_ENABLE;strncpy=use_Q_strncpy_instead;_snprintf=use_Q_snprintf_instead" 
 		$PreprocessorDefinitions		"$BASE;ENABLE_CHROMEHTMLWINDOW;fopen=dont_use_fopen" [$WIN32]
 		$PreprocessorDefinitions		"$BASE;ENABLE_CHROMEHTMLWINDOW;" [$OSXALL]
 		$PreprocessorDefinitions		"$BASE;ENABLE_CHROMEHTMLWINDOW;USE_WEBM_FOR_REPLAY;" [$LINUXALL]
 		$PreprocessorDefinitions		"$BASE;CURL_STATICLIB" [$WIN32 && $BUILD_REPLAY]
+		// gh: zlib is compiled from source (the "zlib" folder below). Z_PREFIX renames every
+		// zlib symbol to z_*, so it cannot collide with a zlib inside some other linked
+		// library. zlib.h reads the same macro, so it is set for every file, not just zlib's.
+		$PreprocessorDefinitions		"$BASE;Z_PREFIX"
 		$Create/UsePrecompiledHeader	"Use Precompiled Header (/Yu)"
 		$Create/UsePCHThroughFile		"cbase.h"
 		$PrecompiledHeaderFile			"$(IntDir)/client.pch"
@@ -360,6 +369,21 @@ $Project
 		$File	"hud_bitmapnumericdisplay.cpp"
 		$File	"hud_closecaption.cpp"
 		$File	"hud_crosshair.cpp"
+		$File	"gh_hud_color.cpp"
+		$File	"gh_hud_color.h"
+		$File	"hud_gh_crosshair.cpp"
+		$File	"hud_gh_crosshair.h"
+		$File	"gh_presence.cpp"
+		$File	"gh_presence.h"
+		// gh: the main menu's Servers dialog (ghserver 1.4.0 server browser query).
+		$File	"gh_serverlist.cpp"
+		$File	"gh_serverlist.h"
+		$File	"gh_serverlist_net.cpp"
+		$File	"gh_serverlist_net.h"
+		$File	"gh_serverlist_proto.h"
+		$File	"gh_emotes.cpp"
+		$File	"gh_emotes.h"
+		$File	"gh_hud_layout.h"
 		$File	"hud_element_helper.cpp"
 		$File	"hl2\hud_filmdemo.cpp"
 		$File	"hl2\hud_hdrdemo.cpp"
@@ -1238,6 +1262,196 @@ $Project
 		$File	"game_controls\IconPanel.h"
 	}
 	
+	$Folder	"Ghosting Mod"
+	{
+		$File	"GhostClient.cpp"
+		$File	"GhostClient.h"
+		$File	"GhostHud.cpp"
+		$File	"bla_speedmeter.cpp"
+		$File	"hud_timer.cpp"
+		$File	"gh_image.cpp"
+		$File	"gh_image.h"
+		$File	"gh_spray.cpp"
+		$File	"gh_spray.h"
+		// gh: gh_show_skybox; its pure half is unit-tested (tools/saveload_lab).
+		$File	"gh_skybox_view.cpp"
+		$File	"gh_skybox_view.h"
+		$File	"gh_skybox_geometry.h"
+		// gh: the main-menu notice; its pure half is unit-tested (tools/saveload_lab/notice_tests).
+		$File	"gh_notice.cpp"
+		$File	"gh_notice_logic.h"
+		$File	"gh_notice_text.h"
+		// gh: pure (zlib only, no cbase.h), shared with server.dll and the unit test.
+		$File	"$SRCDIR\game\shared\gh_spray_blob.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+				}
+			}
+		}
+		$File	"$SRCDIR\game\shared\gh_spray_blob.h"
+		// gh: Source Ghosting Tool host bridge and its headers.
+		$File	"$SRCDIR\game\shared\sgt_host_bridge.cpp"
+		$File	"$SRCDIR\game\shared\sgt_host_bridge.h"
+		$File	"$SRCDIR\game\shared\gh_verify_api.cpp"
+		$File	"$SRCDIR\game\shared\gh_verify_api.h"
+		$File	"$SRCDIR\game\shared\sgt_api.h"
+		$File	"$SRCDIR\game\shared\sgt_autoload_policy.h"
+		$File	"$SRCDIR\game\shared\sgt_trace_api.h"
+		$File	"$SRCDIR\game\shared\sgt_verdict.h"
+		$File	"$SRCDIR\game\shared\gh_hitch_trace.h"
+		$File	"$SRCDIR\game\shared\gh_viewmodel_restore_state.h"
+		$File	"$SRCDIR\game\shared\gh_viewmodel_trace.h"
+		// gh: the new native demo headers (the older gh_demo_*.h were never listed).
+		$File	"$SRCDIR\game\shared\gh_demo_bridge.h"
+		$File	"$SRCDIR\game\shared\gh_demo_hud_clock.h"
+		$File	"$SRCDIR\game\shared\gh_demo_paths.h"
+		$File	"gh_demo_run_playlist.h"
+		$File	"gh_demo_viewer_state.h"
+		// gh: pure policy headers of the HLSR probe and the sound restore fields.
+		$File	"$SRCDIR\game\shared\gh_sound_patch_fields.h"
+	}
+
+	// gh: zlib 1.3.2 from source, in place of the prebuilt 2010 libz.lib (1.2.5). Plain C
+	// with no precompiled header; /W3 without /WX because it is upstream code we do not edit.
+	// Only these ten files: the gz* file API is not built.
+	$Folder	"zlib"
+	{
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\adler32.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\compress.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\crc32.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\deflate.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\inffast.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\inflate.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\inftrees.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\trees.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\uncompr.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\zutil.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+	}
+
 	$Folder	"Link Libraries"
 	{
 		$Lib		bitmap
@@ -1258,7 +1472,6 @@ $Project
 		$ImpLib	"$LIBCOMMON\curl"	  [$OSXALL]
 
 		$Lib	"$LIBCOMMON\libcurl" [$WIN32]
-		$Lib   "libz" [$WIN32]
 
 		$Libexternal	libz [$LINUXALL]
 		$Libexternal "$LIBCOMMON/libcurl" [$LINUXALL]

@@ -53,6 +53,19 @@ public:
 	virtual void HandleDuckingSpeedCrop();
 	virtual void CheckParameters(void);
 
+	// -truehl1: a walking player's tick runs HL1's pm_shared.c (shared/truehl1);
+	// everything else, and every tick without -truehl1, runs CGameMovement::PlayerMove.
+	virtual void PlayerMove( void );
+
+	// For the -truehl1 adapter (shared/truehl1/truehl1_movement.cpp): player fields of
+	// its HL1 state table that the player classes keep for their movement friends only.
+	static float	&TrueHL1_StepSoundTime( CBasePlayer *pl )	{ return pl->m_flStepSoundTime; }
+	static Vector	&TrueHL1_WaterJumpVel( CBasePlayer *pl )	{ return pl->m_vecWaterJumpVel; }
+#ifndef CLIENT_DLL
+	static char		&TrueHL1_PreviousTextureType( CBasePlayer *pl )	{ return pl->m_chPreviousTextureType; }
+#endif
+	void			TrueHL1_CategorizeGroundSurface( trace_t &pm )	{ CategorizeGroundSurface( pm ); }
+
 private:
 
 	// See if we are pressing use near a ladder "mount" point and if so, latch us onto the ladder

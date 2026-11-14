@@ -1,0 +1,328 @@
+#include "cbase.h"
+#include "convar.h"
+#include "icvar.h"
+#include "cdll_client_int.h"
+#include "igamesystem.h"
+#include "c_ghost_animating.h"
+#include "c_baseplayer.h"
+#include "inputsystem/iinputsystem.h"
+#include "gh_demo_client_api.h"
+#include "sgt_host_bridge.h"
+#include "gh_verify_api.h"
+
+// memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/memdbgon.h"
+
+//-----------------------------------------------------------------------------
+// C_GhostAnimating - client side of the ghosts' networked base (see
+// c_ghost_animating.h / server GhostAnimating.h).
+//-----------------------------------------------------------------------------
+
+IMPLEMENT_CLIENTCLASS_DT( C_GhostAnimating, DT_GhostAnimating, CGhostAnimating )
+	RecvPropFloat( RECVINFO( m_flGhostEyePitch ) ),
+	RecvPropFloat( RECVINFO( m_flGhostEyeZ ) ),
+	RecvPropInt( RECVINFO( m_iGhostWeapon ) ),
+	RecvPropInt( RECVINFO( m_iGhostHealth ) ),
+	RecvPropInt( RECVINFO( m_iGhostArmor ) ),
+	RecvPropInt( RECVINFO( m_iGhostClip ) ),
+	RecvPropInt( RECVINFO( m_iGhostAmmo ) ),
+	RecvPropFloat( RECVINFO( m_flGhostSpeed ) ),
+	RecvPropString( RECVINFO( m_szGhostLabel ) ),
+	RecvPropInt( RECVINFO( m_iGhostKeys ) ),
+END_RECV_TABLE()
+
+CUtlVector< C_GhostAnimating * > C_GhostAnimating::s_Ghosts;
+
+C_GhostAnimating::C_GhostAnimating()
+	: m_iv_flGhostEyePitch( "C_GhostAnimating::m_iv_flGhostEyePitch" )
+	, m_iv_flGhostEyeZ( "C_GhostAnimating::m_iv_flGhostEyeZ" )
+{
+	m_flGhostEyePitch = 0.0f;
+	m_flGhostEyeZ = 64.0f;
+	m_iGhostWeapon = 0;
+	m_iGhostHealth = -1;
+	m_iGhostArmor = -1;
+	m_iGhostClip = -1;
+	m_iGhostAmmo = -1;
+	m_flGhostSpeed = 0.0f;
+	m_szGhostLabel[0] = 0;
+	m_iGhostKeys = 0;
+	m_angGhostEyeAngles.Init();
+	m_bWasFirstPersonHidden = false;
+	// Interpolate the pitch like the model's own angles, so the first-person
+	// spectator view turns smoothly instead of stepping at snapshot rate.
+	AddVar( &m_flGhostEyePitch, &m_iv_flGhostEyePitch, LATCH_SIMULATION_VAR );
+	// Same for the eye height, so the crouch transition slides instead of popping.
+	AddVar( &m_flGhostEyeZ, &m_iv_flGhostEyeZ, LATCH_SIMULATION_VAR );
+
+	s_Ghosts.AddToTail( this );
+}
+
+C_GhostAnimating::~C_GhostAnimating()
+{
+	s_Ghosts.FindAndRemove( this );
+}
+
+bool C_GhostAnimating::IsLocalPlayerWatchingInEye()
+{
+	C_BasePlayer *pl = C_BasePlayer::GetLocalPlayer();
+	return pl && pl->GetObserverMode() == OBS_MODE_IN_EYE && pl->GetObserverTarget() == this;
+}
+
+const QAngle& C_GhostAnimating::EyeAngles()
+{
+	// The model itself is yaw-only (a pitched body would tilt the whole player
+	// model); the real view pitch travels in m_flGhostEyePitch.
+	m_angGhostEyeAngles = QAngle( m_flGhostEyePitch, GetAbsAngles()[YAW], 0 );
+	return m_angGhostEyeAngles;
+}
+
+Vector C_GhostAnimating::EyePosition()
+{
+	// Networked eye height over the origin - follows the ghost's duck state, so
+	// a first-person spectator's camera crouches through gaps with the ghost.
+	float flEyeZ = m_flGhostEyeZ;
+	if ( flEyeZ < 4.0f || flEyeZ > 128.0f )
+		flEyeZ = 64.0f;	// old server / bad data - standing height
+	return GetAbsOrigin() + Vector( 0, 0, flEyeZ );
+}
+
+bool C_GhostAnimating::ShouldDraw()
+{
+	// True first person: never render the model you are looking out of.
+	if ( IsLocalPlayerWatchingInEye() )
+		return false;
+	return BaseClass::ShouldDraw();
+}
+
+void C_GhostAnimating::OnDataChanged( DataUpdateType_t type )
+{
+	BaseClass::OnDataChanged( type );
+	if ( type == DATA_UPDATE_CREATED )
+	{
+		// Think every frame: observer mode/target live on the player, so this
+		// entity gets no data change when they flip - re-check visibility here.
+		SetNextClientThink( CLIENT_THINK_ALWAYS );
+	}
+}
+
+void C_GhostAnimating::ClientThink()
+{
+	BaseClass::ClientThink();
+	bool bHidden = IsLocalPlayerWatchingInEye();
+	if ( bHidden != m_bWasFirstPersonHidden )
+	{
+		m_bWasFirstPersonHidden = bHidden;
+		UpdateVisibility();
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Watches the client's own in-game state and notifies the server the instant
+// it becomes fully in-game (engine->IsInGame() == cl.IsActive() ==
+// SignOnState==Full). That is the exact boundary SourceSplit times sessions
+// from; the server-side activation callbacks fire a few ticks earlier, before
+// the first full snapshot arrives, which is what made the run timer drift ahead
+// on every load. The server resumes the run timer when it receives "_gh_ingame".
+//-----------------------------------------------------------------------------
+
+class CGhostIngameNotifier : public CAutoGameSystemPerFrame
+{
+public:
+	CGhostIngameNotifier() : CAutoGameSystemPerFrame("CGhostIngameNotifier"), m_bWasInGame(false) {}
+
+	virtual void Update(float frametime)
+	{
+		GhDemoUpdate(); // also drain finalization requests outside a live map
+		bool bInGame = engine->IsInGame();
+		if (bInGame && !m_bWasInGame)
+		{
+			engine->ServerCmd("_gh_ingame\n");
+			GhVerify()->OnClientInGame(); // after _gh_ingame (gh_verify_api.h)
+		}
+		m_bWasInGame = bInGame;
+
+	}
+
+	// Reset across level shutdowns so the next level's transition to in-game is
+	// detected as a fresh rising edge.
+	virtual void LevelShutdownPostEntity()
+	{
+		m_bWasInGame = false;
+	}
+
+private:
+	bool m_bWasInGame;
+};
+
+static CGhostIngameNotifier g_GhostIngameNotifier;
+
+typedef void (__fastcall *DispatchFn)(void* pCmd, void* edx, const CCommand& command);
+
+static void** s_pQuitHookedVtable = NULL;
+// The vtable each command had before we redirected it, and the command itself.
+//
+// Kept so the hook can be taken back off. It never could be: the replacement
+// vtable is malloc'd out of client.dll's heap while "bind" and "unbind" belong
+// to the ENGINE, which outlives this DLL - so an unload left two engine
+// commands pointing their vtable at memory that had gone, and the next bind
+// was a crash rather than a leak.
+static void** s_pQuitOrigVtable = NULL;
+static ConCommand* s_pHookedQuit = NULL;
+static DispatchFn s_OriginalQuitDispatch = NULL;
+// "exit" is a second engine command sharing quit's callback, so it needs the
+// same immediate cancellation path for native demo playback.
+static void** s_pExitHookedVtable = NULL;
+static void** s_pExitOrigVtable = NULL;
+static ConCommand* s_pHookedExit = NULL;
+static DispatchFn s_OriginalExitDispatch = NULL;
+
+// ConCommandBase: 10 virtuals (indices 0-9)
+// ConCommand adds: AutoCompleteSuggest(10), CanAutoComplete(11), Dispatch(12)
+static const int kDispatchIndex = 12;
+
+struct GhDemoCommandHook {
+	const char* name; ConCommand* command; void** originalTable; void** hookedTable; DispatchFn dispatch;
+	// Left in place at teardown under another layer's hook: pass-through only.
+	bool orphan;
+};
+static GhDemoCommandHook s_DemoHooks[] = {
+    { "stopdemo" }, { "playdemo" }, { "timedemo" }, { "disconnect" },
+    { "load" }, { "map" }, { "changelevel" }, { "restart" }, { "reload" },
+    { "gameui_activate" }, { "toggleconsole" }, { "showconsole" },
+    { "map_background" }, { "startupmenu" }
+};
+static void __fastcall DemoCommandDispatchHook(void* thisPtr, void* edx, const CCommand& command) {
+	for (int i = 0; i < ARRAYSIZE(s_DemoHooks); ++i) {
+		GhDemoCommandHook& hook = s_DemoHooks[i];
+		if (hook.command == thisPtr) {
+            if(!hook.orphan&&GhDemoExternalCommand(command))return;
+            if(!hook.orphan)GhOptimizeBridge_HostEvent(SGT_PHASE_CLIENT_COMMAND,NULL,false,0,const_cast<CCommand*>(&command));
+			hook.dispatch(thisPtr, edx, command); return;
+		}
+	}
+}
+
+// Quit/exit cancel a native demo viewer, then forward the original command
+// immediately. A prompt only opens an engine dialog, so it has no quit effects.
+// Native recording needs live frames to finish; shutdown cannot promise its
+// final runtime records once the engine has already closed the segment.
+static void QuitDispatch(DispatchFn original, void* thisPtr, void* edx, const CCommand& command)
+{
+    if (!command.FindArg("prompt")) {
+        if (GhDemoRunActive() && engine->IsConnected() && !engine->IsPlayingDemo())
+            Warning("[GH demos] Quitting during native recording: final demo evidence may be incomplete. Use gh_stop and wait for its report before quitting to retain final evidence.\n");
+        GhOptimizeBridge_HostEvent(SGT_PHASE_CLIENT_COMMAND,NULL,false,0,const_cast<CCommand*>(&command));
+        GhDemoCancelPlayback();
+    }
+    original(thisPtr, edx, command);
+}
+
+static void __fastcall QuitDispatchHook(void* thisPtr, void* edx, const CCommand& command)
+{
+	QuitDispatch(s_OriginalQuitDispatch, thisPtr, edx, command);
+}
+
+static void __fastcall ExitDispatchHook(void* thisPtr, void* edx, const CCommand& command)
+{
+	QuitDispatch(s_OriginalExitDispatch, thisPtr, edx, command);
+}
+
+static bool InstallConCommandHook(ConCommand* pCmd, void**& pHookedVtable, void**& pOrigVtableOut,
+	DispatchFn& pOriginal, void* pHookFn)
+{
+	if (!pCmd)
+		return false;
+
+	void*** ppVtable = (void***)pCmd;
+	void** pOrigVtable = *ppVtable;
+	pOrigVtableOut = pOrigVtable;
+
+	size_t vtableSize = (kDispatchIndex + 1) * sizeof(void*);
+
+	pHookedVtable = (void**)malloc(vtableSize);
+	if (!pHookedVtable)
+		return false;
+
+	memcpy(pHookedVtable, pOrigVtable, vtableSize);
+	pOriginal = (DispatchFn)pOrigVtable[kDispatchIndex];
+	pHookedVtable[kDispatchIndex] = pHookFn;
+
+	*ppVtable = pHookedVtable;
+	return true;
+}
+
+void InstallGhostBindHook()
+{
+	for (int i = 0; i < ARRAYSIZE(s_DemoHooks); ++i) {
+		GhDemoCommandHook& hook = s_DemoHooks[i];
+		ConCommand* command = g_pCVar->FindCommand(hook.name);
+		if (InstallConCommandHook(command, hook.hookedTable, hook.originalTable, hook.dispatch, (void*)DemoCommandDispatchHook))
+			hook.command = command;
+	}
+	ConCommand* pQuit = g_pCVar->FindCommand("quit");
+	if (pQuit)
+	{
+		if (InstallConCommandHook(pQuit, s_pQuitHookedVtable, s_pQuitOrigVtable,
+			s_OriginalQuitDispatch, (void*)QuitDispatchHook))
+			s_pHookedQuit = pQuit;
+	}
+
+	ConCommand* pExit = g_pCVar->FindCommand("exit");
+	if (pExit)
+	{
+		if (InstallConCommandHook(pExit, s_pExitHookedVtable, s_pExitOrigVtable,
+			s_OriginalExitDispatch, (void*)ExitDispatchHook))
+			s_pHookedExit = pExit;
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Put "quit", "exit" and the demo commands back the way they were.
+//
+// Must run before client.dll is unloaded, or the engine keeps commands whose
+// vtable pointer aims into this DLL's freed heap.
+//-----------------------------------------------------------------------------
+void RemoveGhostBindHook()
+{
+	GhDemoCancelPlayback();
+	for (int i = 0; i < ARRAYSIZE(s_DemoHooks); ++i) {
+		GhDemoCommandHook& hook = s_DemoHooks[i];
+		if (hook.orphan) continue;
+		if (hook.command && hook.hookedTable && *(void***)hook.command != hook.hookedTable) {
+			// Another layer sits on ours (the server's cheat hooks on load and
+			// reload, its spectate hooks on load, reload, restart and
+			// disconnect; the engine shuts the client down before the server).
+			// Its unhook will put our table back, so never free it (demos M8,
+			// as the server's orphan logic). Our table becomes a plain copy of
+			// the engine's, whose Dispatch no longer enters this DLL, so it
+			// stays valid after client.dll is unloaded; the layer above still
+			// calls our function until then, which only passes the command on.
+			hook.hookedTable[kDispatchIndex] = (void*)hook.dispatch;
+			hook.orphan = true;
+			continue;
+		}
+		if (hook.command && hook.hookedTable) *(void***)hook.command = hook.originalTable;
+		free(hook.hookedTable); hook.command = NULL; hook.originalTable = hook.hookedTable = NULL;
+	}
+	if (s_pHookedQuit && s_pQuitOrigVtable)
+	{
+		*(void***)s_pHookedQuit = s_pQuitOrigVtable;
+		s_pHookedQuit = NULL;
+		s_pQuitOrigVtable = NULL;
+	}
+	if (s_pHookedExit && s_pExitOrigVtable)
+	{
+		*(void***)s_pHookedExit = s_pExitOrigVtable;
+		s_pHookedExit = NULL;
+		s_pExitOrigVtable = NULL;
+	}
+
+	// Only now: freeing these while a command still pointed at one would be the
+	// very bug this exists to prevent.
+	free(s_pQuitHookedVtable);
+	s_pQuitHookedVtable = NULL;
+	free(s_pExitHookedVtable);
+	s_pExitHookedVtable = NULL;
+	s_OriginalExitDispatch = NULL;
+}

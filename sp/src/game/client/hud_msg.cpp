@@ -26,8 +26,12 @@ void CHud::MsgFunc_ResetHUD( bf_read &msg )
 	ResetHUD();
 }
 
+// gh: how often the HUD was reset (gh_verify_api.h GhVerifyHudState::resets).
+unsigned int g_nGhHudResetCount = 0;
+
 void CHud::ResetHUD()
 {
+	++g_nGhHudResetCount;
 	// clear all hud data
 	g_pClientMode->GetViewportAnimationController()->CancelAllAnimations();
 

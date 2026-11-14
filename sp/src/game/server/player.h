@@ -862,6 +862,11 @@ public:
 	IMPLEMENT_NETWORK_VAR_FOR_DERIVED( m_nWaterLevel );
 	
 	int						m_nButtons;
+	// gh: the mouse-wheel latch bits (IN_GH_WHEELUP/DOWN, ghost_keys.h) of the
+	// last usercmd. Kept out of m_nButtons, where stock code reads any set bit
+	// as a pressed button (e.g. a death's "press any key"); only the ghost key
+	// mask reads them. Zeroed by the entity allocator; not saved.
+	int						m_nGhWheelButtons;
 	int						m_afButtonPressed;
 	int						m_afButtonReleased;
 	int						m_afButtonLast;

@@ -73,6 +73,7 @@
 #endif
 #include "ragdoll_shared.h"
 #include "toolframework/iserverenginetools.h"
+#include "toolframework/ienginetool.h"
 #include "sceneentity.h"
 #include "appframework/IAppSystemGroup.h"
 #include "scenefilecache/ISceneFileCache.h"
@@ -93,8 +94,68 @@
 //ghosting
 #include "GhostEngine.h"
 #include "timer.h"
+#include "gh_cmdflags.h"
+#include "gh_engine_patches.h"
+#include "gh_fast_reconnect.h"
+#include "gh_load_profile.h"
+static void GhOptimizeProfileChanged(IConVar*, const char*, float) {
+	GhOptimizeBridge_LegacyChanged(SGT_SETTING_PROFILE);
+}
+ConVar gh_load_profile("gh_load_profile", "0", FCVAR_REPLICATED | FCVAR_DONTRECORD,
+	"1 = print a timeline of every map/save load and of the mod's own work around it ([GH load] lines). "
+	"2 = clean timing: only the load milestones, nothing else is timed or printed.", GhOptimizeProfileChanged);
+static bool s_GhWaitFirstServerFrame = false;
 #include "GhostRecord.h"
 #include "GhostOnlineEngine.h"
+#include "gh_spraynet.h"
+#include "ghost_weapons.h"
+#include "ghost_keys.h"
+#include "gh_lsmirror.h"
+#include "gh_chatbridge.h"
+#include "gh_synclog.h"
+
+// The prop_physics the player is carrying with +use right now (E pickup, not
+// the gravity gun). Returns false when empty-handed or the object can't be
+// mirrored on other machines (brush models like func_physbox).
+#include "hl2/weapon_physcannon.h"	// GetPlayerHeldEntity
+#include "gh_input_validation.h"	// GhInput::NormalizeModelPath
+static bool GhostCollectHeldProp(CBasePlayer* pl, char* model, int modelLen, Vector& pos, QAngle& ang)
+{
+	model[0] = 0;
+	CBaseEntity* held = GetPlayerHeldEntity(pl);
+	if (!held)
+		return false;
+	const char* mdl = STRING(held->GetModelName());
+	if (!mdl || !mdl[0] || mdl[0] == '*')
+		return false;
+	// Canonical name or nothing. A plain Q_strncpy cut paths of 64+ chars
+	// (they lose ".mdl") and kept backslashed propdata gib paths - and the
+	// readers refuse both: the online receiver dropped the whole position
+	// update, and older builds refuse the whole .run.
+	if (!GhInput::NormalizeModelPath(mdl, model, modelLen) || !model[0])
+		return false;
+	pos = held->GetAbsOrigin();
+	ang = held->GetAbsAngles();
+	return true;
+}
+
+// Player stats snapshot for the ghost line being written/sent (first-person
+// spectator HUD). -1 = not applicable (melee clip, weapons without reserve).
+static void GhostCollectStats(CBasePlayer* pl, short& hp, short& armor, short& clip, short& ammo)
+{
+	hp = (short)pl->GetHealth();
+	armor = (short)pl->ArmorValue();
+	clip = -1;
+	ammo = -1;
+	CBaseCombatWeapon* w = pl->GetActiveWeapon();
+	if (w) {
+		if (w->UsesClipsForAmmo1())
+			clip = (short)w->Clip1();
+		int ammoType = w->GetPrimaryAmmoType();
+		if (ammoType >= 0)
+			ammo = (short)pl->GetAmmoCount(ammoType);
+	}
+}
 #include "TickCounter.h"
 
 //CUtlVector<TickCounter*> counters;
@@ -190,6 +251,12 @@ IVDebugOverlay * debugoverlay = NULL;
 ISoundEmitterSystemBase *soundemitterbase = NULL;
 IServerPluginHelpers *serverpluginhelpers = NULL;
 IServerEngineTools *serverenginetools = NULL;
+// Always exposed by engine.dll (EXPOSE_SINGLE_INTERFACE in enginetool.cpp), not
+// gated behind -tools like serverenginetools above. Used by BlaTimer to read the
+// engine's monotonic host_tickcount (IEngineTool::HostTick) - the same clock
+// SourceSplit times from - instead of gpGlobals->tickcount, which the engine
+// rewinds to the saved value on every save/load (see GhostEngine::GetHostTick).
+IEngineTool *enginetools = NULL;
 ISceneFileCache *scenefilecache = NULL;
 IXboxSystem *xboxsystem = NULL;	// Xbox 360 only
 IMatchmaking *matchmaking = NULL;	// Xbox 360 only
@@ -213,10 +280,80 @@ static ConVar s_UseNetworkVars( "UseNetworkVars", "1", FCVAR_CHEAT, "For profili
 #endif
 
 extern ConVar sv_noclipduringpause;
+
+// Seconds between samples written to a .run: 50 a second. Fixed, not a convar.
+//
+// It used to be gh_record_rate, archived and adjustable between 0.005 and 0.2,
+// which made how much of a run is preserved a per-player setting - and one a
+// runner could quietly drop to 5 Hz over the section they would rather nobody
+// reconstruct. The verifier grew a tracked-cvar entry to catch exactly that. A
+// constant removes the question instead of reporting on it, and every run
+// becomes directly comparable to every other.
+//
+// Playback does not read this at all: each sample carries its own timestamp
+// (RunLine::tim), so files recorded at the old cadences still play correctly.
+#define GHOST_RECORD_INTERVAL 0.02f
+
+// --- Weapon slot keys ---------------------------------------------------
+//
+// Pressing 1..8 sends a "slotN" console command; it never reaches m_nButtons,
+// so the recorded key mask could not see the number row at all - which is
+// exactly the gap a spectator notices, because switching weapons is one of the
+// few things worth watching somebody do. The command is an instant, so it is
+// latched for long enough to be drawn: the same trick the mouse wheel needs on
+// the client, for the same reason.
+#define GHOST_SLOT_HOLD_TIME 0.15f
+
+static float s_flSlotAt[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+
+void GhostKeys_NoteSlotCommand( const char *pszCmd )
+{
+	if ( !pszCmd || Q_strnicmp( pszCmd, "slot", 4 ) != 0 )
+		return;
+	// "slot10" and friends exist in other games; only 1-8 have a bit here.
+	if ( pszCmd[4] < '1' || pszCmd[4] > '8' || pszCmd[5] != 0 )
+		return;
+	s_flSlotAt[pszCmd[4] - '1'] = (float)Plat_FloatTime();
+}
+
+unsigned int GhostKeys_SlotBits()
+{
+	const float now = (float)Plat_FloatTime();
+	unsigned int bits = 0;
+	for ( int i = 0; i < 8; i++ )
+	{
+		if ( s_flSlotAt[i] > 0.0f && now - s_flSlotAt[i] < GHOST_SLOT_HOLD_TIME )
+			bits |= ( GHOST_KEY_SLOT1 << i );
+	}
+	return bits;
+}
+
 ConVar sv_massreport( "sv_massreport", "0" );
 ConVar sv_force_transmit_ents( "sv_force_transmit_ents", "0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Will transmit all entities to client, regardless of PVS conditions (will still skip based on transmit flags, however)." );
 
-ConVar sv_autosave( "sv_autosave", "1", 0, "Set to 1 to autosave game on level transition. Does not affect autosave triggers." );
+// Stock Source, and stock meaning: the autosave written on a level transition,
+// and nothing else.
+//
+// This convar used to gate the map's own autosave entities as well, which made
+// one switch do two unrelated jobs and meant a runner could not keep the
+// transition save while silencing the mid-level ones. That half now lives in
+// gh_autosave below.
+ConVar sv_autosave( "sv_autosave", "1", 0, "Set to 1 to autosave game on level transition." );
+
+// gh: the map's own autosave entities - trigger_autosave, trigger_togglesave,
+// logic_autosave and logic_active_autosave.
+//
+// Separate from sv_autosave on purpose. Those are two different events with two
+// different costs: the transition save happens while the screen is already
+// black and nobody feels it, while a mid-level one writes to disk under the
+// player's feet and is exactly the hitch runners notice. Wanting one without
+// the other is the normal case, and one convar could not express it.
+//
+// Defaults to 1 - the stock behaviour, the map does what its author built. A
+// runner who wants the triggers quiet asks for it.
+ConVar gh_autosave( "gh_autosave", "1", FCVAR_ARCHIVE,
+	"Let the map's own autosave triggers fire (trigger_autosave and friends). 0 silences them, "
+	"which removes the mid-level hitch; sv_autosave still controls the save on a level transition." );
 ConVar *sv_maxreplay = NULL;
 static ConVar  *g_pcv_commentary = NULL;
 static ConVar *g_pcv_ThreadMode = NULL;
@@ -588,6 +725,9 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 	if ( cvar == NULL )
 		return false;
 
+	// gh: engine load fix, before any save can be loaded (see gh_engine_patches.h).
+	GhApplyFastLoad();
+
 #ifndef _X360
 	s_SteamAPIContext.Init();
 	s_SteamGameServerAPIContext.Init();
@@ -644,6 +784,11 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 #endif
 	}
 
+	// Optional: gives BlaTimer access to the engine's monotonic host_tickcount via
+	// IEngineTool::HostTick(). Non-fatal if absent - GhostEngine::GetHostTick falls
+	// back to gpGlobals->tickcount.
+	enginetools = ( IEngineTool * )appSystemFactory( VENGINETOOL_INTERFACE_VERSION, NULL );
+
 	// Yes, both the client and game .dlls will try to Connect, the soundemittersystem.dll will handle this gracefully
 	if ( !soundemitterbase->Connect( appSystemFactory ) )
 		return false;
@@ -667,6 +812,19 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 
 	// init the cvar list first in case inits want to reference them
 	InitializeCvars();
+	GhVerify_Load(); // the optional verification module (gh_verify_api.h), before the SGT bridge
+	GhOptimizeBridge_SetMaterialsPublisher(GhPublishFastLoadMaterials);
+	GhOptimizeBridge_Initialize(NULL, engine, filesystem, NULL);
+
+	// gh: gh_fast_load_materials. config.cfg is executed later, so the switch has its default
+	// here: 1, and this is where the byte is first written (before any map). An archived 0
+	// then puts it back through the cvar callback, also before any map. With the switch at 0
+	// this reads and writes nothing. Uses no engine interface (gh_engine_patches.h).
+#if defined(SGT_INTEGRATION_BUILD)
+	GhPublishFastLoadMaterials(kGhFlmAppliedAtDllInit); // nothing applied yet; also the cvar's default in this build
+#else
+	GhApplyFastLoadMaterials("server.dll init");
+#endif
 
 	// Initialize the particle system
 	if ( !g_pParticleSystemMgr->Init( g_pParticleSystemQuery ) )
@@ -762,10 +920,27 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 void CServerGameDLL::PostInit()
 {
 	IGameSystem::PostInitAllSystems();
+	GhMarkCommandsDontRecord(); // gh: see gh_cmdflags.h
 }
 
 void CServerGameDLL::DLLShutdown( void )
 {
+	GhVerify()->OnSgtLoadFeature(GH_VERIFY_SGT_LOAD_SEALED); // before any bridge refresh or final evidence
+	GhOptimizeBridge_PreEvidence();
+	GhOptimizeBridge_Shutdown(); // unregister while all proxy/interface objects are valid
+#if !defined(SGT_INTEGRATION_BUILD)
+	GhEnginePatch_SetFastLoad( false, NULL ); // gh: leave engine.dll as found
+	GhEnginePatch_SetFastLoadMaterials( false, "server.dll shutdown" ); // gh: only our own byte, only if still ours
+	GhFastReconnect_DLLShutdown(); // gh: give back sv_max_connects_sec while g_pCVar is still up
+#endif
+	if (GhostRecord::myFile) {
+		GhostRecord::s_endKind = GH_VERIFY_END_QUIET;
+		GhostRecord::s_bEndImmediately = true; // no frames left to defer into
+		GhostRecord::endRun(BlaTimer::timer()->GetCurrentTime());
+	}
+	GhostRecord::ReleaseCommandHooksAtShutdown(); // gh: also the load/reload hooks a demo restart kept
+	GhostRecord::ShutdownHashWorkers();
+	GhVerify_Unload(); // after the last run hook (gh_verify_api.h)
 	if (GhostOnlineEngine::getEngine()->shouldAct)
 	{
 		GhostOnlineEngine::getEngine()->disconnect(true);
@@ -869,6 +1044,7 @@ float CServerGameDLL::GetTickInterval( void ) const
 // This is called when a new game is started. (restart, map)
 bool CServerGameDLL::GameInit( void )
 {
+	GhostRecord::DemoRestartGameInit(); // gh: a load's GameInit comes before its level (gh_demo_restart_policy.h)
 	ResetGlobalState();
 	engine->ServerCommand( "exec game.cfg\n" );
 	engine->ServerExecute( );
@@ -887,6 +1063,7 @@ bool CServerGameDLL::GameInit( void )
 // NOT on level transitions within a game
 void CServerGameDLL::GameShutdown( void )
 {
+	GhostRecord::DemoRestartGameShutdown(); // gh: right after GameInit = a load the engine could not finish
 	ResetGlobalState();
 }
 
@@ -970,6 +1147,24 @@ bool CServerGameDLL::IsRestoring()
 bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, char const *pOldLevel, char const *pLandmarkName, bool loadGame, bool background )
 {
 	VPROF("CServerGameDLL::LevelInit");
+	CGhLoadScope ghLoadScope( "server LevelInit" , 0.0f, __FILE__, __LINE__ );
+	CGhLoadMilestonePair ghLoadMilestones( "server LevelInit start", "server LevelInit end" );	// gh_load_profile 2
+	// gh_load_profile 1: server LevelInit in parts that add up to it. Two parts run inside
+	// engine->LoadGameState (or MapEntity_ParseAllEntities), from CWorld::Precache:
+	// "skill cfg exec" (RefreshSkillData, gamerules.cpp) and "game systems LevelInitPreEntity"
+	// (world.cpp). The remainder is the engine's game-state restore and everything else here.
+	CGhLoadSplit ghLoadSplit( "  LevelInit: remainder (engine game-state restore, entity precache)" );
+	s_GhWaitFirstServerFrame = true;
+
+	// gh: a local single-player server gets a connect rate limit its own client
+	// cannot hit, before that client reconnects (after LevelInit), so rapid save
+	// loads never wait the 6 s cl_resend retry. The mode is reliable here, not
+	// in DLLInit (no engine yet) or ClientActive (too late). gh_fast_reconnect.h
+	GhFastReconnect_LevelInit( engine->IsDedicatedServer(), gpGlobals->maxClients );
+	GhostRecord::PrepareDemoMapLoad(pMapName, loadGame, background); // a background map only ever drops a restart
+	// eLoadType is assigned later below. The actual LevelInit argument is
+	// authoritative already, including arbitrary maps loaded as backgrounds.
+	GhOptimizeBridge_HostEvent(SGT_PHASE_LEVEL_INIT, pMapName, engine->IsDedicatedServer(), gpGlobals->maxClients, &background);
 
 #ifdef USES_ECON_ITEMS
 	GameItemSchema_t *pItemSchema = ItemSystem()->GetItemSchema();
@@ -989,7 +1184,10 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 	}
 
 	//Tony; parse custom manifest if exists!
-	ParseParticleEffectsMap( pMapName, false );
+	{
+		CGhLoadPart ghPart( "  LevelInit: particle manifest probe" , __FILE__, __LINE__ );
+		ParseParticleEffectsMap( pMapName, false );
+	}
 
 	// IGameSystem::LevelInitPreEntityAllSystems() is called when the world is precached
 	// That happens either in LoadGameState() or in MapEntity_ParseAllEntities()
@@ -1070,7 +1268,10 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 	PrecachePointTemplates();
 
 	// load MOTD from file into stringtable
-	LoadMessageOfTheDay();
+	{
+		CGhLoadPart ghPart( "  LevelInit: MOTD probe" , __FILE__, __LINE__ );
+		LoadMessageOfTheDay();
+	}
 
 	// Sometimes an ent will Remove() itself during its precache, so RemoveImmediate won't happen.
 	// This makes sure those ents get cleaned up.
@@ -1112,6 +1313,7 @@ bool g_bCheckForChainedActivate;
 
 void CServerGameDLL::ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 {
+	CGhLoadScope ghLoadScope( "server ServerActivate" , 0.0f, __FILE__, __LINE__ );
 	// HACKHACK: UNDONE: We need to redesign the main loop with respect to save/load/server activate
 	if ( g_InRestore )
 		return;
@@ -1206,9 +1408,50 @@ void CServerGameDLL::GameServerSteamAPIShutdown( void )
 //-----------------------------------------------------------------------------
 ConVar  trace_report( "trace_report", "0" );
 
+#ifdef _DEBUG
+// Prints the live server-side BlaTimer value straight to the local screen via
+// the engine debug console, bypassing the client BlaTimer_Time usermessage (and
+// its network/interp delay) so the true server timer can be read.
+ConVar  gh_timer_debug( "gh_timer_debug", "0", FCVAR_CHEAT, "Print the live server-side BlaTimer value on screen (no client delay)." );
+#endif
+// SourceSplit adds a fixed "save/load penalty" (SLPenalty, locked to 1 tick for
+// HL2) to its time on every session start - every session after the run's
+// autostart gets +1 tick with nothing to absorb it. In single player that is
+// every loaded save AND every changelevel: a level transition restores from
+// the transition save, so ClientActive sees bLoadGame for it too. The mod has
+// no such penalty of its own, so many sessions let SourceSplit pull ahead.
+// Replicate it per session to keep the two in lockstep. 0 = off (use the
+// mod's penalty-free time instead).
+// A change while a run is recorded is part of that run (it moves the final
+// time), and gh_* commands never reach the native demo (FCVAR_DONTRECORD).
+static void GhOnSlPenaltyChanged( IConVar *var, const char *pOldValue, float flOldValue )
+{
+	const char *cur = ((ConVar *)var)->GetString();
+	if ( pOldValue && !Q_strcmp( cur, pOldValue ) )
+		return;
+	char text[64];
+	Q_snprintf( text, sizeof( text ), "gh_sl_penalty %s", cur );
+	GhostRecord::LogRunCommand( text );
+}
+ConVar  gh_sl_penalty( "gh_sl_penalty", "1", FCVAR_REPLICATED, "Ticks added to the run timer per session start (save load or level transition), matching SourceSplit's SLPenalty. 0 = off.", GhOnSlPenaltyChanged );
+
 void CServerGameDLL::GameFrame( bool simulating )
 {
+	GH_HITCH_SCOPE("server.GameFrame",simulating?"simulating":"paused");
 	VPROF( "CServerGameDLL::GameFrame" );
+	static CGhFrameCost s_ghGameFrameCost( "server GameFrame total" );
+	CGhFrameCostScope ghGameFrameCost( s_ghGameFrameCost );
+
+	// Enforce sv_airaccelerate / sv_allow_wait_command as cheat-gated (self-guarded,
+	// installs once). Keeps a plugin from tuning them with sv_cheats 0.
+	GhostRecord::InstallCheatEnforcement();
+
+	// Hand whatever the stream-chat reader collected to the in-game chat. The
+	// reader owns a socket on its own thread; this is the one place its lines
+	// cross to the main thread, because printing them touches usermessages.
+	// Deliberately above the g_InRestore early-out - chat should keep flowing
+	// while a save is loading, and nothing here depends on entity state.
+	GhChat_Think();
 
 	// Don't run frames until fully restored
 	if ( g_InRestore )
@@ -1226,28 +1469,172 @@ void CServerGameDLL::GameFrame( bool simulating )
 		gpGlobals->frametime *= 2.0f;
 	}
 
-	if (BlaTimer::timer()->IsRunning()) 
+	// Advance the shared play-time clock with the real engine tick delta and
+	// handle per-session rebasing across level loads (SourceSplit-style). This
+	// drives both the timer and ghost playback, so it runs every frame; it must
+	// run before the time is dispatched so the HUD reflects the current tick.
+	// engine->IsPaused() lets it keep counting through pauses (server ticks
+	// freeze during a pause, so it falls back to wall-clock time there).
+	BlaTimer::timer()->FrameUpdate( engine->IsPaused() );
+
+	// Armed-start poll: on d1_trainstation_01 the run begins the first tick the
+	// player reaches SourceSplit's start point (XY within 1 unit of
+	// -9419 -2483), not when the train starts moving - so our timer matches
+	// SourceSplit instead of running ~5-15 ticks ahead.
+	if (BlaTimer::timer()->IsPendingStart())
 	{
-		if (BlaTimer::timer()->InLevelLoad())
+		if (Q_stricmp(gpGlobals->mapname.ToCStr(), "d1_trainstation_01") != 0)
 		{
-			CBasePlayer* player = UTIL_GetLocalPlayer();
-			if (player)
-			{
-				//Msg("Found the player at tick %f!\n", (float) gpGlobals->tickcount);
-				BlaTimer::timer()->Init((float)gpGlobals->tickcount);
-				BlaTimer::timer()->SetRunning(true);
-			}
+			// Left the map while armed without ever crossing - disarm.
+			BlaTimer::timer()->ClearPendingStart();
 		}
-		else
+		else if (CBasePlayer* pPlayer = UTIL_GetLocalPlayer())
 		{
-			BlaTimer::timer()->DispatchTimeMessage();
+			const Vector& org = pPlayer->GetAbsOrigin();
+			float dx = org.x - (-9419.0f);
+			float dy = org.y - (-2483.0f);
+			if ((dx * dx + dy * dy) <= 1.0f)// 2D XY distance <= 1.0 unit (ignore Z)
+			{
+				BlaTimer::timer()->ClearPendingStart();
+				GhostEngine::BeginRun();
+			}
 		}
 	}
 
-	float oldframetime = gpGlobals->frametime;
+	// Dispatch while running OR while a start is armed: GetCurrentTime() returns 0
+	// when not running, so this zeroes the HUD during the armed window (between
+	// the train relay and the position cross) instead of leaving a stale time
+	// from the previous run on screen until the autostart fires.
+	{
+		// gh_timer_mirror: while LiveSplit is connected, the HUD shows ITS time
+		// (the community's official timer) instead of the local clock - one
+		// source, so the two can never diverge on screen. Ghost playback and
+		// recording stay on the internal clock; this is display-only. Falls
+		// back to the local timer when LiveSplit is absent, stale, or still
+		// sitting at 0:00 while our run is clearly underway (runner forgot to
+		// start it).
+		bool bTimerActive = (BlaTimer::timer()->IsRunning() || BlaTimer::timer()->IsPendingStart())
+			&& !BlaTimer::timer()->InLevelLoad();
 
-	if (!BlaTimer::timer()->InLevelLoad())
-		GhostEngine::flPlayTime += gpGlobals->interval_per_tick;
+		float flLsSeconds = -1.0f;
+		bool bMirror = GhLsMirror_GetSeconds(flLsSeconds);
+		if (bMirror && flLsSeconds < 0.05f && GhostEngine::GetPlayTime() > 1.0f && BlaTimer::timer()->IsRunning())
+			bMirror = false;
+
+		bool bDispatchMirror = false;
+		if (bTimerActive)
+			bDispatchMirror = bMirror;
+		else if (bMirror && flLsSeconds > 0.05f)
+		{
+			// Run over (or not started) but LiveSplit holds a nonzero time:
+			// keep mirroring it. At the finish SourceSplit stamps LiveSplit's
+			// tick-exact FINAL time one update after our stop - without this
+			// the HUD froze one frame early (e.g. 11.265 vs the official
+			// 11.29) because the dispatch stopped with the run. Mirroring the
+			// frozen value snaps the HUD onto the official final and holds it
+			// until LiveSplit resets or a new run starts.
+			bDispatchMirror = true;
+		}
+
+		if (bDispatchMirror)
+		{
+			if (CBasePlayer* pMirrorPl = UTIL_GetLocalPlayer())
+			{
+				CSingleUserRecipientFilter user(pMirrorPl);
+				user.MakeReliable();
+				UserMessageBegin(user, "BlaTimer_Time");
+				WRITE_FLOAT(flLsSeconds / gpGlobals->interval_per_tick);
+				// 1 = the number above came from LiveSplit. The HUD draws its
+				// "LIVE" caption off this bit, so the caption appears
+				// only while the mirror is actually feeding the display and
+				// vanishes the moment we fall back to the local clock.
+				WRITE_BYTE(1);
+
+				// Split delta, verbatim from LiveSplit ("-13.6"). Appended after
+				// the source byte, so a client from an older build stops reading
+				// where it always did. Empty means "no comparison" and the HUD
+				// draws nothing rather than inventing a zero.
+				char szDelta[24];
+				if (!GhLsMirror_GetDelta(szDelta, sizeof(szDelta)))
+					szDelta[0] = 0;
+				WRITE_STRING(szDelta);
+
+				// 1 = the segment that just ended was a gold. Another trailing
+				// field, for the same reason the delta was one: a client from
+				// an older build stops after the string and never knows.
+				WRITE_BYTE(GhLsMirror_LastSplitWasGold() ? 1 : 0);
+
+				MessageEnd();
+			}
+		}
+		else if (bTimerActive)
+			BlaTimer::timer()->DispatchTimeMessage();
+	}
+
+	// GhTimerState: the run timer as the server sees it, for the launcher's
+	// presence bridge (client gh_presence.cpp). Sent on every transition and
+	// otherwise once a second - the client only needs it at that rate, and the
+	// per-frame BlaTimer_Time traffic must not double.
+	//
+	// This is display data only: nothing here reads back into the timer, the
+	// recorder or the network protocol.
+	{
+		static bool s_bLastRunning = false;
+		static bool s_bLastCompleted = false;
+		static float s_flLastSent = -1.0f;
+
+		BlaTimer* pTimer = BlaTimer::timer();
+		bool bRunning = pTimer->IsRunning();
+		// The finish is reported only on the map it happened on. Coming back to
+		// that map later without running does not resurrect it - Start() clears
+		// the flag, and a different map never matches.
+		bool bCompleted = pTimer->IsCompletedOn(gpGlobals->mapname.ToCStr());
+		bool bChanged = (bRunning != s_bLastRunning) || (bCompleted != s_bLastCompleted);
+
+		if (bChanged || gpGlobals->realtime - s_flLastSent >= 1.0f || s_flLastSent < 0.0f)
+		{
+			if (CBasePlayer* pPresencePl = UTIL_GetLocalPlayer())
+			{
+				// A stopped timer reads 0 ticks, so a finished run reports the
+				// length it finished at instead - otherwise presence would show
+				// a completed run with a zeroed clock.
+				float flTicks = bRunning ? pTimer->GetCurrentTime()
+					: (bCompleted ? pTimer->CompletedTicks() : 0.0f);
+
+				CSingleUserRecipientFilter user(pPresencePl);
+				user.MakeReliable();
+				UserMessageBegin(user, "GhTimerState");
+				WRITE_BYTE(bRunning ? 1 : 0);
+				WRITE_BYTE(bCompleted ? 1 : 0);
+				WRITE_FLOAT(flTicks);
+				MessageEnd();
+
+				s_bLastRunning = bRunning;
+				s_bLastCompleted = bCompleted;
+				s_flLastSent = gpGlobals->realtime;
+			}
+		}
+	}
+
+	// Mirror calibration log (gh_synclog): per-frame dispatched value vs the
+	// raw LiveSplit samples, on one wall clock.
+	GhSyncLog_Tick();
+
+#ifdef _DEBUG
+	if (gh_timer_debug.GetBool())
+	{
+		BlaTimer* pTimer = BlaTimer::timer();
+		const char* pszState = pTimer->IsRunning() ? "RUNNING"
+			: (pTimer->IsPendingStart() ? "ARMED" : "STOPPED");
+		float flTicks = pTimer->GetCurrentTime();
+		float flSeconds = flTicks * gpGlobals->interval_per_tick;
+		int nMin = (int)(flSeconds / 60.0f);
+		float flSec = flSeconds - (nMin * 60.0f);
+		engine->Con_NPrintf(1, "BlaTimer [%s]  %d:%06.3f  (%.4f s | %.0f ticks)",
+			pszState, nMin, flSec, flSeconds, flTicks);
+	}
+#endif
+	float oldframetime = gpGlobals->frametime;
 
 #ifdef _DEBUG
 	// For profiling.. let them enable/disable the networkvar manual mode stuff.
@@ -1294,10 +1681,38 @@ void CServerGameDLL::GameFrame( bool simulating )
 	// FIXME:  Should this only occur on the final tick?
 	UpdateAllClientData();
 
+	if ( s_GhWaitFirstServerFrame && simulating ) { s_GhWaitFirstServerFrame = false; GhLoadMilestone( "server first simulated frame" ); }
+	CGhLoadScope ghRunScope( "server GameFrame tail (run recording, ghosts)", 2.0f, __FILE__, __LINE__ );
+	static CGhFrameCost s_ghTailCost( "server mod work per frame (run recording, scans, ghosts)" );
+	CGhFrameCostScope ghTailCost( s_ghTailCost );
+	{ static CGhFrameCost s_c( "  part: UpdateDemoRecording (time integrity, demo events)" ); CGhFrameCostScope c( s_c ); GhostRecord::UpdateDemoRecording(simulating); }
 	if (GhostRecord::shouldRecord) {
 		CBasePlayer* player = UTIL_GetLocalPlayer();
 		if (player) {
-			float timet = (GhostEngine::GetPlayTime() - GhostRecord::startTime);
+			// Timestamp recorded frames with the SAME clock playback uses
+			// (GhostEngine::GetPlayTime() == the timer's flPlayTime). That clock
+			// already excludes level-load gaps and counts pause time exactly the
+			// way the timer does, so recording and playback stay locked together.
+			// The old separate curtime + pauseAccumulator bookkeeping drifted from
+			// the timer once it was reworked, which made ghosts start out of sync
+			// with the run.
+			bool bPaused = engine->IsPaused();
+			float flNow = GhostEngine::GetPlayTime();
+			// The play-time clock (flPlayTime) is rebased to 0 by the timer
+			// whenever a run (re)starts - BlaTimer::Start / BeginRun / the
+			// d1_trainstation_01 autostart arming (see logicrelay.cpp). If that
+			// happens mid-recording, flNow drops below the anchor captured at
+			// gh_record, timet goes negative, and since nextTime only ever grows
+			// from 0 the "timet >= nextTime" gate never passes again - not one
+			// more line gets written. A recording that starts right after such a
+			// reset ends up with only the DONE sentinel and is then rejected on
+			// playback (GhostUtils::openRun, RunData.Count() == 0). Detect the
+			// backward jump and re-anchor so the recorded timeline stays monotonic
+			// and simply continues from where it left off (nextTime).
+			if (flNow < GhostRecord::startTime) {
+				GhostRecord::startTime = flNow - GhostRecord::nextTime;
+			}
+			float timet = flNow - GhostRecord::startTime;
 			Vector loc = player->GetAbsOrigin();
 			if (GhostRecord::firstTime) {
 				GhostRecord::writeHeader();
@@ -1310,55 +1725,182 @@ void CServerGameDLL::GameFrame( bool simulating )
 					//We used to double check to optimize file size, but
 					//now it's needed for load-less time detection.
 					mapToWrite = STRING(gpGlobals->mapname);
-					Q_strcpy(GhostRecord::mapName, mapToWrite);
+					// Bounded: mapName is char[64] like the engine's own map
+					// names, and runMetadata's vectors sit right after it.
+					Q_strncpy(GhostRecord::mapName, mapToWrite, sizeof(GhostRecord::mapName));
 					GhostRecord::mapNameDirty = false;
+					// The native demo's TIMER_MAP record.
+					{ CGhLoadScope scope( "server map change" , 0.0f, __FILE__, __LINE__ ); GhostRecord::OnMapChanged(mapToWrite); }
+					// Map entered while recording: the verification module (gh_verify_api.h), after
+					// TIMER_MAP so its records land on the new map, as in v4.3.
+					GhVerify()->OnMapEntered(mapToWrite);
 				}
 				if (GhostRecord::playerNameDirty) {
 					playerToWrite = GhostRecord::playerName;
 					GhostRecord::playerNameDirty = false;
 				}
-				GhostRecord::writeLine(mapToWrite, playerToWrite, timet, loc.x, loc.y, loc.z, player->EyeAngles().y);
-				GhostRecord::nextTime = timet + 0.04f;//~20 times a second, the more there is, the smoother it'll be
+				short hp, armor, clip, ammo;
+				GhostCollectStats(player, hp, armor, clip, ammo);
+				char heldModel[64];
+				Vector heldPos;
+				QAngle heldAng;
+				bool bHeld = GhostCollectHeldProp(player, heldModel, sizeof(heldModel), heldPos, heldAng);
+				// Eye height over the origin - follows the duck transition, so a
+				// first-person spectator's camera goes down when the runner crouches.
+				unsigned char eyeZ = (unsigned char)clamp((int)(player->GetViewOffset().z + 0.5f), 0, 255);
+				// The wheel latch bits are kept apart from m_nButtons (see
+				// CPlayerMove::RunCommand); folded back in, the mask is unchanged.
+				static CGhFrameCost s_cLine( "  part: ghost line (stats + write)" ); CGhFrameCostScope cLine( s_cLine );
+				GhostRecord::writeLine(mapToWrite, playerToWrite, timet, loc.x, loc.y, loc.z, player->EyeAngles().y,
+					player->EyeAngles().x,
+					(unsigned char)GhostWeapon_IdFromClassname(player->GetActiveWeapon() ? player->GetActiveWeapon()->GetClassname() : ""),
+					hp, armor, clip, ammo,
+					bHeld ? heldModel : "", bHeld ? &heldPos : NULL, bHeld ? &heldAng : NULL,
+					bPaused, eyeZ, (GhostKeys_FromButtons(player->m_nButtons | player->m_nGhWheelButtons) | GhostKeys_SlotBits()));
+				// Sample cadence. Was a hardcoded 0.04 (~20 Hz); the ghost is drawn
+				// with a straight lerp between samples, so at 20 Hz fast movement
+				// visibly steps. 0.02 doubles the file (~2.6 KB/s, nothing) and
+				// halves the error the interpolation has to hide.
+				GhostRecord::nextTime = timet + GHOST_RECORD_INTERVAL;
 			}
+			// The verification module's per-frame evidence (gh_verify_api.h).
+			{ static CGhFrameCost s_c( "  part: verify module" ); CGhFrameCostScope c( s_c ); GhVerify()->OnRecordingFrame(timet); }
 		}
 	}
 
 	if (GhostEngine* pGhostEngine = GhostEngine::getEngine())
 	{
+		// Ghost opacity. Normal play: base gh_opacity, faded down when the ghost
+		// is close to the player (gh_opacity_range) so it can't block the view -
+		// and RESTORED to base once it moves away again (it used to stick at the
+		// last faded value forever). gh_spectate: the ghost IS the show - fully
+		// opaque, never distance-faded (the fade keys off the observer's abandoned
+		// body position, which made spectated ghosts go invisible). Applies to
+		// both solo and online ghosts, spectate only; normal play is unchanged.
+		bool bSpectating = GhostEngine::IsSpectating();
+		byte baseAlpha = (byte)clamp(gh_opacity.GetInt(), 0, 255);
 		float flOpacityRange = gh_opacity_range.GetFloat();
-		if (flOpacityRange > .0f)
-			if (CBasePlayer* pLocalPlayer = UTIL_GetLocalPlayer())
-			{
-				Vector vPlayerPos = pLocalPlayer->GetAbsOrigin();
-	
-				float flMult = gh_opacity.GetInt() / flOpacityRange;
-	
-				int size = pGhostEngine->ghosts.Count();
-				for (int i = 0; i < size; i++)
-					if (GhostRun* it = pGhostEngine->ghosts[i])
-						if (GhostEntity* pGhost = it->ent)
-						{
-							float flDistance = pGhost->GetAbsOrigin().DistTo(vPlayerPos);
-							if (flDistance <= flOpacityRange)
-								pGhost->SetRenderColorA(flDistance * flMult);
-						}
-			}
+		CBasePlayer* pLocalPlayer = UTIL_GetLocalPlayer();
+
+		int size = pGhostEngine->ghosts.Count();
+		for (int i = 0; i < size; i++)
+			if (GhostRun* it = pGhostEngine->ghosts[i])
+				if (GhostEntity* pGhost = it->ent)
+				{
+					byte want = baseAlpha;
+					if (bSpectating)
+					{
+						want = 255;
+					}
+					else if (flOpacityRange > .0f && pLocalPlayer)
+					{
+						float flDistance = pGhost->GetAbsOrigin().DistTo(pLocalPlayer->GetAbsOrigin());
+						if (flDistance <= flOpacityRange)
+							want = (byte)clamp((int)(flDistance * (gh_opacity.GetInt() / flOpacityRange)), 0, 255);
+					}
+					if (pGhost->GetRenderColor().a != want)
+						pGhost->SetRenderColorA(want);
+				}
+
+		GhostOnlineEngine* pOnline = GhostOnlineEngine::getEngine();
+		int onlineSize = pOnline ? pOnline->ghosts.Count() : 0;
+		for (int i = 0; i < onlineSize; i++)
+			if (GhostOnlineRun* it = pOnline->ghosts[i])
+				if (GhostOnlineEntity* pGhost = it->ent)
+				{
+					byte want = bSpectating ? 255 : baseAlpha;
+					if (pGhost->GetRenderColor().a != want)
+						pGhost->SetRenderColorA(want);
+				}
 	}
 
 	if (GhostOnlineEngine::getEngine()) {
+		// Apply any packets the receive thread queued (all entity work happens here, on the main thread).
+		GhostOnlineEngine::getEngine()->processEvents();
+		// Sprays keep their own queue - see the note by the spray cases in
+		// parsePacket - so they are drained separately, on the same thread.
+		GhSprayNet_Think();
+		// Drop the session if the host went silent (link lost) so we can't stay
+		// frozen under a race pause.
+		GhostOnlineEngine::getEngine()->checkConnectionTimeout();
+		// Keep the client HUD informed whether chat/online features are available.
+		GhostOnlineEngine::getEngine()->syncClientState();
+		// Ghost spectating: resolve pending cross-map targets, drop to free cam
+		// when the watched ghost ends, follow it across level changes.
+		GhostEngine::SpectateThink();
+		// Кто не бежит в идущей гонке - тот её смотрит. Строго после
+		// SpectateThink: тот разбирает отложенные цели и выход из наблюдения,
+		// и решать по устаревшему состоянию значило бы уводить в наблюдение
+		// того, кто уже наблюдает.
+		GhostOnlineEngine::getEngine()->syncRaceSpectate();
+		// Push our spectate status to the host (edge-triggered) for the player list.
+		GhostOnlineEngine::getEngine()->syncSpectateState();
+		// Race pause control (`simulating` is false while the game is paused).
+		// sv_pausable is held at 0 the whole race so the engine refuses the player's
+		// pause/unpause command - that's what makes the pause un-liftable (no toggle,
+		// no flicker). We re-issue it every frame so a map load can't reset it.
+		{
+			GhostOnlineEngine* pOnline = GhostOnlineEngine::getEngine();
+			if (pOnline->isServerPaused()) {
+				// Keep frozen; re-assert only if something bypassed it (e.g. ESC menu).
+				if (simulating) engine->ServerCommand("sv_pausable 1\nsetpause\nsv_pausable 0\n");
+				else            engine->ServerCommand("sv_pausable 0\n");
+			} else if (pOnline->isRaceArmed()) {
+				// Pre-start: block the pause key, but if the menu still paused the game,
+				// lift it so the intro cutscene keeps running and runners stay in sync.
+				if (!simulating) engine->ServerCommand("sv_pausable 1\nunpause\nsv_pausable 0\n");
+				else             engine->ServerCommand("sv_pausable 0\n");
+			}
+		}
 		if (GhostOnlineEngine::getEngine()->shouldAct && !GhostOnlineEngine::getEngine()->inTransition) {
 			CBasePlayer* player = UTIL_GetLocalPlayer();
 			if (player) {
-				float timet = GhostEngine::GetPlayTime();
-				Vector loc = player->EyePosition();
+				// Drive the send cadence off WALL-CLOCK time (Plat_FloatTime), not
+				// gpGlobals->curtime. Game/server time freezes while the game is paused
+				// (Esc menu, alt-tab auto-pause, "pause" cmd), which would stop position
+				// packets entirely and make the host time us out (~60s) even though the
+				// game and network are perfectly fine. Wall-clock keeps advancing through
+				// pauses, so we keep sending our (unchanged) position as a keepalive and
+				// only stop when the process actually dies or the network drops - which is
+				// exactly when a real timeout should happen. During normal play wall-clock
+				// and curtime advance identically, so cadence is unchanged.
+				float timet = Plat_FloatTime();
+				// Send the absolute origin (feet), matching what the offline ghost records,
+				// so the receiver can place the model on the ground instead of at eye height.
+				Vector loc = player->GetAbsOrigin();
 				Vector vel = player->GetLocalVelocity();
+				QAngle eyeAng = player->EyeAngles();
 				if (GhostOnlineEngine::firstTime) {
 					GhostOnlineEngine::getEngine()->sendFirstData();
 				}
 				if (timet >= GhostOnlineEngine::nextTime) {
-					OnlineRunLine l = GhostUtils::createLine(GhostRecord::getGhostName(), STRING(gpGlobals->mapname), vel.x, vel.y, vel.z, loc.x, loc.y, loc.z);
+					unsigned char weapon = (unsigned char)GhostWeapon_IdFromClassname(
+						player->GetActiveWeapon() ? player->GetActiveWeapon()->GetClassname() : "");
+					OnlineRunLine l = GhostUtils::createLine(GhostRecord::getGhostName(), STRING(gpGlobals->mapname), vel.x, vel.y, vel.z, loc.x, loc.y, loc.z, eyeAng.x, eyeAng.y, weapon);
+					// Tell other clients when we're paused so they freeze our ghost
+					// (and show a status) instead of coasting it along on stale velocity.
+					l.paused = engine->IsPaused() ? 1 : 0;
+					// Stats for whoever spectates us in first person.
+					{
+						short hp, armor, clip, ammo;
+						GhostCollectStats(player, hp, armor, clip, ammo);
+						l.hp = hp; l.armor = armor; l.clip = clip; l.ammo = ammo;
+					}
+					// The prop we're carrying with +use, so everyone sees it move.
+					{
+						Vector heldPos;
+						QAngle heldAng;
+						if (GhostCollectHeldProp(player, l.heldModel, sizeof(l.heldModel), heldPos, heldAng)) {
+							l.heldX = heldPos.x; l.heldY = heldPos.y; l.heldZ = heldPos.z;
+							l.heldPitch = heldAng.x; l.heldYaw = heldAng.y; l.heldRoll = heldAng.z;
+						}
+					}
+					// Eye height (duck state) for whoever spectates us first person.
+					l.eyeZ = player->GetViewOffset().z;
+					// ...and the keys we're holding, for their key panel.
+					l.keys = (float)(GhostKeys_FromButtons(player->m_nButtons | player->m_nGhWheelButtons) | GhostKeys_SlotBits());
 					GhostOnlineEngine::getEngine()->sendLine(l);
-					GhostOnlineEngine::nextTime = timet + 0.04f;
+					GhostOnlineEngine::nextTime = timet + GhostOnlineEngine::sendInterval();
 				}
 			}
 		}
@@ -1479,6 +2021,8 @@ void CServerGameDLL::OnQueryCvarValueFinished( QueryCvarCookie_t iCookie, edict_
 // Called when a level is shutdown (including changing levels)
 void CServerGameDLL::LevelShutdown( void )
 {
+	GhOptimizeBridge_HostEvent(SGT_PHASE_LEVEL_SHUTDOWN, NULL, engine->IsDedicatedServer(), gpGlobals->maxClients);
+	CGhLoadScope ghLoadScope( "server LevelShutdown" , 0.0f, __FILE__, __LINE__ );
 #ifndef NO_STEAM
 	IGameSystem::LevelShutdownPreClearSteamAPIContextAllSystems();
 
@@ -1489,13 +2033,30 @@ void CServerGameDLL::LevelShutdown( void )
 
 	MDLCACHE_CRITICAL_SECTION();
 
+	// A run end still waiting for its native demo finishes now: no server
+	// frame (where it retries) may follow, e.g. in the menu. Before the client
+	// is marked out of game and the entities go.
+	GhostRecord::FinishPendingEnd();
+
 	GhostEngine::getEngine()->transferGhostData();
+
+	// The verification module's level end (gh_verify_api.h).
+	GhVerify()->OnLevelShutdown();
+
+	// Exit spectate (and lift the save/load block) unless a cross-map follow is
+	// pending - otherwise the blocked commands would stay blocked in the menu.
+	GhostEngine::SpectateLevelShutdown();
 	GhostOnlineEngine::getEngine()->inTransition = true;
+	// The client is no longer in-game; it must sign on again ("_gh_ingame") before we
+	// resume sending it reliable messages. Guards against load-window Host_Errors.
+	GhostEngine::SetClientInGame(false);
 
 	if (BlaTimer::timer()->IsRunning())
 	{
 		BlaTimer::timer()->SetLevelLoad(true);
 	}
+	// An armed-but-never-crossed start must not survive into the next session.
+	BlaTimer::timer()->ClearPendingStart();
 
 	IGameSystem::LevelShutdownPreEntityAllSystems();
 
@@ -1629,6 +2190,7 @@ void CServerGameDLL::SaveReadFields( CSaveRestoreData *pSaveData, const char *pn
 
 void CServerGameDLL::SaveGlobalState( CSaveRestoreData *s )
 {
+	GH_HITCH_SCOPE("server.save.GlobalState", "");
 	::SaveGlobalState(s);
 }
 
@@ -1639,6 +2201,7 @@ void CServerGameDLL::RestoreGlobalState(CSaveRestoreData *s)
 
 void CServerGameDLL::Save( CSaveRestoreData *s )
 {
+	GH_HITCH_SCOPE("server.save.Blocks", "");
 	CSave saveHelper( s );
 	g_pGameSaveRestoreBlockSet->Save( &saveHelper );
 }
@@ -1694,6 +2257,7 @@ int	CServerGameDLL::CreateEntityTransitionList( CSaveRestoreData *s, int a)
 
 void CServerGameDLL::PreSave( CSaveRestoreData *s )
 {
+	GH_HITCH_SCOPE("server.save.PreSave", "");
 	g_pGameSaveRestoreBlockSet->PreSave( s );
 }
 
@@ -1925,6 +2489,7 @@ void CServerGameDLL::GetSaveComment( char *text, int maxlength, float flMinutes,
 
 void CServerGameDLL::WriteSaveHeaders( CSaveRestoreData *s )
 {
+	GH_HITCH_SCOPE("server.save.Headers", "");
 	CSave saveHelper( s );
 	g_pGameSaveRestoreBlockSet->WriteSaveHeaders( &saveHelper );
 	g_pGameSaveRestoreBlockSet->PostSave();
@@ -1939,6 +2504,8 @@ void CServerGameDLL::ReadRestoreHeaders( CSaveRestoreData *s )
 
 void CServerGameDLL::PreSaveGameLoaded( char const *pSaveName, bool bInGame )
 {
+	GhLoadMark( "server PreSaveGameLoaded (load starts)" );
+	GhostRecord::DemoSaveLoadRequested(pSaveName);
 	gamestats->Event_PreSaveGameLoaded( pSaveName, bInGame );
 }
 
@@ -2739,11 +3306,27 @@ bool CServerGameClients::ClientConnect( edict_t *pEdict, const char *pszName, co
 void CServerGameClients::ClientActive( edict_t *pEdict, bool bLoadGame )
 {
 	MDLCACHE_CRITICAL_SECTION();
-	
+
 	::ClientActive( pEdict, bLoadGame );
 
 	// If we just loaded from a save file, call OnRestore on valid entities
 	EndRestoreEntities();
+
+	// NOTE: the run timer is NOT resumed here. ClientActive fires several ticks
+	// before the client receives its first full snapshot (SignOnState==Full),
+	// which is the boundary SourceSplit actually uses. The client tells us when
+	// it truly goes in-game via the "_gh_ingame" command -> BlaTimer::OnClientReady.
+
+	// Replicate SourceSplit's per-session penalty. In single player bLoadGame is
+	// true for a loaded save AND for a changelevel (the transition restores
+	// from its save), so this fires once per session start during an active
+	// run - not only on save/loads.
+	if ( bLoadGame && BlaTimer::timer()->IsRunning() )
+	{
+		int nPenalty = gh_sl_penalty.GetInt();
+		if ( nPenalty > 0 )
+			GhostEngine::AddPlayTicks(nPenalty);
+	}
 
 	if ( gpGlobals->eLoadType != MapLoad_LoadGame )
 	{
@@ -2756,6 +3339,15 @@ void CServerGameClients::ClientActive( edict_t *pEdict, bool bLoadGame )
 
 	// Tell the sound controller to check looping sounds
 	CBasePlayer *pPlayer = ( CBasePlayer * )CBaseEntity::Instance( pEdict );
+	if ( !pPlayer )
+	{
+		// A save written while the entity list was broken lost its player (see CGlobalEntityList::Clear). Game code
+		// assumes a local player everywhere (CFire::Update crashed next in the lab), so this level must not run.
+		Warning( "This save has no player and cannot be played: it is damaged, load another one.\n" );
+		engine->ServerCommand( "disconnect\nshowconsole\n" );
+		return;
+	}
+
 	CSoundEnvelopeController::GetController().CheckLoopingSoundsForPlayer( pPlayer );
 	SceneManager_ClientActive( pPlayer );
 
@@ -2839,6 +3431,10 @@ void CServerGameClients::ClientDisconnect( edict_t *pEdict )
 		{
 			BlaTimer::timer()->SetLevelLoad(true);
 		}
+		// Client is leaving; block client-bound traffic until it signs on again.
+		GhostEngine::SetClientInGame(false);
+		// An armed-but-never-crossed start must not survive a disconnect.
+		BlaTimer::timer()->ClearPendingStart();
 
 		#if defined( TF_DLL )
 			if ( !player->IsFakeClient() )

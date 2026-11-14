@@ -8,6 +8,8 @@
 #include "in_buttons.h"
 #include "utlrbtree.h"
 #include "hl2_shareddefs.h"
+#include "truehl1/truehl1.h"
+#include "truehl1/truehl1_movement.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -15,7 +17,18 @@
 static ConVar sv_autoladderdismount( "sv_autoladderdismount", "1", FCVAR_REPLICATED, "Automatically dismount from ladders when you reach the end (don't have to +USE)." );
 static ConVar sv_ladderautomountdot( "sv_ladderautomountdot", "0.4", FCVAR_REPLICATED, "When auto-mounting a ladder by looking up its axis, this is the tolerance for looking now directly along the ladder axis." );
 
-static ConVar sv_ladder_useonly( "sv_ladder_useonly", "0", FCVAR_REPLICATED, "If set, ladders can only be mounted by pressing +USE" );
+static ConVar sv_ladder_useonly( "sv_ladder_useonly", "0", FCVAR_REPLICATED | FCVAR_CHEAT, "If set, ladders can only be mounted by pressing +USE (requires sv_cheats 1)" );
+
+// FCVAR_CHEAT alone is not enough: a cheat cvar can still be set from the main
+// menu (no server running -> no cheat gate) and the value survives into the
+// game. Enforce the gate at USE time - without sv_cheats 1 it always reads 0.
+static bool LadderUseOnly( void )
+{
+	if ( !sv_ladder_useonly.GetBool() )
+		return false;
+	static ConVarRef sv_cheats( "sv_cheats" );
+	return sv_cheats.IsValid() && sv_cheats.GetBool();
+}
 
 #define USE_DISMOUNT_SPEED 100
 
@@ -24,6 +37,41 @@ static ConVar sv_ladder_useonly( "sv_ladder_useonly", "0", FCVAR_REPLICATED, "If
 //-----------------------------------------------------------------------------
 CHL2GameMovement::CHL2GameMovement()
 {
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: The one -truehl1 dispatch. With the launch parameter, a walking
+//			player's tick (MOVETYPE_WALK: walking, swimming, brush ladders) runs
+//			the original HL1 pm_shared.c through the adapter in shared/truehl1.
+//			Noclip, observers, HL2 ladders (func_useableladder), vehicles and the
+//			dead keep the default movement code, and without -truehl1 nothing
+//			changes.
+//-----------------------------------------------------------------------------
+void CHL2GameMovement::PlayerMove( void )
+{
+	if ( TrueHL1_Active() && TrueHL1_HandlesMove( player ) )
+	{
+		// HL2 ladders (func_useableladder) keep the default movement code (README limitations):
+		// their mount check runs first, as in CGameMovement::PlayerMove -- +use near the ladder,
+		// or walking into it (the auto-mount cone / end point). A mount starts HL2's forced move
+		// onto the ladder (MOVETYPE_NONE, then MOVETYPE_LADDER), and the default code takes this
+		// tick and the ladder's; a dismount ends in MOVETYPE_WALK, and HL1 moves the player again.
+		// On a mount tick LadderMove runs twice: here, and again inside BaseClass::PlayerMove. The
+		// second call only continues the forced move the first one started, and that move is a
+		// function of the time (ContinueForcedMove), so it puts the player where the first did.
+		AngleVectors( mv->m_vecViewAngles, &m_vecForward, &m_vecRight, &m_vecUp );
+		if ( !player->pl.deadflag && !( player->GetFlags() & FL_ONTRAIN ) && LadderMove() &&
+			 !TrueHL1_HandlesMove( player ) )
+		{
+			BaseClass::PlayerMove();
+			return;
+		}
+
+		TrueHL1_PlayerMove( this, player, mv );
+		return;
+	}
+
+	BaseClass::PlayerMove();
 }
 
 //-----------------------------------------------------------------------------
@@ -852,7 +900,7 @@ bool CHL2GameMovement::LookingAtLadder( CFuncLadder *ladder )
 	// Compute dot product to see if forward is in same direction as vec to ladder
 	float facingDot = flatForward.Dot( flatLadder );
 
-	float requiredDot = ( sv_ladder_useonly.GetBool() ) ? -0.99 : 0.0;
+	float requiredDot = ( LadderUseOnly() ) ? -0.99 : 0.0;
 
 	// Facing same direction if dot > = requiredDot...
 	bool facingladder = ( facingDot >= requiredDot );
@@ -917,7 +965,7 @@ bool CHL2GameMovement::LadderMove( void )
 	}
 
 #if !defined (CLIENT_DLL)
-	if( !ladder && bestLadder && sv_ladder_useonly.GetBool() )
+	if( !ladder && bestLadder && LadderUseOnly() )
 	{
 		GetHL2Player()->DisplayLadderHudHint();
 	}
@@ -931,7 +979,7 @@ bool CHL2GameMovement::LadderMove( void )
 	if ( !ladder && !pressed_use )
 	{
 		// If flying through air, allow mounting ladders if we are facing < 15 degress from the ladder and we are close
-		if ( !ladder && !sv_ladder_useonly.GetBool() )
+		if ( !ladder && !LadderUseOnly() )
 		{
 			// Tracker 6625:  Don't need to be leaping to auto mount using this method...
 			// But if we are on the ground, then we must not be backing into the ladder (Tracker 12961)

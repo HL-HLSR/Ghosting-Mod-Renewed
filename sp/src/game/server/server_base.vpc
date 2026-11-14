@@ -5,7 +5,9 @@
 //-----------------------------------------------------------------------------
 
 $Macro OUTBINNAME	"server"
-$Macro OUTBINDIR	"$SRCDIR\..\game\$GAMENAME\bin"
+// См. тот же макрос в client_base.vpc: путь публикации живёт в .vpc, потому что
+// пересоздание проектов стирает правки в .vcxproj.
+$Macro OUTBINDIR	"$SRCDIR\..\..\..\ghosting 2013\ghostingmod\bin"
 $Macro DEVKITBINDIR	"$GAMENAME\bin"							[$X360]
 // It's important to include $GAMENAME in the generated_proto directory
 // to avoid race conditions when multiple games are in one solution.
@@ -51,17 +53,21 @@ $Configuration
 	
 	$Compiler
 	{
-		$AdditionalIncludeDirectories	"$BASE;.\;$SRCDIR\game\shared;$SRCDIR\utils\common;$SRCDIR\game\shared\econ;$SRCDIR\game\server\NextBot"
-		$PreprocessorDefinitions		"$BASE;GAME_DLL;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;PROTECTED_THINGS_ENABLE;sprintf=use_Q_snprintf_instead_of_sprintf;strncpy=use_Q_strncpy_instead;_snprintf=use_Q_snprintf_instead"
+		$AdditionalIncludeDirectories	"$BASE;.\;$SRCDIR\game\shared;$SRCDIR\utils\common;$SRCDIR\game\shared\econ;$SRCDIR\game\server\NextBot;$SRCDIR\game\server\SFML\include;$SRCDIR\thirdparty\zlib-1.3.2"
+		$PreprocessorDefinitions		"$BASE;GAME_DLL;SGT_INTEGRATION_BUILD;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;PROTECTED_THINGS_ENABLE;sprintf=use_Q_snprintf_instead_of_sprintf;strncpy=use_Q_strncpy_instead;_snprintf=use_Q_snprintf_instead"
 		$PreprocessorDefinitions		"$BASE;SWDS" [$POSIX]
 		$PreprocessorDefinitions		"$BASE;fopen=dont_use_fopen" [$WINDOWS||$X360]
+		// gh: zlib is compiled from source (the "zlib" folder below). Z_PREFIX renames every
+		// zlib symbol to z_*, so it cannot collide with a zlib inside some other linked
+		// library. zlib.h reads the same macro, so it is set for every file, not just zlib's.
+		$PreprocessorDefinitions		"$BASE;Z_PREFIX"
 		$Create/UsePrecompiledHeader	"Use Precompiled Header (/Yu)"
 		$Create/UsePCHThroughFile		"cbase.h"
 	}
 
 	$Linker
 	{
-		$AdditionalDependencies			"$BASE winmm.lib" [$WIN32]
+		$AdditionalDependencies			"$BASE ws2_32.lib winmm.lib" [$WIN32]
 		$SystemLibraries                                                        "iconv" [$OSXALL]
 	}
 }
@@ -1004,8 +1010,251 @@ $Project
 		$File	"toolframework_server.cpp"
 		$File	"toolframework_server.h"
 	}
-	
-	$Folder	"Link Libraries" 
+
+	$Folder	"Ghosting Mod"
+	{
+		$File	"GhostEngine.cpp"
+		$File	"gh_debug_visuals.cpp"
+		$File	"gh_lsmirror.cpp"
+		$File	"gh_spraynet.cpp"
+		$File	"gh_spraynet.h"
+		// gh: pure (zlib only, no cbase.h), shared with client.dll and the unit test.
+		$File	"$SRCDIR\game\shared\gh_spray_blob.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+				}
+			}
+		}
+		$File	"$SRCDIR\game\shared\gh_spray_blob.h"
+		// gh: Source Ghosting Tool host bridge and its headers.
+		$File	"$SRCDIR\game\shared\sgt_host_bridge.cpp"
+		$File	"$SRCDIR\game\shared\sgt_host_bridge.h"
+		$File	"$SRCDIR\game\shared\gh_verify_api.cpp"
+		$File	"$SRCDIR\game\shared\gh_verify_api.h"
+		$File	"$SRCDIR\game\shared\sgt_api.h"
+		$File	"$SRCDIR\game\shared\sgt_autoload_policy.h"
+		$File	"$SRCDIR\game\shared\sgt_trace_api.h"
+		$File	"$SRCDIR\game\shared\sgt_verdict.h"
+		$File	"$SRCDIR\game\shared\gh_hitch_trace.h"
+		$File	"$SRCDIR\game\shared\gh_viewmodel_restore_state.h"
+		$File	"$SRCDIR\game\shared\gh_viewmodel_trace.h"
+		// gh: the new native demo headers (the older gh_demo_*.h were never listed).
+		$File	"$SRCDIR\game\shared\gh_demo_paths.h"
+		$File	"$SRCDIR\game\shared\gh_demo_restart_policy.h"
+		$File	"gh_demo_artifacts.h"
+		// gh: pure policy header of the sound restore fields.
+		$File	"$SRCDIR\game\shared\gh_sound_patch_fields.h"
+		$File	"gh_lsmirror.h"
+		$File	"gh_synclog.cpp"
+		$File	"gh_synclog.h"
+		$File	"gh_chatbridge.cpp"
+		$File	"GhostEngine.h"
+		$File	"GhostEntity.cpp"
+		$File	"GhostEntity.h"
+		$File	"GhostOnlineEngine.cpp"
+		$File	"GhostOnlineEngine.h"
+		$File	"GhostOnlineEntity.cpp"
+		$File	"GhostOnlineEntity.h"
+		$File	"GhostOnlineRun.cpp"
+		$File	"GhostOnlineRun.h"
+		$File	"GhostRecord.cpp"
+		$File	"GhostRecord.h"
+		$File	"GhostRun.cpp"
+		$File	"GhostRun.h"
+		$File	"GhostUtils.h"
+		$File	"ghosthud.h"
+		$File	"runline.h"
+		$File	"timer.h"
+
+		$Folder	"SFML"
+		{
+			// NOTE: only this subset of SFML is compiled. SocketSelector.cpp and the
+			// system module are intentionally excluded (they pull in symbols that
+			// aren't built here); do not add SFML\SocketSelector.cpp.
+			$File	"SFML\IpAddress.cpp"
+			$File	"SFML\Packet.cpp"
+			$File	"SFML\Socket.cpp"
+			$File	"SFML\SocketImpl.cpp"
+			$File	"SFML\String.cpp"
+			$File	"SFML\UdpSocket.cpp"
+			$File	"SFML\NetworkSocketImpl.hpp"
+			$File	"SFML\NetworkWin32SocketImpl.hpp"
+		}
+	}
+
+	$Folder	"Engine"
+	{
+		$File	"$SRCDIR\public\engine\baseautocompletefilelist.cpp"
+	}
+
+	// gh: moved here from server_hl2.vpc, which is the only place it used to be
+	// listed. The episodic server would not link without it: gamehandle.cpp
+	// needs the win32DLLHandle that h_export.cpp declares behind an #if 0, and
+	// CrashHandler.cpp is what actually provides it. Both flavours need the same
+	// symbol, so it belongs in the file both of them include.
+	$Folder	"Crash Handler"
+	{
+		$File	"CrashHandler.cpp"
+		$File	"CrashHandler.h"
+		$File	"gh_crash_text.h"
+		// The crash window: no cbase.h, so no precompiled header (a harness compiles it as it is).
+		$File	"gh_crash_dialog.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+				}
+			}
+		}
+		$File	"gh_crash_dialog.h"
+		$File	"StackWalker.cpp"
+		$File	"StackWalker.h"
+	}
+
+	// gh: zlib 1.3.2 from source, the same files client_base.vpc compiles. Plain C with no
+	// precompiled header; /W3 without /WX because it is upstream code we do not edit.
+	// Only these ten files: the gz* file API is not built.
+	$Folder	"zlib"
+	{
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\adler32.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\compress.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\crc32.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\deflate.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\inffast.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\inflate.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\inftrees.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\trees.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\uncompr.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+		$File	"$SRCDIR\thirdparty\zlib-1.3.2\zutil.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$CompileAs						"Compile as C Code (/TC)"
+					$WarningLevel					"Level 3 (/W3)"
+					$TreatWarningsAsErrors			"No (/WX-)"
+				}
+			}
+		}
+	}
+
+	$Folder	"Link Libraries"
 	{
 		$Lib	choreoobjects
 		$Lib	dmxloader

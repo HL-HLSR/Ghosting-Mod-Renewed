@@ -1,0 +1,62 @@
+#pragma once
+//=============================================================================
+// gh_timer_mirror - the in-game timer (gh_timer) displays LiveSplit's time.
+//
+// The community's official run time comes from LiveSplit/SourceSplit. Instead
+// of trying to replicate SourceSplit's (sampled, nondeterministic) accounting
+// in code, the mod simply polls the LiveSplit Server component
+// (localhost:16834, "getcurrenttime") in a background thread and shows THAT
+// number on the HUD - one source, zero divergence by construction. The
+// internal run clock (GhostEngine::flPlayTime - ghosts, recording) is not
+// touched in any way; this is display-only.
+//
+// When LiveSplit isn't reachable (or its timer was never started), the HUD
+// falls back to the local timer automatically.
+//
+// At run end, GhLsMirror_QueryFinal grabs the freshest LiveSplit reading with
+// a dedicated one-shot query so the tail metadata records the official final
+// time to the millisecond (BLOCK_FINAL_TIME; local time when LiveSplit is
+// absent).
+//=============================================================================
+
+// Latest fresh LiveSplit time in seconds. False when the mirror is disabled,
+// not connected, the sample is stale, or the reply was unparsable.
+bool GhLsMirror_GetSeconds(float& flOutSeconds);
+
+// Synchronous one-shot "getcurrenttime" on its own socket (~150ms budget),
+// independent of the gh_timer_mirror cvar - used at run end for the metadata.
+// szOutText receives the raw LiveSplit reply (exact, sub-ms precision).
+bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds);
+
+// One-shot "getcurrenttime" for mid-run sampling, independent of the mirror
+// setting, taken on a worker thread so a map change never waits for it. Used to
+// record LiveSplit's clock beside the mod's own at each map change, so the
+// verifier can check the rate rather than a single number. See the note above
+// the implementation.
+//   Start  - false while a previous query is still running.
+//   Finish - true once the query ended: *pflOutSeconds is LiveSplit's time
+//            (< 0 when nothing answered), *pdLatency how long it took.
+//   Join   - waits for a running query (shutdown).
+bool GhLsMirror_StartCurrentQuery();
+bool GhLsMirror_FinishCurrentQuery(float* pflOutSeconds, double* pdLatency);
+void GhLsMirror_JoinCurrentQuery();
+
+// True while gh_timer_mirror is on, regardless of whether LiveSplit is actually
+// answering. Lets the HUD distinguish "mirroring" from "mirroring requested but
+// nothing coming back", instead of silently showing the local clock with no
+// caption in both cases.
+bool GhLsMirror_IsEnabled();
+
+// Latest split delta from LiveSplit, verbatim ("-13.6", "+2.41"). False when
+// mirroring is off, nothing has arrived, or there is no comparison to measure
+// against - in every one of those cases the HUD should draw nothing rather than
+// a stale or invented number.
+bool GhLsMirror_GetDelta(char* pszOut, int nOutSize);
+
+// Did the segment that just ended beat the best you have ever run it?
+//
+// LiveSplit Server cannot be asked this - it has no best-segment command at
+// all. It is derived from the delta against the "Best Segments" comparison,
+// whose step across a split IS (your segment - your best segment). See the
+// derivation where the query is made.
+bool GhLsMirror_LastSplitWasGold();

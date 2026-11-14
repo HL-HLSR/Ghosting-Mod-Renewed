@@ -16,6 +16,7 @@
 #include "soundent.h"
 #include "logicrelay.h"
 #include "GhostEngine.h"
+#include "GhostOnlineEngine.h"
 #include "timer.h"
 #include "GhostRecord.h"
 
@@ -137,7 +138,6 @@ void CLogicRelay::InputToggle( inputdata_t &inputdata )
 	m_bDisabled = !m_bDisabled;
 }
 
-extern ConVar gh_autoplay;
 //-----------------------------------------------------------------------------
 // Purpose: Input handler that triggers the relay.
 //-----------------------------------------------------------------------------
@@ -148,23 +148,44 @@ void CLogicRelay::InputTrigger( inputdata_t &inputdata )
 		//CREDIT TO NoFaTe a.k.a. OrfeasZ for the start/end catch!
 		const char* name = GetEntityName().ToCStr();
 
+		// Race: the pre-teleport pause point. On d1_trainstation_01 the relay
+		// "logic_killme_3" fires (gman,Kill etc.) one frame before
+		// point_teleport_destination.Teleport() - i.e. right before the run
+		// starts. Only act if we were armed by the race (loaded the map as a
+		// runner); a normal solo playthrough must not freeze. Pause locally
+		// right now (so the freeze lands on this frame) and tell the host.
+		if (Q_strcmp(name, "logic_killme_3") == 0
+			&& Q_stricmp(gpGlobals->mapname.ToCStr(), "d1_trainstation_01") == 0
+			&& GhostOnlineEngine::getEngine()->isRaceArmed())
+		{
+			GhostOnlineEngine::getEngine()->raceLocalPause();
+			GhostOnlineEngine::getEngine()->sendCheckpoint(1);
+		}
+
 		//trainstation_01 (train starts moving), start recording, playback, and timer
 		if (Q_strcmp(name, "logic_start_train") == 0)
 		{
-			GhostEngine::flPlayTime = .0f;
-			GhostEngine::getEngine()->stopAllRuns();
-			engine->ClientCommand(UTIL_GetLocalPlayer()->edict(), "gh_stop");
-
-			BlaTimer::timer()->Start();
-			GhostEngine::getEngine()->playAllGhosts();
-			if (GhostEngine::getEngine()->shouldAutoRecord()) engine->ClientCommand(UTIL_GetLocalPlayer()->edict(), "gh_record");
-
-			const char* pszRuns = gh_autoplay.GetString();
-			CUtlVector<char*> vecRuns;
-			Q_SplitString(pszRuns, "/", vecRuns);
-			if (pszRuns != NULL)
-				for (int i = 0; i < vecRuns.Size(); i++)
-					GhostEngine::getEngine()->StartRun(vecRuns[i], true);
+			// Ignore refires while already armed (the relay can fire repeatedly).
+			// A real reload clears the armed flag in LevelShutdown, so loading a
+			// start save still re-arms below.
+			if (BlaTimer::timer()->IsPendingStart())
+			{
+				// already armed - waiting for the position cross
+			}
+			else if (Q_stricmp(gpGlobals->mapname.ToCStr(), "d1_trainstation_01") == 0)
+			{
+				// The timer/run state is NOT part of savegames, so after loading a
+				// "start save" the previous run is still running in memory. The
+				// train starting means a fresh run, so reset everything here (HUD
+				// then reads 0 through the train intro) and arm the position-cross
+				// start. The run actually begins from the poll in GameFrame.
+				GhostEngine::ArmRun();
+			}
+			else
+			{
+				// Every other map starts (and resets) immediately on train start.
+				GhostEngine::BeginRun();
+			}
 		}
 
 		m_OnTrigger.FireOutput( inputdata.pActivator, this );
