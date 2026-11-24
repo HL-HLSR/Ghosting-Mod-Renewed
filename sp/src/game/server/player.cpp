@@ -7577,6 +7577,8 @@ void CBasePlayer::HideViewModels( void )
 	}
 }
 
+void GhFinishRun(CBasePlayer* pLocalPlayer); // below; also gh_run_triggers.h
+
 class CStripWeapons : public CPointEntity
 {
 	DECLARE_CLASS( CStripWeapons, CPointEntity );
@@ -7620,11 +7622,21 @@ void CStripWeapons::InputStripWeapons(inputdata_t &data)
 		&& pLocalPlayer->GetAbsOrigin().DistTo(Vector(-2449.5f, -1380.2f, -446.f)) > 256.f
 		&& pLocalPlayer->GetActiveWeapon();
 
+	if (bFinishTrigger)
+		GhFinishRun(pLocalPlayer);
+
+	StripWeapons(data, false);
+}
+
+// The run's real ending: d3_breen_01's weaponstrip_end_game above, and the
+// episode endings of gh_run_triggers.h.
+void GhFinishRun(CBasePlayer* pLocalPlayer)
+{
 	// Only a TIMED run finishes here. With the timer stopped (a d3_breen_01
 	// save loaded outside a run, gh_timer_stop) GetCurrentTime() is 0, and
 	// this used to mark a 0-tick completion, write DONE with time 0 and send
 	// the race host a 0-second finish.
-	if (bFinishTrigger && BlaTimer::timer()->IsRunning())
+	if (BlaTimer::timer()->IsRunning())
 	{
 		float finalTick = BlaTimer::timer()->GetCurrentTime();
 
@@ -7655,7 +7667,7 @@ void CStripWeapons::InputStripWeapons(inputdata_t &data)
 		GhostOnlineEngine::getEngine()->sendCheckpoint(
 			2, finalTick * gpGlobals->interval_per_tick, flLiveSplitSeconds);
 	}
-	else if (bFinishTrigger && GhostRecord::myFile && GhostRecord::shouldRecord)
+	else if (GhostRecord::myFile && GhostRecord::shouldRecord)
 	{
 		// No timed run, but a recording is open: close it exactly as gh_stop
 		// does (same run-clock ticks, GH_VERIFY_END_STOP), with no
@@ -7669,8 +7681,6 @@ void CStripWeapons::InputStripWeapons(inputdata_t &data)
 		GhostRecord::stop(noArgs);
 		engine->ClientCommand(pLocalPlayer->edict(), "stop");
 	}
-
-	StripWeapons(data, false);
 }
 
 void CStripWeapons::InputStripWeaponsAndSuit(inputdata_t &data)

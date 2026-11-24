@@ -47,6 +47,9 @@ public:
 	void CancelEvents( CBaseEntity *pCaller );
 	void CancelEventOn( CBaseEntity *pTarget, const char *sInputName );
 	bool HasEventPending( CBaseEntity *pTarget, const char *sInputName );
+	// gh: the same for events queued by target name (entity outputs), which
+	// HasEventPending never sees: they carry no target pointer.
+	bool HasEventPendingByName( const char *pszTargetName, const char *sInputName );
 
 	// services the queue, firing off any events who's time hath come
 	void ServiceEvents( void );

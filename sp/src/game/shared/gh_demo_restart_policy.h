@@ -11,8 +11,10 @@
 // load always begins a new attempt, wherever it lands; nothing is learned
 // about it beforehand. A quickload, an autosave, a death `reload` (even of the
 // start save) and a changelevel back onto the first map all continue the run.
-// A run whose first map is d1_trainstation_01 is never restarted here: its
-// logic_start_train relay already re-arms the run (GhostEngine::ArmRun).
+// A run whose first map has its own start point is never restarted here
+// (GhRun_StartsAtStartPoint): that point already re-arms the run
+// (GhostEngine::ArmRun) - logic_start_train on d1_trainstation_01, the
+// episode start points of gh_run_triggers.h on ep1_citadel_00 and ep2_outland_01.
 //
 // The engine's order for a `load` (legal engine source, engine\):
 //  1. The command runs from the command buffer at the top of the host frame
@@ -71,13 +73,20 @@ inline bool Identifier(const char* in, char* out, size_t cap, bool save) {
 }
 } // namespace GhDemoRestartText
 
+// The first map of Half-Life 2, Episode One and Episode Two: there the run
+// starts at the map's own start point, not when the map loads.
+inline bool GhRun_StartsAtStartPoint(const char* map) {
+    return GhDemoRestartText::Same(map, "d1_trainstation_01") || GhDemoRestartText::Same(map, "ep1_citadel_00")
+        || GhDemoRestartText::Same(map, "ep2_outland_01");
+}
+
 // The whole decision for one load.
 //   demoStartSession       the run belongs to a session started by gh_demo_start
 //   explicitStartSaveLoad  this load is the `load` command of the configured start save
 //   firstMap               the run's first map
 inline bool GhDemoRestart_ShouldRestart(bool demoStartSession, bool explicitStartSaveLoad, const char* firstMap) {
     return demoStartSession && explicitStartSaveLoad && firstMap && firstMap[0]
-        && !GhDemoRestartText::Same(firstMap, "d1_trainstation_01");
+        && !GhRun_StartsAtStartPoint(firstMap);
 }
 
 // Whether the server feeds a level load to the policy: while a run's file is
