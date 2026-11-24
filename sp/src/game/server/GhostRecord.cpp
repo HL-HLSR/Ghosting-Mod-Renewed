@@ -565,6 +565,16 @@ void GhostRecord::endRun(float finalTickCount) {
 			Msg("SHA-256: %s\n", szSHA256);
 		}
 
+		// The public playlist before the module hears of the closed run: it packs the playlist with the run.
+		bool bPlaylistWritten = false;
+		if (demoRecording) {
+			CUtlBuffer playlist;
+			if (GhBuildPublicPlaylist(playlist)) {
+				GhDemoWritePlaylistFile(runMetadata.demoRunName, (const unsigned char*)playlist.Base(), playlist.TellPut());
+				bPlaylistWritten = true;
+			}
+		}
+
 		// The verification module's report on the closed run file (gh_verify_api.h).
 		GhVerify()->OnRunFileClosed(fileName, s_endKind);
 		s_endKind = GH_VERIFY_END_FINISH;
@@ -588,10 +598,8 @@ void GhostRecord::endRun(float finalTickCount) {
 #endif
 		Msg("Saved %s\n", fileName);
         if (demoRecording) {
-            // `gh_playdemo <stem>` plays the run from this public index.
-            CUtlBuffer playlist;
-            if (GhBuildPublicPlaylist(playlist)) {
-                GhDemoWritePlaylistFile(runMetadata.demoRunName, (const unsigned char*)playlist.Base(), playlist.TellPut());
+            // `gh_playdemo <stem>` plays the run from this public index (written above).
+            if (bPlaylistWritten) {
                 Msg("Demos: %d segment(s) - play with: gh_playdemo %s\n", runMetadata.demoFiles.Count(), runMetadata.demoRunName);
             } else {
                 Warning("Demos: no segment was closed and hashed - no playable index for %s\n", runMetadata.demoRunName);
@@ -1487,8 +1495,9 @@ static void __fastcall CheatCommandDispatchHook(void* thisPtr, void* edx, const 
 // ------------------------------------------------------------------
 // load/reload: the demo restart's hold and the verification module's view of
 // them (gh_verify_api.h). (The spectate blocker also hooks load/reload; the two
-// are never installed at the same time.)
-static const char* s_TrackedCommands[] = { "load", "reload" };
+// are never installed at the same time.) save: the module's save/load tick log
+// only (the run package's .env); the hook passes it straight through.
+static const char* s_TrackedCommands[] = { "load", "reload", "save" };
 
 // Point one command's Dispatch (vtable slot 12) at pfnHook, recorded in `list`.
 // Never twice: a second copy's "original" would be the hook itself. An entry an
@@ -1583,7 +1592,7 @@ void GhostRecord::InstallCheatHooks()
 	if (s_CheatHooksInstalled)
 		return;
 
-	// load/reload only (s_TrackedCommands); every other command is the
+	// load/reload/save only (s_TrackedCommands); every other command is the
 	// verification module's own business.
 	for (int i = 0; i < ARRAYSIZE(s_TrackedCommands); i++) {
 		ConCommand* pCmd = g_pCVar->FindCommand(s_TrackedCommands[i]);

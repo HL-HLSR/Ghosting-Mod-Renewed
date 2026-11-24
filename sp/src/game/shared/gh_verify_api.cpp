@@ -265,3 +265,9 @@ int GhRd::CheckMac(const unsigned char prevMac[MAC_BYTES], unsigned seq, const u
 	const unsigned char mac[MAC_BYTES]) {
 	return s_verify->CheckGhrdMac(prevMac, seq, head, (int)headLength, mac);
 }
+
+// gh_demo_rd.h: so is sealing one (client.dll's recorder).
+int GhRd::SealMac(const unsigned char prevMac[MAC_BYTES], unsigned seq, const unsigned char* head, size_t headLength,
+	unsigned char mac[MAC_BYTES]) {
+	return s_verify->SealGhrdMac(prevMac, seq, head, (int)headLength, mac);
+}

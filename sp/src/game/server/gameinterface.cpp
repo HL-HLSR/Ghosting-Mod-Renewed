@@ -121,6 +121,8 @@ static bool s_GhWaitFirstServerFrame = false;
 #include "gh_input_validation.h"	// GhInput::NormalizeModelPath
 #include "gh_demo_restart_policy.h"	// GhRun_StartsAtStartPoint
 #include "gh_run_triggers.h"		// the episodes' run start and finish points
+bool GhRunTriggers_Hl2FinishWatched() { return GhRunTriggers::WatchesHl2Finish(); }	// player.cpp
+int GhModDirPermissionsState();	// gh_mod_dir_permissions.cpp
 static bool GhostCollectHeldProp(CBasePlayer* pl, char* model, int modelLen, Vector& pos, QAngle& ang)
 {
 	model[0] = 0;
@@ -1165,6 +1167,10 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 	GhFastReconnect_LevelInit( engine->IsDedicatedServer(), gpGlobals->maxClients );
 	GhostRecord::PrepareDemoMapLoad(pMapName, loadGame, background); // a background map only ever drops a restart
 	GhRunTriggers::LevelInit(pMapName, loadGame, background);
+	{	// gh_mod_dir_permissions.cpp, once (developer 1): 1 = server.dll patched, 2 = client.dll had (it loads first)
+		static bool s_said = false;
+		if (!s_said) { s_said = true; DevMsg("[gh] engine game-folder table: %d\n", GhModDirPermissionsState()); }
+	}
 	// eLoadType is assigned later below. The actual LevelInit argument is
 	// authoritative already, including arbitrary maps loaded as backgrounds.
 	GhOptimizeBridge_HostEvent(SGT_PHASE_LEVEL_INIT, pMapName, engine->IsDedicatedServer(), gpGlobals->maxClients, &background);

@@ -34,6 +34,7 @@
 #include "ai_behavior_lead.h"
 #include "gameinterface.h"
 #include "GhostEngine.h"
+#include "gh_lsmirror.h"
 
 #ifdef HL2_DLL
 #include "hl2_player.h"
@@ -1635,6 +1636,7 @@ void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator )
 	// If we're debugging, don't actually change level
 	if ( g_debug_transitions.GetInt() == 0 )
 	{
+		GhLsBlock_ChangeLevel( st_szNextMap );	// LiveSplit block: a split when the map is new to the run
 		engine->ChangeLevel( st_szNextMap, st_szNextSpot );
 	}
 	else

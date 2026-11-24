@@ -133,6 +133,9 @@ inline bool ParseChunk(const unsigned char* bytes, size_t length, Chunk* chunk) 
 // the verification module checks it (gh_verify_api.h). 1 = valid, 0 = invalid,
 // -1 = not checked (no module).
 int CheckMac(const unsigned char prevMac[MAC_BYTES], unsigned seq, const unsigned char* head, size_t headLength, const unsigned char mac[MAC_BYTES]);
+// The chain MAC for a record client.dll's recorder seals (gh_demo_provider.cpp), from
+// the verification module: 1 = mac written, 0 = no module (the record gets a zero MAC).
+int SealMac(const unsigned char prevMac[MAC_BYTES], unsigned seq, const unsigned char* head, size_t headLength, unsigned char mac[MAC_BYTES]);
 
 // Checks a reassembled record's shape and, through CheckMac, its place in the
 // chain. `prevMac` moves on to the record's own MAC unless it is invalid.

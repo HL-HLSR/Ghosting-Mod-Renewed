@@ -61,11 +61,11 @@ inline void SegmentName(const char* stem, int segment, char* out, size_t size) {
 enum GhDemoBeginResult {
     GH_DEMO_BEGIN_UNKNOWN = -1,     // no status available
     GH_DEMO_BEGIN_OK = 0,
-    GH_DEMO_BEGIN_NO_PROVIDER = 1,  // sourceghostingtool.dll is not loaded
-    GH_DEMO_BEGIN_OLD_PROVIDER = 2, // loaded, without the demo API this client needs
-    GH_DEMO_BEGIN_NOT_READY = 3,    // matching API, but it did not attach this client
+    GH_DEMO_BEGIN_NO_PROVIDER = 1,  // unused: the recorder was a plugin's (not loaded)
+    GH_DEMO_BEGIN_OLD_PROVIDER = 2, // unused: the plugin had no matching demo API
+    GH_DEMO_BEGIN_NOT_READY = 3,    // the recorder did not attach (shutdown, not the main thread)
     GH_DEMO_BEGIN_BUSY = 4,         // a session, recording, playback or report is still active
-    GH_DEMO_BEGIN_REFUSED = 5       // any other refusal of the session by the provider
+    GH_DEMO_BEGIN_REFUSED = 5       // any other refusal of the session by the recorder
 };
 class IGhDemoBeginStatus {
 public:
@@ -75,25 +75,16 @@ public:
     virtual bool SynchronousNativeCommands() = 0;
 };
 // The text of a failed Begin, printed on the server console (never written into
-// the run). providerSha: the loaded sourceghostingtool.dll's SHA-256 (64 hex), ""
-// when it is loaded but could not be hashed, NULL when it is not loaded. No CRT
-// printf: Source's platform.h bans it in game code.
-inline void GhDemoBeginFailureText(int result, const char* providerSha, char* out, size_t capacity) {
+// the run). No CRT printf: Source's platform.h bans it in game code.
+inline void GhDemoBeginFailureText(int result, char* out, size_t capacity) {
     if (!out || !capacity) return;
     out[0] = 0;
     size_t n = 0;
     struct Append { static void Text(char* o, size_t c, size_t& at, const char* t) { while (*t && at + 1 < c) o[at++] = *t++; o[at] = 0; } };
-    if (result == GH_DEMO_BEGIN_BUSY) { Append::Text(out, capacity, n, "Another demo recording, playback or report is still active"); return; }
-    Append::Text(out, capacity, n, "Demo provider unavailable or too old (Source Ghosting Tool ");
-    if (result == GH_DEMO_BEGIN_NO_PROVIDER || !providerSha) Append::Text(out, capacity, n, "not loaded");
-    else {
-        Append::Text(out, capacity, n, "sha256 ");
-        Append::Text(out, capacity, n, providerSha[0] ? providerSha : "unknown");
-        if (result == GH_DEMO_BEGIN_OLD_PROVIDER) Append::Text(out, capacity, n, ", no matching demo API");
-        else if (result == GH_DEMO_BEGIN_NOT_READY) Append::Text(out, capacity, n, ", not attached");
-        else if (result == GH_DEMO_BEGIN_REFUSED) Append::Text(out, capacity, n, ", session refused");
-    }
-    Append::Text(out, capacity, n, ")");
+    Append::Text(out, capacity, n, result == GH_DEMO_BEGIN_BUSY ? "Another demo recording, playback or report is still active"
+        : result == GH_DEMO_BEGIN_REFUSED ? "The demo recorder refused the session"
+        : result == GH_DEMO_BEGIN_UNKNOWN ? "client.dll gave no demo recorder status"
+        : "The demo recorder is not ready");
 }
 
 class IGhDemoRecorder {

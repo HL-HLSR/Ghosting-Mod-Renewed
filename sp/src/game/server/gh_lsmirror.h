@@ -60,3 +60,11 @@ bool GhLsMirror_GetDelta(char* pszOut, int nOutSize);
 // whose step across a split IS (your segment - your best segment). See the
 // derivation where the query is made.
 bool GhLsMirror_LastSplitWasGold();
+
+// The LiveSplit block (shared/gh_livesplit_block.h): exported as GhostingLiveSplit for the HLSR auto
+// splitter. Main thread only; every write goes through the block's seqlock.
+void GhLsBlock_RunStart(const char* map, float interval);		// runId+1, running, split 0, time 0
+void GhLsBlock_Tick(int ticks, float interval, const char* map);	// every server frame while running
+void GhLsBlock_ChangeLevel(const char* destination);				// a trigger_changelevel: split+1 to a map not yet seen
+void GhLsBlock_Finish(int ticks, float interval);					// the final time, then "finished"
+void GhLsBlock_Stop();											// running -> no run; "finished" stays

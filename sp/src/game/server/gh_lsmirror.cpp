@@ -7,6 +7,8 @@
 //=============================================================================
 #include "cbase.h"
 #include "gh_lsmirror.h"
+#include "gh_livesplit_block.h"
+#include "gh_time_format.h"
 #include "gh_synclog.h"
 #include "gh_input_validation.h"	// GhInput::SaneNumber
 #include "tier0/threadtools.h"
@@ -760,3 +762,82 @@ void GhLsMirror_JoinCurrentQuery() {}
 static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOldValue) {}
 
 #endif // WIN32
+
+// ---------------------------------------------------------------------------
+// The LiveSplit block (gh_livesplit_block.h). Initialised data, so the magic sits in .data once; it
+// is spelled as characters, never as a string literal, so no second copy lands in .rdata where the
+// ASL's scan could hit it. Writers: main thread only (BlaTimer, triggers.cpp, GhFinishRun).
+extern "C" __declspec(dllexport) __declspec(align(8)) volatile GhLiveSplitBlock GhostingLiveSplit = {
+	{ 'G', 'H', 'O', 'S', 'T', 'I', 'N', 'G', '-', 'L', 'S', '-', 'v', '1', 0, 0 } };
+
+static char s_szLsVisited[256][64];	// maps of this run, for "a changelevel to a map not yet seen"
+static int s_nLsVisited = 0;
+
+static void GhLsWriteBegin() { GhostingLiveSplit.seq = GhostingLiveSplit.seq + 1; }	// odd: writing
+static void GhLsWriteEnd() { GhostingLiveSplit.seq = GhostingLiveSplit.seq + 1; }	// even: stable
+
+static void GhLsSetMap(const char* map) {
+	int i = 0;
+	for (; map && map[i] && i < 63; ++i) GhostingLiveSplit.map[i] = map[i];
+	for (; i < 64; ++i) GhostingLiveSplit.map[i] = 0;
+}
+
+static bool GhLsVisit(const char* map) {	// true when the map was new for this run
+	if (!map || !map[0]) return false;
+	for (int i = 0; i < s_nLsVisited; ++i)
+		if (!Q_stricmp(s_szLsVisited[i], map)) return false;
+	if (s_nLsVisited < (int)ARRAYSIZE(s_szLsVisited))
+		Q_strncpy(s_szLsVisited[s_nLsVisited++], map, sizeof(s_szLsVisited[0]));
+	return true;
+}
+
+static void GhLsSetTime(int ticks, float interval) {
+	GhostingLiveSplit.ticks = ticks;
+	GhostingLiveSplit.tickInterval = interval;
+	GhostingLiveSplit.timeSeconds = (double)GhRunTimeMs(ticks, interval) / 1000.0;	// exactly the HUD's ms
+}
+
+void GhLsBlock_RunStart(const char* map, float interval) {
+	s_nLsVisited = 0;
+	GhLsVisit(map);
+	GhLsWriteBegin();
+	GhostingLiveSplit.runId = GhostingLiveSplit.runId + 1;
+	GhostingLiveSplit.splitIndex = 0;
+	GhLsSetTime(0, interval);
+	GhLsSetMap(map);
+	GhostingLiveSplit.state = GH_LS_RUNNING;
+	GhLsWriteEnd();
+}
+
+void GhLsBlock_Tick(int ticks, float interval, const char* map) {
+	if (GhostingLiveSplit.state != GH_LS_RUNNING) return;
+	GhLsVisit(map);	// a save load onto a new map is no split, but it is seen
+	GhLsWriteBegin();
+	GhLsSetTime(ticks, interval);
+	GhLsSetMap(map);
+	GhLsWriteEnd();
+}
+
+void GhLsBlock_ChangeLevel(const char* destination) {
+	if (GhostingLiveSplit.state != GH_LS_RUNNING || !GhLsVisit(destination)) return;	// backtracks are no split
+	GhLsWriteBegin();
+	GhostingLiveSplit.splitIndex = GhostingLiveSplit.splitIndex + 1;
+	GhLsWriteEnd();
+}
+
+void GhLsBlock_Finish(int ticks, float interval) {
+	if (GhostingLiveSplit.state != GH_LS_RUNNING) return;
+	GhLsWriteBegin();	// the final time first...
+	GhLsSetTime(ticks, interval);
+	GhLsWriteEnd();
+	GhLsWriteBegin();	// ...then "finished"
+	GhostingLiveSplit.state = GH_LS_FINISHED;
+	GhLsWriteEnd();
+}
+
+void GhLsBlock_Stop() {
+	if (GhostingLiveSplit.state != GH_LS_RUNNING) return;
+	GhLsWriteBegin();
+	GhostingLiveSplit.state = GH_LS_NONE;
+	GhLsWriteEnd();
+}

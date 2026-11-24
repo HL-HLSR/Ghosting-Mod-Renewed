@@ -26,6 +26,7 @@
 #include "voice_status.h"
 #include "filesystem.h"
 #include "gh_demo_recorder.h"
+#include "gh_demo_clock.h"
 #include "gh_demo_playback.h"
 #include "gh_demo_render.h"
 #include "gh_demo_client_api.h"
@@ -1252,6 +1253,7 @@ void CHLClient::Shutdown( void )
     g_GhDemoRecorder.End(true);
     g_GhDemoRecorder.SetClock(NULL);
     g_GhDemoRecorder.ShutdownAddon();
+    sgt::demo_clock::Uninstall(); // engine.dll's demo clock slot back before this DLL goes
 	GhOptimizeBridge_Shutdown();
 	// gh: take the quit/exit and demo command vtable hooks back off before this
 	// DLL goes. The commands are the engine's and outlive us; the replacement
