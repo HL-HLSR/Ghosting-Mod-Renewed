@@ -24,7 +24,7 @@
 // (client/gh_demo_clock.cpp) swaps CDemoRecorder vtable slot 1 at engine+0x2eff08
 // from the first recorded segment on and puts it back at client.dll shutdown.
 // A 5th, data only: shared/gh_mod_dir_permissions.cpp renames the "episodic" / "ep2" entries of
-// engine.dll's .rdata folder-to-Steam-app table at game DLL load (never put back).
+// engine.dll's .data Steam-app-to-folder table at game DLL load (never put back).
 //
 // The anti-cheat integrity scans cover server.dll/client.dll only; if they are
 // ever extended to engine.dll, these sites must be expected there.
