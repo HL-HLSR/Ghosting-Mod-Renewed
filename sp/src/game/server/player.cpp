@@ -7655,9 +7655,14 @@ void GhFinishRun(CBasePlayer* pLocalPlayer)
 		// the launcher's finish picture keys off.
 		BlaTimer::timer()->MarkCompleted(finalTick);
 		BlaTimer::timer()->DispatchTimeMessage(finalTick);
+		// The run's native demo is endRun's: it stops the segment once RUN_END is in it, over the next frames.
+		// A "stop" here closed it under the recorder first, and every finish read "Demo recording was stopped
+		// during the run". Only a demo of the player's own (no native recording) is stopped here, as before.
+		const bool bNativeDemo = GhostRecord::demoRecording;
 		GhostRecord::endRun(finalTick);
 
-		engine->ClientCommand(pLocalPlayer->edict(), "stop");
+		if (!bNativeDemo)
+			engine->ClientCommand(pLocalPlayer->edict(), "stop");
 
 		// Race: this is the d3_breen_01 finish trigger - report it to the host so
 		// it can mark us DONE and rank finishers. No-ops unless connected online.
@@ -7687,9 +7692,11 @@ void GhFinishRun(CBasePlayer* pLocalPlayer)
 		// input arriving meanwhile is skipped instead of racing that close.
 		// The completion flag is not used here: it outlives the finish it was
 		// set for (only a timer Start() clears it).
+		const bool bNativeDemo = GhostRecord::demoRecording;	// endRun stops its own segment, as above
 		CCommand noArgs;
 		GhostRecord::stop(noArgs);
-		engine->ClientCommand(pLocalPlayer->edict(), "stop");
+		if (!bNativeDemo)
+			engine->ClientCommand(pLocalPlayer->edict(), "stop");
 	}
 }
 
