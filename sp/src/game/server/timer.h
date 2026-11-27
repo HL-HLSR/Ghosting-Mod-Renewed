@@ -29,6 +29,11 @@ public:
 		m_iLastTick = -1;// sentinel: rebased on the first FrameUpdate()
 		m_dLastRealTime = 0.0;
 		m_nRunTicks = 0;
+		m_bSettling = false;
+		m_nSettleFrame = -1;
+		m_dSettleFrameStart = 0.0;
+		m_nSettleFrameTicks = 0;
+		m_nSettleTicks = 0;
 		m_vStart.Init();
 		m_vGoal.Init();
 	}
@@ -50,6 +55,7 @@ public:
 		m_dLastRealTime = Plat_FloatTime();
 		m_bPendingStart = false;
 		m_nRunTicks = 0;
+		m_bSettling = false;	// a (re)started run counts from its own start tick, also one started inside a load's settle window
 		// A new run cannot inherit the previous one's finish.
 		ClearCompleted();
 		SetLevelLoad(false);
@@ -91,6 +97,18 @@ public:
 		// costs nothing, as in SourceSplit. The ghost clock keeps its own penalty in ClientActive.
 		if (m_bIsRunning && inLevelLoad && gh_sl_penalty.GetInt() > 0)
 			m_nRunTicks += gh_sl_penalty.GetInt();
+		// Owner 2026-11-27, SourceSplit with "server initialization ticks" off: right after a load the engine
+		// runs a few ticks and then catches up the client's first frame in a burst (+2..+10 ticks within ~2 ms,
+		// measured). None of it is the player's time: the run clock waits for the first tick at the normal pace
+		// (SettledTick), so a load costs exactly gh_sl_penalty and a quickload spam stands still. The ghost
+		// clock (GhostEngine::AddPlayTicks) counts as before.
+		if (m_bIsRunning && inLevelLoad)
+		{
+			m_bSettling = true;
+			m_nSettleFrame = -1;
+			m_nSettleFrameTicks = 0;
+			m_nSettleTicks = 0;
+		}
 
 		// ScriptedSnark: REMOVE (- 1) IF IT'S INACCURATE!
 		m_iLastTick = GhostEngine::GetHostTick();
@@ -156,8 +174,9 @@ public:
 			// host_tickcount is monotonic and keeps advancing through pauses, so
 			// this single path counts both active and paused time correctly.
 			GhostEngine::AddPlayTicks(delta);
-			// The run clock: whole ticks only (the wall-clock fallback below never feeds it).
-			if (m_bIsRunning)
+			// The run clock: whole ticks only (the wall-clock fallback below never feeds it), none of a load's
+			// initialization / catch-up ticks (OnClientReady).
+			if (m_bIsRunning && (!m_bSettling || SettledTick(delta, curRealTime)))
 				m_nRunTicks += delta;
 		}
 		else if (bPaused && !GhostEngine::HasHostTick())
@@ -175,6 +194,40 @@ public:
 			GhLsBlock_Tick(m_nRunTicks, gpGlobals->interval_per_tick, STRING(gpGlobals->mapname));
 	}
 
+	// While settling after a load: true from the first host frame that runs at the normal pace, whose first tick
+	// then counts, and the clock runs normally again. GameFrame runs once per tick, so the pace is judged per
+	// host frame (gpGlobals->framecount): the previous frame's ticks against the real time between the two
+	// frames' first ticks, within 0.5..2x at host_timescale (cutsceneless maps fast-forward scripted rides at 10).
+	// The catch-up frame runs ~10 ticks in ~2 ms and the client's first frame is an ~80 ms gap: neither is at
+	// pace; 300 fps (1 tick a frame), 30 fps (3 ticks a frame) and 10x rides are. The first frame after the
+	// client is ready only anchors the measure. shortcut: settles anyway after 16 ticks (just above the ~13
+	// measured), so a pace that never fits (host_framerate) drops at most that per load.
+	bool SettledTick(int delta, double now)
+	{
+		bool paced = false;
+		if (gpGlobals->framecount != m_nSettleFrame)
+		{
+			if (m_nSettleFrame != -1 && m_nSettleFrameTicks > 0)
+			{
+				static ConVarRef host_timescale("host_timescale");
+				const float scale = host_timescale.IsValid() && host_timescale.GetFloat() > 0.0f ? host_timescale.GetFloat() : 1.0f;
+				const double simulated = m_nSettleFrameTicks * (double)gpGlobals->interval_per_tick / scale;
+				const double gap = now - m_dSettleFrameStart;
+				paced = gap > 0.0 && simulated >= 0.5 * gap && simulated <= 2.0 * gap;
+			}
+			m_nSettleFrame = gpGlobals->framecount;
+			m_dSettleFrameStart = now;
+			m_nSettleFrameTicks = 0;
+		}
+		m_nSettleFrameTicks += delta;
+		m_nSettleTicks += delta;
+		if (paced || m_nSettleTicks > 16)
+		{
+			m_bSettling = false;
+			return true;
+		}
+		return false;
+	}
 	void SetLevelLoad(bool newVal) {
 		inLevelLoad = newVal;
 	}
@@ -315,6 +368,11 @@ private:
 	int m_iLastTick;//last engine tick seen by FrameUpdate(), the rebasing base
 	double m_dLastRealTime;//last wall-clock time, used to advance through pauses
 	int m_nRunTicks;//the run clock in whole ticks (see GetCurrentTime)
+	bool m_bSettling;//after a load: the run clock waits for the normal tick pace (SettledTick)
+	int m_nSettleFrame;//host frame (gpGlobals->framecount) being measured, -1 before the first one
+	double m_dSettleFrameStart;
+	int m_nSettleFrameTicks;
+	int m_nSettleTicks;
 
 
 	void WriteMapFile()
