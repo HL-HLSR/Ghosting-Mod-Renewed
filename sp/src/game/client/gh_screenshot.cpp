@@ -1,0 +1,136 @@
+//========= Ghosting Mod ==================================================//
+//
+// Purpose: F12 screenshots (owner, 2026-11-27) with a camera-shutter click.
+//
+//   - gh_screenshot saves screenshots/<map>_<YYYY-MM-DD>_<HH-MM-SS>.jpg in the
+//     mod folder (DEFAULT_WRITE_PATH) through the engine's own "jpeg <name>",
+//     at jpeg_quality; _2, _3 ... when the name is taken. Client only: no
+//     run timer, demo or ghost state is touched.
+//   - The click is a WAV made in memory (gh_screenshot_name.h) and played by
+//     Win32 PlaySound: no sound file ships. Silent under -nosound.
+//   - F12 is bound to gh_screenshot only when F12 has no binding, checked
+//     once the startup configs ran (config.cfg starts with unbindall, so a
+//     bind made at client Init would be lost). An existing F12 is never
+//     replaced.
+//
+// The pure half (name, unique suffix, click) is gh_screenshot_name.h,
+// unit-tested by tools\screenshot\screenshot_name_tests.cpp.
+//
+//=========================================================================//
+#include "cbase.h"
+#include "filesystem.h"
+#include "tier0/icommandline.h"
+#include "gh_screenshot_name.h"
+
+// Same pragma dance as gh_image.cpp: windows.h and the Source headers
+// disagree about a handful of macros.
+#pragma warning(push)
+#pragma warning(disable: 4005)
+#include <windows.h>
+#include <mmsystem.h>	// PlaySoundA; winmm.lib is linked by client_base.vpc
+#pragma warning(pop)
+
+// memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/memdbgon.h"
+
+#define GH_SCREENSHOT_PATH_ID		"DEFAULT_WRITE_PATH"
+// HudUpdate frames before the bind check: the startup configs run in the first frames.
+#define GH_SCREENSHOT_BIND_FRAME	30
+
+static bool GhScreenshot_Exists(void*, const char* relPath)
+{
+	return g_pFullFileSystem->FileExists(relPath, GH_SCREENSHOT_PATH_ID);
+}
+
+static void GhScreenshot_PlayClick()
+{
+	if (CommandLine()->FindParm("-nosound"))
+		return;
+	// Static: SND_ASYNC plays from this buffer after the call returns.
+	static unsigned char s_wav[GH_SCREENSHOT_CLICK_BYTES];
+	static bool s_built = GhScreenshot_BuildClick(s_wav, (int)sizeof(s_wav));
+	if (s_built)
+		PlaySoundA((LPCSTR)s_wav, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+
+CON_COMMAND(gh_screenshot, "Save a .jpg screenshot to the mod's screenshots folder, named after the map and the local date and time.")
+{
+	// The last name handed to the engine: "jpeg" writes it a frame or two later, so a second
+	// press in the same second must not find that name still free.
+	static char s_lastBase[GH_SCREENSHOT_NAME_MAX];
+	static int s_lastIndex = 0;
+	static bool s_hinted = false;
+
+	char map[GH_SCREENSHOT_MAP_MAX + 1];
+	GhScreenshot_MapPart(engine->GetLevelName(), engine->IsInGame() && !engine->IsLevelMainMenuBackground(),
+		map, (int)sizeof(map));
+	SYSTEMTIME st;
+	GetLocalTime(&st);
+	char base[GH_SCREENSHOT_NAME_MAX], name[GH_SCREENSHOT_NAME_MAX], rel[GH_SCREENSHOT_PATH_MAX];
+	int index = 0;
+	if (!GhScreenshot_BaseName(map, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, base, (int)sizeof(base))
+		|| !GhScreenshot_UniqueName(base, Q_strcmp(base, s_lastBase) == 0 ? s_lastIndex + 1 : 1, GhScreenshot_Exists,
+			NULL, name, (int)sizeof(name), &index)
+		|| !GhScreenshot_RelPath(name, rel, (int)sizeof(rel)))
+	{
+		Warning("gh_screenshot: no free file name in %s/\n", GH_SCREENSHOT_DIR);
+		return;
+	}
+	Q_strncpy(s_lastBase, base, sizeof(s_lastBase));
+	s_lastIndex = index;
+
+	g_pFullFileSystem->CreateDirHierarchy(GH_SCREENSHOT_DIR, GH_SCREENSHOT_PATH_ID);
+	char cmd[GH_SCREENSHOT_NAME_MAX + 16];
+	Q_snprintf(cmd, sizeof(cmd), "jpeg \"%s\"\n", name);
+	engine->ClientCmd_Unrestricted(cmd);
+	GhScreenshot_PlayClick();
+	Msg("Screenshot saved: %s\n", rel);
+	if (!s_hinted)
+	{
+		s_hinted = true;
+		Msg("If the Steam overlay is on, its own F12 screenshot key fires too; change it in Steam settings (In Game) if you get two.\n");
+	}
+}
+
+//-----------------------------------------------------------------------------
+// F12 -> gh_screenshot when F12 is free: once GH_SCREENSHOT_BIND_FRAME client
+// frames after start (the per-frame game systems run in the main menu too),
+// and once more at the first level as a backstop in case the startup configs
+// ran later than that.
+//-----------------------------------------------------------------------------
+static void GhScreenshot_BindF12IfFree()
+{
+	const char* pszBinding = engine->Key_BindingForKey(KEY_F12);
+	if (pszBinding && pszBinding[0])
+		return;
+	engine->ClientCmd_Unrestricted("bind F12 gh_screenshot\n");
+	Msg("F12 had no binding: bound it to gh_screenshot.\n");
+}
+
+class CGhScreenshotSystem : public CAutoGameSystemPerFrame
+{
+public:
+	CGhScreenshotSystem() : CAutoGameSystemPerFrame("CGhScreenshotSystem"), m_nFrames(0), m_bLevelChecked(false) {}
+
+	virtual void Update(float)
+	{
+		if (m_nFrames > GH_SCREENSHOT_BIND_FRAME)
+			return;
+		if (++m_nFrames > GH_SCREENSHOT_BIND_FRAME)
+			GhScreenshot_BindF12IfFree();
+	}
+
+	virtual void LevelInitPostEntity()
+	{
+		if (m_bLevelChecked)
+			return;
+		m_bLevelChecked = true;
+		GhScreenshot_BindF12IfFree();
+	}
+
+private:
+	int m_nFrames;
+	bool m_bLevelChecked;
+};
+
+static CGhScreenshotSystem s_GhScreenshotSystem;

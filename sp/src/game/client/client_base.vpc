@@ -1281,6 +1281,9 @@ $Project
 		$File	"gh_notice.cpp"
 		$File	"gh_notice_logic.h"
 		$File	"gh_notice_text.h"
+		// gh: F12 screenshots; its pure half is unit-tested (tools/screenshot).
+		$File	"gh_screenshot.cpp"
+		$File	"gh_screenshot_name.h"
 		// gh: pure (zlib only, no cbase.h), shared with server.dll and the unit test.
 		$File	"$SRCDIR\game\shared\gh_spray_blob.cpp"
 		{
