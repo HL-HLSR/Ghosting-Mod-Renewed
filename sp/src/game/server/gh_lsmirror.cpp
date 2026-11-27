@@ -354,12 +354,13 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				}
 
 				// Once a run: attached and answering, our run past 5 s, yet LiveSplit's timer stands (the HUD
-				// then shows our clock without a word). The phase is asked only while that is in question.
+				// then shows our clock without a word). The phase is asked only while that is in question:
+				// never while LiveSplit's clock moves (s_bAdvancing, written only by this worker).
 				static unsigned s_nIdleHintedRun = 0;
 				unsigned nRun = 0;
 				bool bRunning = false;
 				double dRunSeconds = 0.0;
-				if (!bResync && GhLsd_Attached() && GhLsBlock_ReadRun(nRun, bRunning, dRunSeconds)
+				if (!bResync && !s_bAdvancing && GhLsd_Attached() && GhLsBlock_ReadRun(nRun, bRunning, dRunSeconds)
 					&& GhLsd_IdleAsk(s_nIdleHintedRun, nRun, bRunning, dRunSeconds)) {
 					char phase[32] = "";
 					if (flSeconds != 0.0f && GhLsPipe_Query(pipe, "getcurrenttimerphase\r\n", phase, sizeof(phase), 500) == GH_LSQ_DEAD) {
