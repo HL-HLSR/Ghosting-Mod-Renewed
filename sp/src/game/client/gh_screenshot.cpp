@@ -5,9 +5,13 @@
 //   - gh_screenshot saves screenshots/<map>_<YYYY-MM-DD>_<HH-MM-SS>.jpg in the
 //     mod folder (DEFAULT_WRITE_PATH) through the engine's own "jpeg <name>",
 //     at jpeg_quality; _2, _3 ... when the name is taken. Client only: no
-//     run timer, demo or ghost state is touched.
+//     run timer or ghost state is touched. "jpeg" and the F12 bind are run
+//     directly (GhDemoDispatch), not through the command buffer, so a native
+//     demo never records them: a viewer of the run's demo must not take a
+//     screenshot named after the runner's map and clock.
 //   - The click is a WAV made in memory (gh_screenshot_name.h) and played by
-//     Win32 PlaySound: no sound file ships. Silent under -nosound.
+//     Win32 PlaySound: no sound file ships. Silent under -nosound and at
+//     volume 0.
 //   - F12 is bound to gh_screenshot only when F12 has no binding, checked
 //     once the startup configs ran (config.cfg starts with unbindall, so a
 //     bind made at client Init would be lost). An existing F12 is never
@@ -21,6 +25,7 @@
 #include "filesystem.h"
 #include "tier0/icommandline.h"
 #include "gh_screenshot_name.h"
+#include "gh_demo_commands.h"
 
 // Same pragma dance as gh_image.cpp: windows.h and the Source headers
 // disagree about a handful of macros.
@@ -44,7 +49,8 @@ static bool GhScreenshot_Exists(void*, const char* relPath)
 
 static void GhScreenshot_PlayClick()
 {
-	if (CommandLine()->FindParm("-nosound"))
+	static ConVarRef s_volume("volume");
+	if (CommandLine()->FindParm("-nosound") || (s_volume.IsValid() && s_volume.GetFloat() <= 0.0f))
 		return;
 	// Static: SND_ASYNC plays from this buffer after the call returns.
 	static unsigned char s_wav[GH_SCREENSHOT_CLICK_BYTES];
@@ -81,10 +87,14 @@ CON_COMMAND(gh_screenshot, "Save a .jpg screenshot to the mod's screenshots fold
 
 	g_pFullFileSystem->CreateDirHierarchy(GH_SCREENSHOT_DIR, GH_SCREENSHOT_PATH_ID);
 	char cmd[GH_SCREENSHOT_NAME_MAX + 16];
-	Q_snprintf(cmd, sizeof(cmd), "jpeg \"%s\"\n", name);
-	engine->ClientCmd_Unrestricted(cmd);
+	Q_snprintf(cmd, sizeof(cmd), "jpeg \"%s\"", name);
+	if (!GhDemoDispatch(cmd))
+	{
+		Warning("gh_screenshot: the engine's jpeg command is not available\n");
+		return;
+	}
 	GhScreenshot_PlayClick();
-	Msg("Screenshot saved: %s\n", rel);
+	Msg("Screenshot: %s\n", rel);
 	if (!s_hinted)
 	{
 		s_hinted = true;
@@ -100,11 +110,15 @@ CON_COMMAND(gh_screenshot, "Save a .jpg screenshot to the mod's screenshots fold
 //-----------------------------------------------------------------------------
 static void GhScreenshot_BindF12IfFree()
 {
+	// Never while a demo records or plays: a recorded bind makes playback refuse the segment.
+	if (engine->IsRecordingDemo() || engine->IsPlayingDemo())
+		return;
 	const char* pszBinding = engine->Key_BindingForKey(KEY_F12);
 	if (pszBinding && pszBinding[0])
 		return;
-	engine->ClientCmd_Unrestricted("bind F12 gh_screenshot\n");
-	Msg("F12 had no binding: bound it to gh_screenshot.\n");
+	// Now, not queued: a config still waiting in the buffer then binds F12 after us and wins.
+	if (GhDemoDispatch("bind F12 gh_screenshot"))
+		Msg("F12 had no binding: bound it to gh_screenshot.\n");
 }
 
 class CGhScreenshotSystem : public CAutoGameSystemPerFrame
@@ -118,6 +132,12 @@ public:
 			return;
 		if (++m_nFrames > GH_SCREENSHOT_BIND_FRAME)
 			GhScreenshot_BindF12IfFree();
+	}
+
+	// The click plays from client.dll memory: stop it before the DLL goes.
+	virtual void Shutdown()
+	{
+		PlaySoundA(NULL, NULL, 0);
 	}
 
 	virtual void LevelInitPostEntity()
