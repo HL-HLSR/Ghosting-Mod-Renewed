@@ -1,0 +1,118 @@
+#pragma once
+//=============================================================================
+// A run starts only while LiveSplit with SourceSplit is attached to the game
+// (owner, 2026-11-27). gh_livesplit_detect.cpp keeps the status fresh on a
+// background thread (gh_livesplit_probe.h does the looking); the game thread
+// only reads it. gh_livesplit_required 0 lifts the rule (the lab, or a runner
+// who knowingly plays without LiveSplit); the run log says which it was.
+//
+// The texts are pure, for tools\livesplit\livesplit_detect_tests.cpp. Their
+// Russian halves are octal escapes: VS2013 reads a source without a BOM in the
+// machine's code page, so only escapes put the same UTF-8 into every build.
+//=============================================================================
+
+enum GhLsdStatus {
+	GH_LSD_UNKNOWN = 0,	// not looked yet
+	GH_LSD_NONE,		// no LiveSplit.exe
+	GH_LSD_RUNNING,		// LiveSplit.exe, but none of its handles reads this game
+	GH_LSD_ATTACHED		// a LiveSplit.exe holds a PROCESS_VM_READ handle to this process
+};
+
+// Game side (gh_livesplit_detect.cpp).
+int GhLsd_Status();
+bool GhLsd_Attached();
+// BeginRun and gh_timer_start: true when a run may start; otherwise says why
+// (console, and a rate-limited center print) and returns false.
+bool GhLsd_StartAllowed();
+// GhostRecord::record: the run's evidence line, "livesplit: attached" or why not.
+void GhLsd_LogRunStart();
+
+// The start hint in the console, once each: the first known status, LiveSplit
+// attaching, LiveSplit letting go. NONE <-> RUNNING says nothing new.
+inline bool GhLsd_ShouldHint(int last, int status) {
+	return status != last && status != GH_LSD_UNKNOWN
+		&& (status == GH_LSD_ATTACHED || last == GH_LSD_UNKNOWN || last == GH_LSD_ATTACHED);
+}
+
+// "Ран не начат."
+inline const char* GhLsd_RefusedText() {
+	return "[LiveSplit] The run did not start. / \320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202.\n";
+}
+
+// The console text of a status: an English line, then a Russian one. The start
+// hint prints it as it is, a refused start after GhLsd_RefusedText.
+inline const char* GhLsd_ConsoleText(int status, bool sourceSplitDll) {
+	switch (status) {
+	case GH_LSD_ATTACHED:
+		// "LiveSplit подключён к игре - раны можно начинать."
+		return "[LiveSplit] LiveSplit is attached to the game - runs can start.\n"
+			"[LiveSplit] LiveSplit \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275 \320\272 \320\270\320\263\321\200\320\265 - \321\200\320\260\320\275\321\213 \320\274\320\276\320\266\320\275\320\276 \320\275\320\260\321\207\320\270\320\275\320\260\321\202\321\214.\n";
+	case GH_LSD_NONE:
+		// "LiveSplit не запущен. Запустите LiveSplit с компонентом SourceSplit (...) - без него ран не начнётся."
+		return "[LiveSplit] LiveSplit is not running. Start LiveSplit with the SourceSplit component (github.com/thisis2838/SourceSplit) - runs will not start without it.\n"
+			"[LiveSplit] LiveSplit \320\275\320\265 \320\267\320\260\320\277\321\203\321\211\320\265\320\275. \320\227\320\260\320\277\321\203\321\201\321\202\320\270\321\202\320\265 LiveSplit \321\201 \320\272\320\276\320\274\320\277\320\276\320\275\320\265\320\275\321\202\320\276\320\274 SourceSplit (github.com/thisis2838/SourceSplit) - \320\261\320\265\320\267 \320\275\320\265\320\263\320\276 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
+	case GH_LSD_RUNNING:
+		if (!sourceSplitDll)
+			// "LiveSplit запущен, но SourceSplit не установлен (рядом с LiveSplit.exe нет Components\LiveSplit.SourceSplit.dll).
+			//  Установите SourceSplit (...) и добавьте его в макет - без него ран не начнётся."
+			return "[LiveSplit] LiveSplit is running, but SourceSplit is not installed (no Components\\LiveSplit.SourceSplit.dll next to LiveSplit.exe). Install SourceSplit (github.com/thisis2838/SourceSplit) and add it to the layout - runs will not start without it.\n"
+				"[LiveSplit] LiveSplit \320\267\320\260\320\277\321\203\321\211\320\265\320\275, \320\275\320\276 SourceSplit \320\275\320\265 \321\203\321\201\321\202\320\260\320\275\320\276\320\262\320\273\320\265\320\275 (\321\200\321\217\320\264\320\276\320\274 \321\201 LiveSplit.exe \320\275\320\265\321\202 Components\\LiveSplit.SourceSplit.dll). \320\243\321\201\321\202\320\260\320\275\320\276\320\262\320\270\321\202\320\265 SourceSplit (github.com/thisis2838/SourceSplit) \320\270 \320\264\320\276\320\261\320\260\320\262\321\214\321\202\320\265 \320\265\320\263\320\276 \320\262 \320\274\320\260\320\272\320\265\321\202 - \320\261\320\265\320\267 \320\275\320\265\320\263\320\276 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
+		// "LiveSplit запущен, но SourceSplit не подключён к игре. Добавьте SourceSplit в макет LiveSplit
+		//  и дождитесь, пока он подключится к игре - без него ран не начнётся."
+		return "[LiveSplit] LiveSplit is running, but SourceSplit is not attached to the game. Add SourceSplit to the LiveSplit layout and wait until it hooks the game - runs will not start without it.\n"
+			"[LiveSplit] LiveSplit \320\267\320\260\320\277\321\203\321\211\320\265\320\275, \320\275\320\276 SourceSplit \320\275\320\265 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275 \320\272 \320\270\320\263\321\200\320\265. \320\224\320\276\320\261\320\260\320\262\321\214\321\202\320\265 SourceSplit \320\262 \320\274\320\260\320\272\320\265\321\202 LiveSplit \320\270 \320\264\320\276\320\266\320\264\320\270\321\202\320\265\321\201\321\214, \320\277\320\276\320\272\320\260 \320\276\320\275 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\320\270\321\202\321\201\321\217 \320\272 \320\270\320\263\321\200\320\265 - \320\261\320\265\320\267 \320\275\320\265\320\263\320\276 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
+	default:
+		// "Проверка LiveSplit ещё идёт - попробуйте через секунду."
+		return "[LiveSplit] Still checking for LiveSplit - try again in a moment.\n"
+			"[LiveSplit] \320\237\321\200\320\276\320\262\320\265\321\200\320\272\320\260 LiveSplit \320\265\321\211\321\221 \320\270\320\264\321\221\321\202 - \320\277\320\276\320\277\321\200\320\276\320\261\321\203\320\271\321\202\320\265 \321\207\320\265\321\200\320\265\320\267 \321\201\320\265\320\272\321\203\320\275\320\264\321\203.\n";
+	}
+}
+
+// The center print of a refused start. One TextMsg carries it (at most 249
+// bytes) and the client uses it as a format string, so it holds no '%'.
+// NULL when attached: nothing to refuse.
+inline const char* GhLsd_ScreenText(int status, bool sourceSplitDll) {
+	switch (status) {
+	case GH_LSD_ATTACHED:
+		return 0;
+	case GH_LSD_NONE:
+		// "Ран не начат: LiveSplit не запущен" / "Запустите LiveSplit с SourceSplit"
+		return "Run not started: LiveSplit is not running\nStart LiveSplit with SourceSplit\n"
+			"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: LiveSplit \320\275\320\265 \320\267\320\260\320\277\321\203\321\211\320\265\320\275\n"
+			"\320\227\320\260\320\277\321\203\321\201\321\202\320\270\321\202\320\265 LiveSplit \321\201 SourceSplit";
+	case GH_LSD_RUNNING:
+		if (!sourceSplitDll)
+			// "Ран не начат: SourceSplit не установлен" / "Установите SourceSplit в LiveSplit"
+			return "Run not started: SourceSplit is not installed\nInstall SourceSplit into LiveSplit\n"
+				"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: SourceSplit \320\275\320\265 \321\203\321\201\321\202\320\260\320\275\320\276\320\262\320\273\320\265\320\275\n"
+				"\320\243\321\201\321\202\320\260\320\275\320\276\320\262\320\270\321\202\320\265 SourceSplit \320\262 LiveSplit";
+		// "Ран не начат: SourceSplit не подключён" / "Добавьте SourceSplit в макет LiveSplit"
+		return "Run not started: SourceSplit is not attached\nAdd SourceSplit to the LiveSplit layout\n"
+			"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: SourceSplit \320\275\320\265 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275\n"
+			"\320\224\320\276\320\261\320\260\320\262\321\214\321\202\320\265 SourceSplit \320\262 \320\274\320\260\320\272\320\265\321\202 LiveSplit";
+	default:
+		// "Ран не начат: проверка LiveSplit ещё идёт" / "Попробуйте через секунду"
+		return "Run not started: still checking for LiveSplit\nTry again in a moment\n"
+			"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: \320\277\321\200\320\276\320\262\320\265\321\200\320\272\320\260 LiveSplit \320\265\321\211\321\221 \320\270\320\264\321\221\321\202\n"
+			"\320\237\320\276\320\277\321\200\320\276\320\261\321\203\320\271\321\202\320\265 \321\207\320\265\321\200\320\265\320\267 \321\201\320\265\320\272\321\203\320\275\320\264\321\203";
+	}
+}
+
+// The run log's word for a status: "livesplit: <this>".
+inline const char* GhLsd_LogName(int status) {
+	switch (status) {
+	case GH_LSD_ATTACHED: return "attached";
+	case GH_LSD_NONE: return "not attached (LiveSplit not running)";
+	case GH_LSD_RUNNING: return "not attached (LiveSplit running)";
+	default: return "not attached (not checked yet)";
+	}
+}
+
+// gh_timer_mirror's one-time hint: attached, but LiveSplit Server does not answer.
+// A format string: the port, twice. "LiveSplit подключён, но LiveSplit Server не отвечает
+// на порту %d. Включите его (правый клик по LiveSplit > Control > Start TCP Server),
+// чтобы игровой таймер показывал время LiveSplit."
+inline const char* GhLsd_ServerHintFormat() {
+	return "[LiveSplit] LiveSplit is attached, but LiveSplit Server does not answer on port %d. Enable it (right-click LiveSplit > Control > Start TCP Server) so the in-game timer shows LiveSplit's time.\n"
+		"[LiveSplit] LiveSplit \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275, \320\275\320\276 LiveSplit Server \320\275\320\265 \320\276\321\202\320\262\320\265\321\207\320\260\320\265\321\202 \320\275\320\260 \320\277\320\276\321\200\321\202\321\203 %d. \320\222\320\272\320\273\321\216\321\207\320\270\321\202\320\265 \320\265\320\263\320\276 (\320\277\321\200\320\260\320\262\321\213\320\271 \320\272\320\273\320\270\320\272 \320\277\320\276 LiveSplit > Control > Start TCP Server), \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\320\273 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
+}

@@ -31,6 +31,7 @@ extern IEngineTool *enginetools;
 #include "baseviewmodel.h"	// the spectator's viewmodel entity
 
 #include "gh_load_profile.h"
+#include "gh_livesplit_detect.h"	// GhLsd_StartAllowed: no run without LiveSplit attached
 #include "tier0/memdbgon.h"
 
 unsigned char GhostEngine::ghostRed = 237;
@@ -1765,6 +1766,10 @@ bool GhostEngine::BeginRun() {
 	CBasePlayer* player = UTIL_GetLocalPlayer();
 	if (!player)
 		return false;
+	// Owner 2026-11-27: no run without LiveSplit (SourceSplit) attached. Before
+	// anything is touched, so a refused start leaves the previous run as it was.
+	if (!GhLsd_StartAllowed())
+		return false;
 
 	GhostRecord::s_endKind = GH_VERIFY_END_STOP;
     if (GhostRecord::myFile) GhostRecord::endRun(BlaTimer::timer()->GetCurrentTime());
@@ -1822,6 +1827,8 @@ static bool GhTimerCmdRefused(const char* pszCmd) {
 
 void startTimer() {
 	if (GhTimerCmdRefused("gh_timer_start"))
+		return;
+	if (!GhLsd_StartAllowed())
 		return;
 	BlaTimer::timer()->Start();
 }

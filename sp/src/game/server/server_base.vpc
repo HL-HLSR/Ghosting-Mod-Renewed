@@ -1016,6 +1016,7 @@ $Project
 		$File	"GhostEngine.cpp"
 		$File	"gh_debug_visuals.cpp"
 		$File	"gh_lsmirror.cpp"
+		$File	"gh_livesplit_detect.cpp"
 		// gh: "No permissions to run 'ep2'": engine.dll's folder/app id table (plain Win32, no cbase.h).
 		$File	"$SRCDIR\game\shared\gh_mod_dir_permissions.cpp"
 		{
@@ -1060,6 +1061,8 @@ $Project
 		// gh: pure policy header of the sound restore fields.
 		$File	"$SRCDIR\game\shared\gh_sound_patch_fields.h"
 		$File	"gh_lsmirror.h"
+		$File	"gh_livesplit_detect.h"
+		$File	"gh_livesplit_probe.h"
 		$File	"gh_synclog.cpp"
 		$File	"gh_synclog.h"
 		$File	"gh_chatbridge.cpp"

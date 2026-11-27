@@ -17,6 +17,7 @@
 #include "tier0/threadtools.h"
 #include "tier0/icommandline.h"
 #include "gh_fast_load_materials.h"		// gh_fast_load_materials: the guards of the one-byte engine patch
+#include "gh_livesplit_detect.h"		// GhLsd_LogRunStart: the run says whether LiveSplit was attached
 #include "sgt_host_bridge.h"
 #include "truehl1/truehl1.h"			// -truehl1: TrueHL1_Active (mode flag integrity, folder warning)
 #include "truehl1/truehl1_movement.h"	// -truehl1: TrueHL1_SetTamperHook (HL1 movevars integrity)
@@ -713,6 +714,8 @@ void GhostRecord::record(const CCommand &args) {
 		{ CGhLoadScope scope("  record: load/reload hooks", 0.0f, __FILE__, __LINE__ ); InstallCheatHooks(); }
 		s_endKind = GH_VERIFY_END_FINISH;
 		{ CGhLoadScope scope("  record: verify module", 0.0f, __FILE__, __LINE__ ); GhVerify()->OnRunStart(); }
+		// Whether LiveSplit was attached (BeginRun's gate), in this run's own log: here, after OnRunStart.
+		GhLsd_LogRunStart();
 
 		// Native demo session last: everything it embeds (DLL hashes, clock)
 		// is known now. A session that cannot start leaves the ghost .run.
@@ -1432,8 +1435,8 @@ void GhostRecord::ServiceDemoRestart() {
     s_GhDemoRestart.Consume();
     // A run that began on d1_trainstation_01 never restarts here (the policy
     // leaves it to logic_start_train -> ArmRun).
-    GhostEngine::BeginRun();
-    if (!myFile) {
+    // A refused start (no LiveSplit attached) records nothing either.
+    if (GhostEngine::BeginRun() && !myFile) {
         pendingStartAnchor = GhostEngine::GetPlayTime(); hasPendingStartAnchor = true;
         CCommand args; args.Tokenize("gh_record"); record(args);
     }

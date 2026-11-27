@@ -11,6 +11,7 @@
 #include "gh_time_format.h"
 #include "gh_synclog.h"
 #include "gh_input_validation.h"	// GhInput::SaneNumber
+#include "gh_livesplit_detect.h"	// GhLsd_Attached: the mirror is on by itself while LiveSplit is attached
 #include "tier0/threadtools.h"
 
 #pragma warning(push)
@@ -35,6 +36,14 @@ static ConVar gh_timer_mirror_port("gh_timer_mirror_port", "16834", FCVAR_ARCHIV
 	"LiveSplit Server TCP port.");
 static ConVar gh_timer_mirror_interval("gh_timer_mirror_interval", "10", FCVAR_ARCHIVE,
 	"LiveSplit poll period in milliseconds.");
+
+// Owner 2026-11-27: the in-game time matches LiveSplit by itself, so while
+// LiveSplit is attached to the game the mirror is on whatever gh_timer_mirror
+// says. GhLsMirror_IsEnabled stays the cvar: it is the explicit request the
+// HUD's "gh_timer_mirror is on, but LiveSplit is not answering" stands for.
+static bool GhLsMirror_On() {
+	return gh_timer_mirror.GetBool() || GhLsd_Attached();
+}
 
 //-----------------------------------------------------------------------------
 // Reply parsing: "HH:MM:SS.fffffff" / "MM:SS.ff" / "SS.ff" (dot or comma
@@ -284,6 +293,12 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 			sock = GhLsConnect(port, 1000);
 			if (sock == INVALID_SOCKET) {
 				dNextAttempt = Plat_FloatTime() + 2.0;
+				// Once per launch: the mirror only shows LiveSplit's time through its server.
+				static bool s_bServerHinted = false;
+				if (!s_bServerHinted && GhLsd_Attached()) {
+					s_bServerHinted = true;
+					Msg(GhLsd_ServerHintFormat(), port, port);
+				}
 				continue;
 			}
 			if (!bAnnounced) {
@@ -491,7 +506,7 @@ bool GhLsMirror_GetDelta(char* pszOut, int nOutSize) {
 	if (!pszOut || nOutSize <= 0)
 		return false;
 	pszOut[0] = 0;
-	if (!gh_timer_mirror.GetBool())
+	if (!GhLsMirror_On())
 		return false;
 
 	AUTO_LOCK(s_Mutex);
@@ -502,14 +517,14 @@ bool GhLsMirror_GetDelta(char* pszOut, int nOutSize) {
 }
 
 bool GhLsMirror_LastSplitWasGold() {
-	if (!gh_timer_mirror.GetBool())
+	if (!GhLsMirror_On())
 		return false;
 	AUTO_LOCK(s_Mutex);
 	return s_bLastSplitGold;
 }
 
 bool GhLsMirror_GetSeconds(float& flOutSeconds) {
-	if (!gh_timer_mirror.GetBool())
+	if (!GhLsMirror_On())
 		return false;
 	AUTO_LOCK(s_Mutex);
 	if (s_flLastSeconds < 0.0f)
@@ -702,11 +717,11 @@ static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOld
 static void GhLsMirror_Refresh_f(void)
 {
 	Msg("gh_timer_mirror: %s, port %d, poll %d ms\n",
-		gh_timer_mirror.GetBool() ? "on" : "OFF",
+		gh_timer_mirror.GetBool() ? "on" : GhLsMirror_On() ? "on (LiveSplit is attached)" : "OFF",
 		gh_timer_mirror_port.GetInt(),
 		gh_timer_mirror_interval.GetInt());
 
-	if (!gh_timer_mirror.GetBool()) {
+	if (!GhLsMirror_On()) {
 		Msg("  Mirroring is off - set gh_timer_mirror 1 first.\n");
 		return;
 	}
@@ -733,12 +748,18 @@ static ConCommand gh_timer_mirror_refresh("gh_timer_mirror_refresh", GhLsMirror_
 	"Reconnect to LiveSplit Server and print the current mirror state.");
 
 // Start the thread when config.cfg enabled the archived cvar before the DLL
-// loaded; never let the thread outlive the DLL.
-class CGhLsMirrorSystem : public CAutoGameSystem {
+// loaded, or once LiveSplit attaches (it then runs on: a detach only stops the
+// display, and the poll of a closed port costs nothing); never let the thread
+// outlive the DLL.
+class CGhLsMirrorSystem : public CAutoGameSystemPerFrame {
 public:
-	CGhLsMirrorSystem() : CAutoGameSystem("GhLsMirrorSystem") {}
+	CGhLsMirrorSystem() : CAutoGameSystemPerFrame("GhLsMirrorSystem") {}
 	virtual void PostInit() {
 		if (gh_timer_mirror.GetBool())
+			GhLsMirrorStart();
+	}
+	virtual void FrameUpdatePreEntityThink() {
+		if (!s_bThreadRun && GhLsd_Attached())
 			GhLsMirrorStart();
 	}
 	virtual void Shutdown() { GhLsMirrorStop(); GhLsMirror_JoinCurrentQuery(); }
