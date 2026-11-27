@@ -52,8 +52,12 @@ inline void GhLsPipe_Close(GhLsPipe& p) {
 }
 
 // No such pipe: false at once. Every instance taken (LiveSplit makes the next one
-// right after a client connects): waits for one up to timeoutMs.
-inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs) {
+// right after a client connects): waits for one up to timeoutMs. The pipe there but
+// refusing this process (ERROR_ACCESS_DENIED: a LiveSplit run as administrator keeps
+// the default DACL, Everyone may only read): false at once, *denied set.
+inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* denied = NULL) {
+	if (denied)
+		*denied = false;
 	GhLsPipe_Close(p);
 	const DWORD start = GhLsPipe_NowMs();
 	for (;;) {
@@ -70,6 +74,8 @@ inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs) {
 			return true;
 		}
 		const DWORD error = GetLastError();
+		if (denied)
+			*denied = error == ERROR_ACCESS_DENIED;
 		const DWORD spent = GhLsPipe_NowMs() - start;
 		if (error != ERROR_PIPE_BUSY || spent >= (DWORD)timeoutMs || !WaitNamedPipeA(name, (DWORD)timeoutMs - spent))
 			return false;

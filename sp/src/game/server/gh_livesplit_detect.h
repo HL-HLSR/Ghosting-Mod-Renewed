@@ -9,7 +9,9 @@
 // The texts are pure, for tools\livesplit\livesplit_detect_tests.cpp. Their
 // Russian halves are octal escapes: VS2013 reads a source without a BOM in the
 // machine's code page, so only escapes put the same UTF-8 into every build.
+// hud_timer.cpp (client) includes it too, for GhLsd_PipeDeniedText.
 //=============================================================================
+#include <string.h>
 
 enum GhLsdStatus {
 	GH_LSD_UNKNOWN = 0,	// not looked yet
@@ -29,12 +31,30 @@ bool GhLsd_StartAllowed();
 // GhostRecord::record: the run's evidence line, "livesplit: attached" or why not.
 void GhLsd_LogRunStart();
 
-// The start hint in the console, once each: the first known status, LiveSplit
-// attaching, LiveSplit letting go. Moves among NONE, RUNNING and UNCHECKED say
-// nothing new (a refused start still says which it is).
-inline bool GhLsd_ShouldHint(int last, int status) {
-	return status != last && status != GH_LSD_UNKNOWN
-		&& (status == GH_LSD_ATTACHED || last == GH_LSD_UNKNOWN || last == GH_LSD_ATTACHED);
+// The start hint's memory, zeroed to begin (GH_LSD_UNKNOWN is 0).
+struct GhLsdHint {
+	int last;	// the latest status from the first hint on; UNKNOWN until it
+	int seen;	// the latest look, and how many in a row gave it
+	int same;
+};
+
+// The start hint in the console: the first status once it holds - ATTACHED at
+// once, any other at the third equal look in a row (~6 s), so LiveSplit and the
+// game starting together print only where it settles - then LiveSplit attaching
+// and letting go, at once. Moves among NONE, RUNNING and UNCHECKED say nothing
+// new (a refused start still says which it is, at once). A failed look (UNKNOWN)
+// changes nothing.
+inline bool GhLsd_ShouldHint(GhLsdHint& h, int status) {
+	if (status == GH_LSD_UNKNOWN)
+		return false;
+	h.same = status == h.seen ? h.same + 1 : 1;
+	h.seen = status;
+	const bool first = h.last == GH_LSD_UNKNOWN;
+	const bool due = first ? status == GH_LSD_ATTACHED || h.same >= 3
+		: status != h.last && (status == GH_LSD_ATTACHED || h.last == GH_LSD_ATTACHED);
+	if (due || !first)
+		h.last = status;
+	return due;
 }
 
 // "Ран не начат."
@@ -124,10 +144,40 @@ inline const char* GhLsd_LogName(int status) {
 
 // The mirror's failed pipe open (every 2 s): true at the third in a row while attached, the one time the
 // hint below is due. Not sooner: a closing LiveSplit drops its pipe before the detector (every 2 s) sees
-// the process go, and that is no old LiveSplit. misses: the caller's counter, reset on a good open.
-inline bool GhLsd_PipeMissed(int& misses, bool attached) {
-	misses = attached ? misses + 1 : 0;
+// the process go, and that is no old LiveSplit. Nor is a pipe that refuses the game (denied:
+// GhLsPipe_Open's ERROR_ACCESS_DENIED), never counted. misses: the caller's counter, reset on a good open.
+inline bool GhLsd_PipeMissed(int& misses, bool attached, bool denied = false) {
+	misses = attached && !denied ? misses + 1 : 0;
 	return misses == 3;
+}
+
+// The mirror's one-time hint and the HUD's warning (timer source 3) when LiveSplit's pipe refuses the game:
+// a LiveSplit run as administrator lets everyone else only read it. Never the update hint for that.
+// "LiveSplit запущен от имени администратора, а игра нет - запускайте их одинаково, чтобы игровой таймер
+// мог показывать время LiveSplit."
+inline const char* GhLsd_PipeDeniedText() {
+	return "[LiveSplit] LiveSplit runs as administrator and the game does not - run both the same way so the in-game timer can show LiveSplit's time.\n"
+		"[LiveSplit] LiveSplit \320\267\320\260\320\277\321\203\321\211\320\265\320\275 \320\276\321\202 \320\270\320\274\320\265\320\275\320\270 \320\260\320\264\320\274\320\270\320\275\320\270\321\201\321\202\321\200\320\260\321\202\320\276\321\200\320\260, \320\260 \320\270\320\263\321\200\320\260 \320\275\320\265\321\202 - \320\267\320\260\320\277\321\203\321\201\320\272\320\260\320\271\321\202\320\265 \320\270\321\205 \320\276\320\264\320\270\320\275\320\260\320\272\320\276\320\262\320\276, \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\274\320\276\320\263 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\321\202\321\214 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
+}
+
+// gh_timer_mirror's hint, once a run: LiveSplit is attached and answers, our run has run 5 s (its own
+// clock), yet LiveSplit's timer stands - SourceSplit's autostart off, or a start it did not see. The
+// mirror asks getcurrenttimerphase only while GhLsd_IdleAsk holds. hintedRun: the run last hinted (runs
+// count from 1, so 0 is none).
+inline bool GhLsd_IdleAsk(unsigned hintedRun, unsigned run, bool running, double seconds) {
+	return running && seconds >= 5.0 && run != hintedRun;
+}
+
+// LiveSplit's timer stands: a time of 0, or phase NotRunning (lsSeconds < 0: no time read).
+inline bool GhLsd_LiveSplitIdle(float lsSeconds, const char* phase) {
+	return lsSeconds == 0.0f || !strcmp(phase, "NotRunning");
+}
+
+// "LiveSplit подключён, но его таймер не запущен - запустите его (или включите автостарт в SourceSplit),
+// а до тех пор игровой таймер показывает часы самой игры."
+inline const char* GhLsd_TimerIdleText() {
+	return "[LiveSplit] LiveSplit is attached, but its timer is not running - start it (or turn on SourceSplit's autostart); the in-game timer shows the game's own clock meanwhile.\n"
+		"[LiveSplit] LiveSplit \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275, \320\275\320\276 \320\265\320\263\320\276 \321\202\320\260\320\271\320\274\320\265\321\200 \320\275\320\265 \320\267\320\260\320\277\321\203\321\211\320\265\320\275 - \320\267\320\260\320\277\321\203\321\201\321\202\320\270\321\202\320\265 \320\265\320\263\320\276 (\320\270\320\273\320\270 \320\262\320\272\320\273\321\216\321\207\320\270\321\202\320\265 \320\260\320\262\321\202\320\276\321\201\321\202\320\260\321\200\321\202 \320\262 SourceSplit), \320\260 \320\264\320\276 \321\202\320\265\321\205 \320\277\320\276\321\200 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\320\265\321\202 \321\207\320\260\321\201\321\213 \321\201\320\260\320\274\320\276\320\271 \320\270\320\263\321\200\321\213.\n";
 }
 
 // gh_timer_mirror's one-time hint: attached, but LiveSplit's pipe cannot be opened (a LiveSplit from

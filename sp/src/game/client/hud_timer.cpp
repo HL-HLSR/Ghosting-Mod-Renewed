@@ -8,6 +8,7 @@
 #include "gh_demo_client_api.h"
 #include "gh_demo_hud_clock.h"
 #include "gh_time_format.h"
+#include "../server/gh_livesplit_detect.h"	// GhLsd_PipeDeniedText, the server's own words for source 3
 
 using namespace vgui;
 
@@ -239,7 +240,8 @@ private:
 	// соврать: пропал LiveSplit — сервер шлёт 0, подпись исчезает сама.
 	bool m_bMirroringLiveSplit;
 	// Raw source byte from the server: 0 = own clock, 1 = LiveSplit,
-	// 2 = mirror enabled but LiveSplit silent. Kept alongside the bool so the
+	// 2 = mirror enabled but LiveSplit silent, 3 = the same because LiveSplit's
+	// pipe refuses the game (LiveSplit as administrator). Kept alongside the bool so the
 	// caption can tell "mirroring" apart from "mirroring, nothing arriving".
 	int m_nTimeSource;
 	char m_szSplitDelta[24];	// verbatim from LiveSplit; empty = draw nothing
@@ -481,7 +483,8 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 	// тогда ReadByte() упрётся в конец сообщения — проверка IsOverflowed()
 	// оставляет прежнее поведение вместо мусора на экране.
 	// 0 = own clock / mirror off, 1 = value came from LiveSplit,
-	// 2 = mirror on but LiveSplit silent (still our clock).
+	// 2 = mirror on but LiveSplit silent (still our clock), 3 = silent because
+	// its pipe refuses the game (LiveSplit as administrator).
 	int nSource = msg.ReadByte();
 	const int nPrevSource = m_nTimeSource;
 	m_nTimeSource = msg.IsOverflowed() ? 0 : nSource;
@@ -516,6 +519,9 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 		Warning("gh_timer_mirror is on, but LiveSplit is not answering - showing the local clock.\n"
 				"Start LiveSplit: a current version answers on its pipe \\\\.\\pipe\\LiveSplit by itself, an older one has no pipe - update it.\n");
 	}
+	// Never the update advice for a pipe that refuses the game: run both the same way.
+	if (m_nTimeSource == 3 && nPrevSource != 3)
+		Warning("%s", GhLsd_PipeDeniedText());
 }
 
 void CHudTimer::Paint(void)

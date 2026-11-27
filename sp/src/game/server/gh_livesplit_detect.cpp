@@ -3,8 +3,8 @@
 // See gh_livesplit_detect.h; the looking itself is gh_livesplit_probe.h.
 //
 // One background thread looks every 2 s and stores the status; the game thread
-// only reads it. The thread prints the start hint itself (the status first
-// known, LiveSplit letting go, LiveSplit attaching), so it is in the console
+// only reads it. The thread prints the start hint itself (the first status once
+// it holds, LiveSplit letting go, LiveSplit attaching), so it is in the console
 // already at the main menu. It never touches engine interfaces.
 //=============================================================================
 #include "cbase.h"
@@ -34,7 +34,8 @@ static ThreadHandle_t s_Thread = NULL;
 static unsigned GhLsdWorker(void*) {
 	GhLsdProbe probe;
 	memset(&probe, 0, sizeof(probe));
-	int last = GH_LSD_UNKNOWN;
+	GhLsdHint hint;
+	memset(&hint, 0, sizeof(hint));
 	bool saidClass = false;
 	while (s_nRun) {
 		const int status = GhLsdProbe_Run(probe);
@@ -44,14 +45,12 @@ static unsigned GhLsdWorker(void*) {
 			saidClass = true;
 			DevMsg("[LiveSplit] handle table read with class 0x%lX (0 = could not be read)\n", probe.infoClass);
 		}
-		if (GhLsd_ShouldHint(last, status)) {
+		if (GhLsd_ShouldHint(hint, status)) {
 			if (status == GH_LSD_ATTACHED)
 				Msg("%s", GhLsd_ConsoleText(status, probe.sourceSplitDll));
 			else
 				Warning("%s", GhLsd_ConsoleText(status, probe.sourceSplitDll));
 		}
-		if (status != GH_LSD_UNKNOWN)
-			last = status;
 		for (int i = 0; i < 40 && s_nRun; ++i)
 			ThreadSleep(50);
 	}

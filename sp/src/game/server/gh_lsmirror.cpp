@@ -161,6 +161,9 @@ static bool s_bAdvancing = false;
 static CInterlockedInt s_bThreadRun;
 static CInterlockedInt s_nThreadAlive;
 static ThreadHandle_t s_LsMirrorThread = NULL;
+static CInterlockedInt s_nPipeDenied;	// the last open: the pipe refused the game (LiveSplit as administrator)
+
+static bool GhLsBlock_ReadRun(unsigned& runId, bool& running, double& seconds);	// by the block, below
 
 // LiveSplit opens this pipe by itself at start; nothing to set up.
 static const char kGhLsPipeName[] = "\\\\.\\pipe\\LiveSplit";
@@ -221,16 +224,25 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 	while (s_bThreadRun) {
 		if (!GhLsPipe_IsOpen(pipe)) {
 			if (Plat_FloatTime() < dNextAttempt) { ThreadSleep(50); continue; }
-			if (!GhLsPipe_Open(pipe, kGhLsPipeName, 1000)) {
+			bool bDenied = false;
+			if (!GhLsPipe_Open(pipe, kGhLsPipeName, 1000, &bDenied)) {
 				dNextAttempt = Plat_FloatTime() + 2.0;
+				s_nPipeDenied = bDenied ? 1 : 0;
 				// Once per launch: attached, yet no pipe - a LiveSplit from before it had one.
 				static bool s_bPipeHinted = false;
-				if (GhLsd_PipeMissed(nPipeMisses, GhLsd_Attached()) && !s_bPipeHinted) {
+				if (GhLsd_PipeMissed(nPipeMisses, GhLsd_Attached(), bDenied) && !s_bPipeHinted) {
 					s_bPipeHinted = true;
 					Msg("%s", GhLsd_PipeHintText());
 				}
+				// Once per launch: the pipe is there but refuses the game - LiveSplit as administrator.
+				static bool s_bDeniedHinted = false;
+				if (bDenied && !s_bDeniedHinted) {
+					s_bDeniedHinted = true;
+					Msg("%s", GhLsd_PipeDeniedText());
+				}
 				continue;
 			}
+			s_nPipeDenied = 0;
 			nPipeMisses = 0;
 			if (!bAnnounced) {
 				Msg("gh_timer_mirror: connected to LiveSplit - gh_timer now shows LiveSplit time.\n");
@@ -341,6 +353,23 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					s_bHaveGoldBase = bHaveGold;
 				}
 
+				// Once a run: attached and answering, our run past 5 s, yet LiveSplit's timer stands (the HUD
+				// then shows our clock without a word). The phase is asked only while that is in question.
+				static unsigned s_nIdleHintedRun = 0;
+				unsigned nRun = 0;
+				bool bRunning = false;
+				double dRunSeconds = 0.0;
+				if (!bResync && GhLsd_Attached() && GhLsBlock_ReadRun(nRun, bRunning, dRunSeconds)
+					&& GhLsd_IdleAsk(s_nIdleHintedRun, nRun, bRunning, dRunSeconds)) {
+					char phase[32] = "";
+					if (flSeconds != 0.0f && GhLsPipe_Query(pipe, "getcurrenttimerphase\r\n", phase, sizeof(phase), 500) == GH_LSQ_DEAD) {
+						bResync = true;
+					} else if (GhLsd_LiveSplitIdle(flSeconds, phase)) {
+						s_nIdleHintedRun = nRun;
+						Msg("%s", GhLsd_TimerIdleText());
+					}
+				}
+
 				// A LiveSplit that never answers one of these would otherwise cost
 				// a reconnect every half second, so after three failed rounds in a
 				// row the delta and gold are only retried every 30 s. The clock is
@@ -427,6 +456,10 @@ static void GhLsMirrorStop() {
 //-----------------------------------------------------------------------------
 bool GhLsMirror_IsEnabled() {
 	return gh_timer_mirror.GetBool();
+}
+
+bool GhLsMirror_PipeDenied() {
+	return s_nPipeDenied != 0;
 }
 
 bool GhLsMirror_GetDelta(char* pszOut, int nOutSize) {
@@ -655,8 +688,11 @@ static void GhLsMirror_Refresh_f(void)
 	GhLsMirrorStop();
 	GhLsMirrorStart();
 
-	Msg("  If it stays silent, start LiveSplit - a current version answers on that pipe by itself;\n"
-		"  an older one has no pipe: update it.\n");
+	if (GhLsMirror_PipeDenied())
+		Msg("%s", GhLsd_PipeDeniedText());
+	else
+		Msg("  If it stays silent, start LiveSplit - a current version answers on that pipe by itself;\n"
+			"  an older one has no pipe: update it.\n");
 }
 static ConCommand gh_timer_mirror_refresh("gh_timer_mirror_refresh", GhLsMirror_Refresh_f,
 	"Reconnect to LiveSplit and print the current mirror state.");
@@ -683,6 +719,7 @@ static CGhLsMirrorSystem s_GhLsMirrorSystem;
 #else // !WIN32
 
 bool GhLsMirror_IsEnabled() { return false; }
+bool GhLsMirror_PipeDenied() { return false; }
 bool GhLsMirror_GetDelta(char*, int) { return false; }
 bool GhLsMirror_LastSplitWasGold() { return false; }
 bool GhLsMirror_GetSeconds(float& flOutSeconds) { return false; }
@@ -710,6 +747,17 @@ static int s_nLsVisited = 0;
 
 static void GhLsWriteBegin() { GhostingLiveSplit.seq = GhostingLiveSplit.seq + 1; }	// odd: writing
 static void GhLsWriteEnd() { GhostingLiveSplit.seq = GhostingLiveSplit.seq + 1; }	// even: stable
+
+// The run as the block holds it, for the mirror worker: a seqlock read, false while the main thread writes.
+static bool GhLsBlock_ReadRun(unsigned& runId, bool& running, double& seconds) {
+	const uint32_t seq = GhostingLiveSplit.seq;
+	if (seq & 1)
+		return false;
+	runId = GhostingLiveSplit.runId;
+	running = GhostingLiveSplit.state == GH_LS_RUNNING;
+	seconds = GhostingLiveSplit.timeSeconds;
+	return GhostingLiveSplit.seq == seq;
+}
 
 static void GhLsSetMap(const char* map) {
 	int i = 0;

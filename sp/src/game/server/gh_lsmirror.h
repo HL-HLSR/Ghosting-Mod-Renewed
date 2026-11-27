@@ -47,6 +47,10 @@ void GhLsMirror_JoinCurrentQuery();
 // caption in both cases.
 bool GhLsMirror_IsEnabled();
 
+// The mirror's last pipe open was refused (ERROR_ACCESS_DENIED): LiveSplit runs as administrator and the game
+// does not. The HUD's warning then says so instead of "update LiveSplit".
+bool GhLsMirror_PipeDenied();
+
 // Latest split delta from LiveSplit, verbatim ("-13.6", "+2.41"). False when
 // mirroring is off, nothing has arrived, or there is no comparison to measure
 // against - in every one of those cases the HUD should draw nothing rather than
