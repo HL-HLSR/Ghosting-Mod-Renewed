@@ -122,6 +122,14 @@ inline const char* GhLsd_LogName(int status) {
 	}
 }
 
+// The mirror's failed pipe open (every 2 s): true at the third in a row while attached, the one time the
+// hint below is due. Not sooner: a closing LiveSplit drops its pipe before the detector (every 2 s) sees
+// the process go, and that is no old LiveSplit. misses: the caller's counter, reset on a good open.
+inline bool GhLsd_PipeMissed(int& misses, bool attached) {
+	misses = attached ? misses + 1 : 0;
+	return misses == 3;
+}
+
 // gh_timer_mirror's one-time hint: attached, but LiveSplit's pipe cannot be opened (a LiveSplit from
 // before it opened one by itself). "LiveSplit подключён, но его канал \\.\pipe\LiveSplit не отвечает -
 // обновите LiveSplit до текущей версии, чтобы игровой таймер показывал время LiveSplit."

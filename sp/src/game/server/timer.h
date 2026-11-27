@@ -331,7 +331,11 @@ public:
 		// The caption still cannot claim a source the number did not come from.
 		// BlaTimer_Time is registered with size -1, so the extra byte needs no
 		// registration change.
-		WRITE_BYTE(GhLsMirror_IsEnabled() ? 2 : 0);
+		//
+		// 2 only while the mirror really has no reading: the finish sends its own final ticks here while
+		// LiveSplit answers fine, and a bare "enabled" made every finish say LiveSplit was not answering.
+		float flLiveSplit;
+		WRITE_BYTE(GhLsMirror_IsEnabled() && !GhLsMirror_GetSeconds(flLiveSplit) ? 2 : 0);
 		MessageEnd();
 	}
 

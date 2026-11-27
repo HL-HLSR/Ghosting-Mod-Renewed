@@ -216,6 +216,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 	double dNextDelta = 0.0;
 	bool bAnnounced = false;
 	int nDeltaFails = 0;	// consecutive delta/gold rounds that ended in a resync
+	int nPipeMisses = 0;	// failed opens in a row while attached (GhLsd_PipeMissed)
 
 	while (s_bThreadRun) {
 		if (!GhLsPipe_IsOpen(pipe)) {
@@ -224,12 +225,13 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				dNextAttempt = Plat_FloatTime() + 2.0;
 				// Once per launch: attached, yet no pipe - a LiveSplit from before it had one.
 				static bool s_bPipeHinted = false;
-				if (!s_bPipeHinted && GhLsd_Attached()) {
+				if (GhLsd_PipeMissed(nPipeMisses, GhLsd_Attached()) && !s_bPipeHinted) {
 					s_bPipeHinted = true;
 					Msg("%s", GhLsd_PipeHintText());
 				}
 				continue;
 			}
+			nPipeMisses = 0;
 			if (!bAnnounced) {
 				Msg("gh_timer_mirror: connected to LiveSplit - gh_timer now shows LiveSplit time.\n");
 				bAnnounced = true;
