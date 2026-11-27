@@ -15,7 +15,9 @@ enum GhLsdStatus {
 	GH_LSD_UNKNOWN = 0,	// not looked yet
 	GH_LSD_NONE,		// no LiveSplit.exe
 	GH_LSD_RUNNING,		// LiveSplit.exe, but none of its handles reads this game
-	GH_LSD_ATTACHED		// a LiveSplit.exe holds a PROCESS_VM_READ handle to this process
+	GH_LSD_ATTACHED,	// a LiveSplit.exe holds a PROCESS_VM_READ handle to this process
+	GH_LSD_UNCHECKED	// LiveSplit.exe, but whether it reads this game could not be told (an
+						// elevated LiveSplit where Windows hides kernel addresses, the table unread)
 };
 
 // Game side (gh_livesplit_detect.cpp).
@@ -28,7 +30,8 @@ bool GhLsd_StartAllowed();
 void GhLsd_LogRunStart();
 
 // The start hint in the console, once each: the first known status, LiveSplit
-// attaching, LiveSplit letting go. NONE <-> RUNNING says nothing new.
+// attaching, LiveSplit letting go. Moves among NONE, RUNNING and UNCHECKED say
+// nothing new (a refused start still says which it is).
 inline bool GhLsd_ShouldHint(int last, int status) {
 	return status != last && status != GH_LSD_UNKNOWN
 		&& (status == GH_LSD_ATTACHED || last == GH_LSD_UNKNOWN || last == GH_LSD_ATTACHED);
@@ -61,6 +64,11 @@ inline const char* GhLsd_ConsoleText(int status, bool sourceSplitDll) {
 		//  и дождитесь, пока он подключится к игре - без него ран не начнётся."
 		return "[LiveSplit] LiveSplit is running, but SourceSplit is not attached to the game. Add SourceSplit to the LiveSplit layout and wait until it hooks the game - runs will not start without it.\n"
 			"[LiveSplit] LiveSplit \320\267\320\260\320\277\321\203\321\211\320\265\320\275, \320\275\320\276 SourceSplit \320\275\320\265 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275 \320\272 \320\270\320\263\321\200\320\265. \320\224\320\276\320\261\320\260\320\262\321\214\321\202\320\265 SourceSplit \320\262 \320\274\320\260\320\272\320\265\321\202 LiveSplit \320\270 \320\264\320\276\320\266\320\264\320\270\321\202\320\265\321\201\321\214, \320\277\320\276\320\272\320\260 \320\276\320\275 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\320\270\321\202\321\201\321\217 \320\272 \320\270\320\263\321\200\320\265 - \320\261\320\265\320\267 \320\275\320\265\320\263\320\276 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
+	case GH_LSD_UNCHECKED:
+		// "Не удалось проверить LiveSplit: возможно, он запущен от имени администратора. Запускайте LiveSplit
+		//  и игру одинаково (оба обычно или оба от имени администратора) - без проверки ран не начнётся."
+		return "[LiveSplit] Could not check LiveSplit: it may run as administrator. Run LiveSplit and the game the same way (both normal or both as administrator) - runs will not start until it can be checked.\n"
+			"[LiveSplit] \320\235\320\265 \321\203\320\264\320\260\320\273\320\276\321\201\321\214 \320\277\321\200\320\276\320\262\320\265\321\200\320\270\321\202\321\214 LiveSplit: \320\262\320\276\320\267\320\274\320\276\320\266\320\275\320\276, \320\276\320\275 \320\267\320\260\320\277\321\203\321\211\320\265\320\275 \320\276\321\202 \320\270\320\274\320\265\320\275\320\270 \320\260\320\264\320\274\320\270\320\275\320\270\321\201\321\202\321\200\320\260\321\202\320\276\321\200\320\260. \320\227\320\260\320\277\321\203\321\201\320\272\320\260\320\271\321\202\320\265 LiveSplit \320\270 \320\270\320\263\321\200\321\203 \320\276\320\264\320\270\320\275\320\260\320\272\320\276\320\262\320\276 (\320\276\320\261\320\260 \320\276\320\261\321\213\321\207\320\275\320\276 \320\270\320\273\320\270 \320\276\320\261\320\260 \320\276\321\202 \320\270\320\274\320\265\320\275\320\270 \320\260\320\264\320\274\320\270\320\275\320\270\321\201\321\202\321\200\320\260\321\202\320\276\321\200\320\260) - \320\261\320\265\320\267 \320\277\321\200\320\276\320\262\320\265\321\200\320\272\320\270 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
 	default:
 		// "Проверка LiveSplit ещё идёт - попробуйте через секунду."
 		return "[LiveSplit] Still checking for LiveSplit - try again in a moment.\n"
@@ -90,6 +98,11 @@ inline const char* GhLsd_ScreenText(int status, bool sourceSplitDll) {
 		return "Run not started: SourceSplit is not attached\nAdd SourceSplit to the LiveSplit layout\n"
 			"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: SourceSplit \320\275\320\265 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275\n"
 			"\320\224\320\276\320\261\320\260\320\262\321\214\321\202\320\265 SourceSplit \320\262 \320\274\320\260\320\272\320\265\321\202 LiveSplit";
+	case GH_LSD_UNCHECKED:
+		// "Ран не начат: не удалось проверить LiveSplit" / "Запускайте LiveSplit и игру одинаково"
+		return "Run not started: could not check LiveSplit\nRun LiveSplit and the game the same way\n"
+			"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: \320\275\320\265 \321\203\320\264\320\260\320\273\320\276\321\201\321\214 \320\277\321\200\320\276\320\262\320\265\321\200\320\270\321\202\321\214 LiveSplit\n"
+			"\320\227\320\260\320\277\321\203\321\201\320\272\320\260\320\271\321\202\320\265 LiveSplit \320\270 \320\270\320\263\321\200\321\203 \320\276\320\264\320\270\320\275\320\260\320\272\320\276\320\262\320\276";
 	default:
 		// "Ран не начат: проверка LiveSplit ещё идёт" / "Попробуйте через секунду"
 		return "Run not started: still checking for LiveSplit\nTry again in a moment\n"
@@ -104,15 +117,15 @@ inline const char* GhLsd_LogName(int status) {
 	case GH_LSD_ATTACHED: return "attached";
 	case GH_LSD_NONE: return "not attached (LiveSplit not running)";
 	case GH_LSD_RUNNING: return "not attached (LiveSplit running)";
+	case GH_LSD_UNCHECKED: return "not attached (could not check)";
 	default: return "not attached (not checked yet)";
 	}
 }
 
-// gh_timer_mirror's one-time hint: attached, but LiveSplit Server does not answer.
-// A format string: the port, twice. "LiveSplit подключён, но LiveSplit Server не отвечает
-// на порту %d. Включите его (правый клик по LiveSplit > Control > Start TCP Server),
-// чтобы игровой таймер показывал время LiveSplit."
-inline const char* GhLsd_ServerHintFormat() {
-	return "[LiveSplit] LiveSplit is attached, but LiveSplit Server does not answer on port %d. Enable it (right-click LiveSplit > Control > Start TCP Server) so the in-game timer shows LiveSplit's time.\n"
-		"[LiveSplit] LiveSplit \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275, \320\275\320\276 LiveSplit Server \320\275\320\265 \320\276\321\202\320\262\320\265\321\207\320\260\320\265\321\202 \320\275\320\260 \320\277\320\276\321\200\321\202\321\203 %d. \320\222\320\272\320\273\321\216\321\207\320\270\321\202\320\265 \320\265\320\263\320\276 (\320\277\321\200\320\260\320\262\321\213\320\271 \320\272\320\273\320\270\320\272 \320\277\320\276 LiveSplit > Control > Start TCP Server), \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\320\273 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
+// gh_timer_mirror's one-time hint: attached, but LiveSplit's pipe cannot be opened (a LiveSplit from
+// before it opened one by itself). "LiveSplit подключён, но его канал \\.\pipe\LiveSplit не отвечает -
+// обновите LiveSplit до текущей версии, чтобы игровой таймер показывал время LiveSplit."
+inline const char* GhLsd_PipeHintText() {
+	return "[LiveSplit] LiveSplit is attached, but its pipe \\\\.\\pipe\\LiveSplit does not answer - update LiveSplit to the current version so the in-game timer shows LiveSplit's time.\n"
+		"[LiveSplit] LiveSplit \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275, \320\275\320\276 \320\265\320\263\320\276 \320\272\320\260\320\275\320\260\320\273 \\\\.\\pipe\\LiveSplit \320\275\320\265 \320\276\321\202\320\262\320\265\321\207\320\260\320\265\321\202 - \320\276\320\261\320\275\320\276\320\262\320\270\321\202\320\265 LiveSplit \320\264\320\276 \321\202\320\265\320\272\321\203\321\211\320\265\320\271 \320\262\320\265\321\200\321\201\320\270\320\270, \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\320\273 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
 }

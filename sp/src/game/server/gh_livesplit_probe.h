@@ -21,8 +21,8 @@
 #define GH_LSD_TABLE_CAP ((size_t)64 << 20)	// the system handle table rarely passes 10 MB
 
 struct GhLsdProbe {
-	void* buf;				// the system handle table, kept between looks
-	size_t size;
+	void* buf;				// the system handle table, only during a look (hours in a 32-bit game)
+	size_t size;			// its size; kept between looks as the next one's first try
 	ULONG infoClass;		// what the last look read it with: 0x40, 0x10, 0 = neither worked
 	bool sourceSplitDll;	// <LiveSplit folder>\Components\LiveSplit.SourceSplit.dll exists
 };
@@ -93,6 +93,7 @@ inline bool GhLsdProbe_HasSourceSplit(DWORD pid) {
 }
 
 // One table layout. -1: this process's own handle is not in it, so the table is not what it seems.
+// UNCHECKED: a LiveSplit handle that might be ours could be neither duplicated nor matched by address.
 template <typename Entry>
 inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, const DWORD* livesplit, int n) {
 	const DWORD self = GetCurrentProcessId();
@@ -107,6 +108,7 @@ inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, c
 	HANDLE owner[GH_LSD_MAX_LIVESPLITS] = {};
 	bool tried[GH_LSD_MAX_LIVESPLITS] = {};
 	int status = GH_LSD_RUNNING;
+	bool undecided = false;
 	for (i = 0; i < count && status != GH_LSD_ATTACHED; ++i) {
 		if ((UCHAR)e[i].type != processType || !(e[i].access & PROCESS_VM_READ))
 			continue;
@@ -123,6 +125,7 @@ inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, c
 			// LiveSplit runs elevated: no duplicate. The object addresses still tell, where Windows shows them.
 			if (selfObject && e[i].object == selfObject)
 				status = GH_LSD_ATTACHED;
+			undecided = undecided || !selfObject;
 			continue;
 		}
 		HANDLE dup = NULL;
@@ -135,11 +138,12 @@ inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, c
 	for (int k = 0; k < n; ++k)
 		if (owner[k])
 			CloseHandle(owner[k]);
-	return status;
+	return status != GH_LSD_ATTACHED && undecided ? GH_LSD_UNCHECKED : status;
 }
 
-// One look: GH_LSD_NONE, RUNNING or ATTACHED (UNKNOWN only when the process list fails).
-// Never leaves a handle open. fromClass 1 skips class 0x40 (the test of the fallback).
+// One look: GH_LSD_NONE, RUNNING, ATTACHED or UNCHECKED (UNKNOWN only when the process list fails).
+// Never leaves a handle open or the table allocated. fromClass 1 skips class 0x40 (the test of the
+// fallback), 2 both (the test of a table that cannot be read).
 inline int GhLsdProbe_Run(GhLsdProbe& p, int fromClass = 0) {
 	p.infoClass = 0;
 	p.sourceSplitDll = false;
@@ -163,8 +167,8 @@ inline int GhLsdProbe_Run(GhLsdProbe& p, int fromClass = 0) {
 	// A handle of our own to ourselves, to find in the table.
 	HANDLE selfHandle = OpenProcess(SYNCHRONIZE, FALSE, GetCurrentProcessId());
 	if (!selfHandle)
-		return GH_LSD_RUNNING;
-	int status = GH_LSD_RUNNING;
+		return GH_LSD_UNCHECKED;
+	int status = GH_LSD_UNCHECKED;	// stays so when no table could be read or none held our own entry
 	static const ULONG kClasses[2] = { 0x40, 0x10 };	// SystemExtendedHandleInformation, SystemHandleInformation
 	for (int c = fromClass; c < 2 && !p.infoClass; ++c) {
 		if (!GhLsdProbe_Query(p, kClasses[c]))
@@ -187,5 +191,8 @@ inline int GhLsdProbe_Run(GhLsdProbe& p, int fromClass = 0) {
 		}
 	}
 	CloseHandle(selfHandle);
+	const size_t size = p.size;
+	GhLsdProbe_Free(p);
+	p.size = size;
 	return status;
 }

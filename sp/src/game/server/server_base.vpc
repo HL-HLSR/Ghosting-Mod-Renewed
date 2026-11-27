@@ -1063,6 +1063,7 @@ $Project
 		$File	"gh_lsmirror.h"
 		$File	"gh_livesplit_detect.h"
 		$File	"gh_livesplit_probe.h"
+		$File	"gh_livesplit_pipe.h"
 		$File	"gh_synclog.cpp"
 		$File	"gh_synclog.h"
 		$File	"gh_chatbridge.cpp"

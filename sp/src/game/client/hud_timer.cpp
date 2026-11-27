@@ -51,7 +51,7 @@ static ConVar gh_timer_mirror_splits_bold("gh_timer_mirror_splits_bold", "1", (F
 	"Draw the split delta in bold.");
 
 //-----------------------------------------------------------------------------
-// LiveSplit Server answers getdelta with a raw .NET TimeSpan - "00:00:06.1000000"
+// LiveSplit answers getdelta with a raw .NET TimeSpan - "00:00:06.1000000"
 // or "-00:00:13.6000000" - not the short "+6.1" its own window shows. Printing
 // that verbatim gave a wall of zeroes, and the sign was unusable too: the server
 // omits '+' entirely, so "behind" arrives completely unsigned.
@@ -514,8 +514,7 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 	if (m_nTimeSource == 2 && nPrevSource != 2)
 	{
 		Warning("gh_timer_mirror is on, but LiveSplit is not answering - showing the local clock.\n"
-				"Add the LiveSplit Server component (Layout > + > Control > LiveSplit Server),\n"
-				"right-click it and choose Control > Start Server. Port must match gh_timer_mirror_port.\n");
+				"Start LiveSplit: a current version answers on its pipe \\\\.\\pipe\\LiveSplit by itself, an older one has no pipe - update it.\n");
 	}
 }
 

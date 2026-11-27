@@ -4,8 +4,8 @@
 //
 // The community's official run time comes from LiveSplit/SourceSplit. Instead
 // of trying to replicate SourceSplit's (sampled, nondeterministic) accounting
-// in code, the mod simply polls the LiveSplit Server component
-// (localhost:16834, "getcurrenttime") in a background thread and shows THAT
+// in code, the mod simply polls LiveSplit's own command pipe
+// (\\.\pipe\LiveSplit, "getcurrenttime") in a background thread and shows THAT
 // number on the HUD - one source, zero divergence by construction. The
 // internal run clock (GhostEngine::flPlayTime - ghosts, recording) is not
 // touched in any way; this is display-only.
@@ -23,7 +23,7 @@
 // not connected, the sample is stale, or the reply was unparsable.
 bool GhLsMirror_GetSeconds(float& flOutSeconds);
 
-// Synchronous one-shot "getcurrenttime" on its own socket (~150ms budget),
+// Synchronous one-shot "getfinaltime" (else "getcurrenttime") on its own pipe connection (150 ms per step),
 // independent of the gh_timer_mirror cvar - used at run end for the metadata.
 // szOutText receives the raw LiveSplit reply (exact, sub-ms precision).
 bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds);
@@ -55,7 +55,7 @@ bool GhLsMirror_GetDelta(char* pszOut, int nOutSize);
 
 // Did the segment that just ended beat the best you have ever run it?
 //
-// LiveSplit Server cannot be asked this - it has no best-segment command at
+// LiveSplit's server cannot be asked this - it has no best-segment command at
 // all. It is derived from the delta against the "Best Segments" comparison,
 // whose step across a split IS (your segment - your best segment). See the
 // derivation where the query is made.

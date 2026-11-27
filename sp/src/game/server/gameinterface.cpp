@@ -1423,26 +1423,6 @@ ConVar  trace_report( "trace_report", "0" );
 // its network/interp delay) so the true server timer can be read.
 ConVar  gh_timer_debug( "gh_timer_debug", "0", FCVAR_CHEAT, "Print the live server-side BlaTimer value on screen (no client delay)." );
 #endif
-// SourceSplit adds a fixed "save/load penalty" (SLPenalty, locked to 1 tick for
-// HL2) to its time on every session start - every session after the run's
-// autostart gets +1 tick with nothing to absorb it. In single player that is
-// every loaded save AND every changelevel: a level transition restores from
-// the transition save, so ClientActive sees bLoadGame for it too. The mod has
-// no such penalty of its own, so many sessions let SourceSplit pull ahead.
-// Replicate it per session to keep the two in lockstep. 0 = off (use the
-// mod's penalty-free time instead).
-// A change while a run is recorded is part of that run (it moves the final
-// time), and gh_* commands never reach the native demo (FCVAR_DONTRECORD).
-static void GhOnSlPenaltyChanged( IConVar *var, const char *pOldValue, float flOldValue )
-{
-	const char *cur = ((ConVar *)var)->GetString();
-	if ( pOldValue && !Q_strcmp( cur, pOldValue ) )
-		return;
-	char text[64];
-	Q_snprintf( text, sizeof( text ), "gh_sl_penalty %s", cur );
-	GhostRecord::LogRunCommand( text );
-}
-ConVar  gh_sl_penalty( "gh_sl_penalty", "1", FCVAR_REPLICATED, "Ticks added to the run timer per session start (save load or level transition), matching SourceSplit's SLPenalty. 0 = off.", GhOnSlPenaltyChanged );
 
 void CServerGameDLL::GameFrame( bool simulating )
 {
@@ -3334,16 +3314,10 @@ void CServerGameClients::ClientActive( edict_t *pEdict, bool bLoadGame )
 	// which is the boundary SourceSplit actually uses. The client tells us when
 	// it truly goes in-game via the "_gh_ingame" command -> BlaTimer::OnClientReady.
 
-	// Replicate SourceSplit's per-session penalty. In single player bLoadGame is
-	// true for a loaded save AND for a changelevel (the transition restores
-	// from its save), so this fires once per session start during an active
-	// run - not only on save/loads.
+	// The ghost clock keeps SourceSplit's 1-tick-per-load step (bLoadGame: a loaded save AND a changelevel), so
+	// existing ghost files stay in sync. The run clock has no such step any more (owner, 2026-11-27).
 	if ( bLoadGame && BlaTimer::timer()->IsRunning() )
-	{
-		int nPenalty = gh_sl_penalty.GetInt();
-		if ( nPenalty > 0 )
-			GhostEngine::AddPlayTicks(nPenalty);
-	}
+		GhostEngine::AddPlayTicks(1);
 
 	if ( gpGlobals->eLoadType != MapLoad_LoadGame )
 	{

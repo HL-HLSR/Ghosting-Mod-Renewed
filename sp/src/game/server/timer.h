@@ -8,7 +8,6 @@
 #include "gh_lsmirror.h"
 
 extern IFileSystem* filesystem;
-extern ConVar gh_sl_penalty;	// gameinterface.cpp
 
 #ifdef WIN32
 #define NEWLINE "\r\n"
@@ -92,16 +91,12 @@ public:
 		if (!m_bIsRunning && !inLevelLoad)
 			return;
 
-		// The run clock's save/load penalty (SourceSplit's SLPenalty, locked to 1 tick for HL2 and the
-		// episodes): once per session that reached Full, here. A load cut short never gets here, so it
-		// costs nothing, as in SourceSplit. The ghost clock keeps its own penalty in ClientActive.
-		if (m_bIsRunning && inLevelLoad && gh_sl_penalty.GetInt() > 0)
-			m_nRunTicks += gh_sl_penalty.GetInt();
 		// Owner 2026-11-27, SourceSplit with "server initialization ticks" off: right after a load the engine
 		// runs a few ticks and then catches up the client's first frame in a burst (+2..+10 ticks within ~2 ms,
 		// measured). None of it is the player's time: the run clock waits for the first tick at the normal pace
-		// (SettledTick), so a load costs exactly gh_sl_penalty and a quickload spam stands still. The ghost
-		// clock (GhostEngine::AddPlayTicks) counts as before.
+		// (SettledTick), so a load costs nothing and a quickload spam stands still (no save/load penalty: the
+		// owner dropped it, 2026-11-27). The ghost clock (GhostEngine::AddPlayTicks) counts as before, its
+		// 1 tick per load (ClientActive) included.
 		if (m_bIsRunning && inLevelLoad)
 		{
 			m_bSettling = true;
@@ -306,8 +301,8 @@ public:
 	}
 
 	// Current run time in whole ticks (the HUD multiplies this by the tick interval): the run clock,
-	// fed from the same host-tick deltas as the ghost clock but integer and with the SourceSplit penalty
-	// per completed session (OnClientReady). The ghost clock (GhostEngine play time) is not this.
+	// fed from the same host-tick deltas as the ghost clock but integer and without a load's catch-up
+	// ticks (OnClientReady). The ghost clock (GhostEngine play time) is not this.
 	// A float of whole ticks is exact up to 2^24 ticks (46 h at 100 ticks/s).
 	float GetCurrentTime()
 	{

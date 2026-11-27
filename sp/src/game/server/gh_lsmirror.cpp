@@ -1,9 +1,10 @@
 //=============================================================================
 // gh_timer_mirror - gh_timer displays LiveSplit's time. See gh_lsmirror.h.
 //
-// One background thread owns the polling socket and stores the latest parsed
-// sample under a mutex; the server frame only reads that snapshot. The thread
-// never touches engine interfaces.
+// One background thread owns the polling connection to LiveSplit's command pipe
+// (gh_livesplit_pipe.h) and stores the latest parsed sample under a mutex; the
+// server frame only reads that snapshot. The thread never touches engine
+// interfaces.
 //=============================================================================
 #include "cbase.h"
 #include "gh_lsmirror.h"
@@ -17,9 +18,8 @@
 #pragma warning(push)
 #pragma warning(disable: 4005)
 #ifdef WIN32
-#include <winsock2.h>	// must precede windows.h
 #include <windows.h>
-#pragma comment(lib, "ws2_32.lib")
+#include "gh_livesplit_pipe.h"
 #endif
 #pragma warning(pop)
 #include "gh_thread_shutdown.h"
@@ -30,10 +30,8 @@
 static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOldValue);
 
 static ConVar gh_timer_mirror("gh_timer_mirror", "0", FCVAR_ARCHIVE,
-	"Show LiveSplit's time on gh_timer (needs the LiveSplit Server component started). Falls back to the local timer when LiveSplit is absent.",
+	"Show LiveSplit's time on gh_timer (on by itself while LiveSplit is attached). Falls back to the local timer when LiveSplit does not answer.",
 	GhLsMirror_OnToggle);
-static ConVar gh_timer_mirror_port("gh_timer_mirror_port", "16834", FCVAR_ARCHIVE,
-	"LiveSplit Server TCP port.");
 static ConVar gh_timer_mirror_interval("gh_timer_mirror_interval", "10", FCVAR_ARCHIVE,
 	"LiveSplit poll period in milliseconds.");
 
@@ -164,38 +162,19 @@ static CInterlockedInt s_bThreadRun;
 static CInterlockedInt s_nThreadAlive;
 static ThreadHandle_t s_LsMirrorThread = NULL;
 
+// LiveSplit opens this pipe by itself at start; nothing to set up.
+static const char kGhLsPipeName[] = "\\\\.\\pipe\\LiveSplit";
+
 //-----------------------------------------------------------------------------
-// One query on an existing socket: send a LiveSplit Server command, read a line.
+// One query on an open connection: send a LiveSplit command, read its line.
 //
 // The result tells "no reply came" (DEAD) apart from "a reply came and it was
 // empty" (EMPTY). Only DEAD can leave a reply owed: one that misses the timeout
-// usually still arrives, and on the same socket it would be read as the answer
-// to the NEXT command, skewing every reply after it by one.
+// usually still arrives, and on the same connection it would be read as the
+// answer to the NEXT command, skewing every reply after it by one.
 //-----------------------------------------------------------------------------
-enum { GH_LSQ_OK = 0, GH_LSQ_EMPTY = 1, GH_LSQ_DEAD = 2 };
-
-static int GhLsQueryCmdRc(SOCKET sock, const char* cmd, char* out, int outSize, int timeoutMs) {
-	if (outSize > 0)
-		out[0] = 0;
-	if (send(sock, cmd, Q_strlen(cmd), 0) <= 0)
-		return GH_LSQ_DEAD;
-	fd_set rfds; FD_ZERO(&rfds); FD_SET(sock, &rfds);
-	timeval tv; tv.tv_sec = timeoutMs / 1000; tv.tv_usec = (timeoutMs % 1000) * 1000;
-	if (select(0, &rfds, NULL, NULL, &tv) != 1)
-		return GH_LSQ_DEAD;
-	char buf[128];
-	int n = recv(sock, buf, sizeof(buf) - 1, 0);
-	if (n <= 0)
-		return GH_LSQ_DEAD;
-	buf[n] = 0;
-	for (char* p = buf; *p; ++p)
-		if (*p == '\r' || *p == '\n') { *p = 0; break; }
-	Q_strncpy(out, buf, outSize);
-	return out[0] ? GH_LSQ_OK : GH_LSQ_EMPTY;
-}
-
-static bool GhLsQueryCmdOn(SOCKET sock, const char* cmd, char* out, int outSize, int timeoutMs) {
-	return GhLsQueryCmdRc(sock, cmd, out, outSize, timeoutMs) == GH_LSQ_OK;
+static bool GhLsQueryCmdOn(GhLsPipe& pipe, const char* cmd, char* out, int outSize, int timeoutMs) {
+	return GhLsPipe_Query(pipe, cmd, out, outSize, timeoutMs) == GH_LSQ_OK;
 }
 
 // getsplitindex answers a bare integer ("-1" before the run starts).
@@ -219,51 +198,8 @@ static bool GhLsIsMisalignedClock(const char* s) {
 }
 
 // The live mirror wants the running value.
-static bool GhLsQueryOn(SOCKET sock, char* out, int outSize, int timeoutMs) {
-	return GhLsQueryCmdOn(sock, "getcurrenttime\r\n", out, outSize, timeoutMs);
-}
-
-// Connect with a bounded timeout; INVALID_SOCKET on failure.
-static SOCKET GhLsConnect(int port, int timeoutMs) {
-	SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	if (sock == INVALID_SOCKET)
-		return INVALID_SOCKET;
-	// No SYN retransmissions (SIO_TCP_INITIAL_RTO, Windows 8+; the v120_xp SDK
-	// lacks the names). Windows answers a reset from a closed port by trying
-	// the SYN again, so "LiveSplit Server is not running" only surfaced after
-	// the whole timeout: 150 ms at every run end and reset, 60 ms per load for
-	// the samples. Without retries the refusal arrives at once. Best effort.
-	{
-		struct { unsigned short rtt; unsigned char maxSynRetransmissions; } rto = { 0xFFFF, 0xFE };	// default RTT, none
-		DWORD ignored = 0;
-		WSAIoctl(sock, _WSAIOW(IOC_VENDOR, 17), &rto, sizeof(rto), NULL, 0, &ignored, NULL, NULL);
-	}
-	u_long nb = 1;
-	ioctlsocket(sock, FIONBIO, &nb);
-	sockaddr_in addr;
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = inet_addr("127.0.0.1");
-	addr.sin_port = htons((u_short)port);
-	connect(sock, (sockaddr*)&addr, sizeof(addr));
-
-	// Watch the exception set as well as the write set.
-	//
-	// On Windows a non-blocking connect reports success by making the socket
-	// writable and failure by making it EXCEPTIONAL. Passing NULL for exceptfds
-	// therefore meant a refused connection woke nothing and select sat out the
-	// whole timeout. (Watching it is necessary but was not enough: the reset
-	// is only reported once the SYN retries are spent - see the ioctl above.)
-	fd_set wfds; FD_ZERO(&wfds); FD_SET(sock, &wfds);
-	fd_set efds; FD_ZERO(&efds); FD_SET(sock, &efds);
-	timeval tv; tv.tv_sec = timeoutMs / 1000; tv.tv_usec = (timeoutMs % 1000) * 1000;
-	if (select(0, NULL, &wfds, &efds, &tv) != 1 || !FD_ISSET(sock, &wfds)) {
-		closesocket(sock);
-		return INVALID_SOCKET;
-	}
-	nb = 0;
-	ioctlsocket(sock, FIONBIO, &nb);	// tiny sends/recvs - blocking is simplest
-	return sock;
+static bool GhLsQueryOn(GhLsPipe& pipe, char* out, int outSize, int timeoutMs) {
+	return GhLsQueryCmdOn(pipe, "getcurrenttime\r\n", out, outSize, timeoutMs);
 }
 
 //-----------------------------------------------------------------------------
@@ -272,44 +208,37 @@ static SOCKET GhLsConnect(int port, int timeoutMs) {
 static unsigned GhLsMirrorWorker(void* pParam) {
 	s_nThreadAlive = 1;
 
-	int port = gh_timer_mirror_port.GetInt();
 	int intervalMs = clamp(gh_timer_mirror_interval.GetInt(), 5, 500);
 
-	WSADATA wsa;
-	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-		s_nThreadAlive = 0;
-		return 0;
-	}
-
-	SOCKET sock = INVALID_SOCKET;
+	GhLsPipe pipe;
+	GhLsPipe_Init(pipe);
 	double dNextAttempt = 0.0;
 	double dNextDelta = 0.0;
 	bool bAnnounced = false;
 	int nDeltaFails = 0;	// consecutive delta/gold rounds that ended in a resync
 
 	while (s_bThreadRun) {
-		if (sock == INVALID_SOCKET) {
+		if (!GhLsPipe_IsOpen(pipe)) {
 			if (Plat_FloatTime() < dNextAttempt) { ThreadSleep(50); continue; }
-			sock = GhLsConnect(port, 1000);
-			if (sock == INVALID_SOCKET) {
+			if (!GhLsPipe_Open(pipe, kGhLsPipeName, 1000)) {
 				dNextAttempt = Plat_FloatTime() + 2.0;
-				// Once per launch: the mirror only shows LiveSplit's time through its server.
-				static bool s_bServerHinted = false;
-				if (!s_bServerHinted && GhLsd_Attached()) {
-					s_bServerHinted = true;
-					Msg(GhLsd_ServerHintFormat(), port, port);
+				// Once per launch: attached, yet no pipe - a LiveSplit from before it had one.
+				static bool s_bPipeHinted = false;
+				if (!s_bPipeHinted && GhLsd_Attached()) {
+					s_bPipeHinted = true;
+					Msg("%s", GhLsd_PipeHintText());
 				}
 				continue;
 			}
 			if (!bAnnounced) {
-				Msg("gh_timer_mirror: connected to LiveSplit Server - gh_timer now shows LiveSplit time.\n");
+				Msg("gh_timer_mirror: connected to LiveSplit - gh_timer now shows LiveSplit time.\n");
 				bAnnounced = true;
 			}
 		}
 
 		// Replies are matched to commands purely by order. A command that got no
 		// reply in time still has one coming, so the connection is dropped and
-		// remade rather than read on: the late reply goes to a closed socket
+		// remade rather than read on: the late reply goes to a closed handle
 		// instead of being taken as the answer to the next command - which used
 		// to show the split index as the LIVE time, a clock as the delta, and
 		// paint golds that never happened, until getcurrenttime itself failed.
@@ -317,7 +246,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 		bool bDropState = false;	// a reply in the wrong shape: earlier ones may be wrong too
 
 		char reply[64];
-		if (GhLsQueryOn(sock, reply, sizeof(reply), 500)) {
+		if (GhLsQueryOn(pipe, reply, sizeof(reply), 500)) {
 			if (GhLsIsMisalignedClock(reply)) {
 				bResync = true;
 				bDropState = true;
@@ -342,7 +271,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 			if (!bResync && Plat_FloatTime() >= dNextDelta) {
 				dNextDelta = Plat_FloatTime() + 0.5;
 				char deltaReply[64];
-				if (GhLsQueryCmdRc(sock, "getdelta\r\n", deltaReply, sizeof(deltaReply), 500) == GH_LSQ_DEAD) {
+				if (GhLsPipe_Query(pipe, "getdelta\r\n", deltaReply, sizeof(deltaReply), 500) == GH_LSQ_DEAD) {
 					bResync = true;
 				} else {
 					AUTO_LOCK(s_Mutex);
@@ -356,7 +285,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 
 				// --- Gold split -----------------------------------------------
 				//
-				// LiveSplit Server has no command for this. Its whole query
+				// LiveSplit's server has no command for this. Its whole query
 				// vocabulary is getdelta, getlastsplittime,
 				// getcomparisonsplittime, getcurrent*time, getfinaltime,
 				// getpredictedtime, getbestpossibletime, getsplitindex,
@@ -379,9 +308,9 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				char idxReply[64];
 				int rcGold = GH_LSQ_DEAD, rcIdx = GH_LSQ_DEAD;
 				if (!bResync) {
-					rcGold = GhLsQueryCmdRc(sock, "getdelta Best Segments\r\n", goldReply, sizeof(goldReply), 500);
+					rcGold = GhLsPipe_Query(pipe, "getdelta Best Segments\r\n", goldReply, sizeof(goldReply), 500);
 					if (rcGold != GH_LSQ_DEAD)
-						rcIdx = GhLsQueryCmdRc(sock, "getsplitindex\r\n", idxReply, sizeof(idxReply), 500);
+						rcIdx = GhLsPipe_Query(pipe, "getsplitindex\r\n", idxReply, sizeof(idxReply), 500);
 					if (rcGold == GH_LSQ_DEAD || rcIdx == GH_LSQ_DEAD) {
 						bResync = true;
 					} else if (!GhLsIsIndexReply(idxReply)) {
@@ -422,8 +351,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				}
 			}
 		} else {
-			closesocket(sock);
-			sock = INVALID_SOCKET;
+			GhLsPipe_Close(pipe);
 			dNextAttempt = Plat_FloatTime() + 2.0;
 			bAnnounced = false;	// re-announce when the link comes back
 			{
@@ -443,8 +371,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 		}
 
 		if (bResync) {
-			closesocket(sock);
-			sock = INVALID_SOCKET;
+			GhLsPipe_Close(pipe);
 			// Quick, and the clock is NOT invalidated: the last sample was read in
 			// step and GhLsMirror_GetSeconds keeps it good for a second anyway.
 			dNextAttempt = Plat_FloatTime() + 0.25;
@@ -463,9 +390,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 		ThreadSleep(intervalMs);
 	}
 
-	if (sock != INVALID_SOCKET)
-		closesocket(sock);
-	WSACleanup();
+	GhLsPipe_Close(pipe);
 	s_nThreadAlive = 0;
 	return 0;
 }
@@ -552,12 +477,11 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 		*pflOutSeconds = -1.0f;
 
 	// Independent of gh_timer_mirror: always try to grab the official reading.
-	WSADATA wsa;
-	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
-		return false;
+	// On the game thread: each step is bounded (open 150 ms, each query 150 ms).
 	bool bOk = false;
-	SOCKET sock = GhLsConnect(gh_timer_mirror_port.GetInt(), 150);
-	if (sock != INVALID_SOCKET) {
+	GhLsPipe pipe;
+	GhLsPipe_Init(pipe);
+	if (GhLsPipe_Open(pipe, kGhLsPipeName, 150)) {
 		char reply[64];
 
 		// getfinaltime FIRST, getcurrenttime only as a fallback.
@@ -573,12 +497,12 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 		// fallback keeps the old behaviour for a run that ends without LiveSplit
 		// having stopped.
 		bool bGot = false;
-		if (GhLsQueryCmdOn(sock, "getfinaltime\r\n", reply, sizeof(reply), 150)) {
-			if (GhLsMirror_ParseSeconds(reply) >= 0.0f)
-				bGot = true;
-		}
-		if (!bGot)
-			bGot = GhLsQueryOn(sock, reply, sizeof(reply), 150);
+		const int rcFinal = GhLsPipe_Query(pipe, "getfinaltime\r\n", reply, sizeof(reply), 150);
+		if (rcFinal == GH_LSQ_OK && GhLsMirror_ParseSeconds(reply) >= 0.0f)
+			bGot = true;
+		// Not after a timeout: getfinaltime's late reply would be read as this one's.
+		else if (rcFinal != GH_LSQ_DEAD)
+			bGot = GhLsQueryOn(pipe, reply, sizeof(reply), 150);
 
 		if (bGot) {
 			float flSeconds = GhLsMirror_ParseSeconds(reply);
@@ -590,9 +514,8 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 				bOk = true;
 			}
 		}
-		closesocket(sock);
+		GhLsPipe_Close(pipe);
 	}
-	WSACleanup();
 	return bOk;
 }
 
@@ -600,7 +523,7 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 // One-shot "getcurrenttime", for sampling LiveSplit while the run is going.
 //
 // QueryFinal above asks for the frozen final time and is called once, at the
-// end. That single number is exactly what a fake listener on this port can
+// end. That single number is exactly what a fake server on this pipe can
 // invent for free. This is the counter to it: taken repeatedly during the run
 // and stored beside the mod's own clock, so what gets checked afterwards is not
 // the number but the RATE - does LiveSplit's clock advance the way ours does.
@@ -614,21 +537,18 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 // Nothing is inferred from silence - a run with no answers simply has no
 // samples, which is the normal case for someone not running LiveSplit at all.
 //-----------------------------------------------------------------------------
-static bool GhLsQueryCurrentOn(int port, float* pflOutSeconds) {
+static bool GhLsQueryCurrentOn(float* pflOutSeconds) {
 	if (pflOutSeconds)
 		*pflOutSeconds = -1.0f;
 
-	WSADATA wsa;
-	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
-		return false;
-
 	bool bOk = false;
-	// Short timeouts: LiveSplit is on localhost and answers in microseconds
+	// Short timeouts: LiveSplit is on this machine and answers in microseconds
 	// when it answers at all.
-	SOCKET sock = GhLsConnect(port, 60);
-	if (sock != INVALID_SOCKET) {
+	GhLsPipe pipe;
+	GhLsPipe_Init(pipe);
+	if (GhLsPipe_Open(pipe, kGhLsPipeName, 60)) {
 		char reply[64];
-		if (GhLsQueryOn(sock, reply, sizeof(reply), 60)) {
+		if (GhLsQueryOn(pipe, reply, sizeof(reply), 60)) {
 			float flSeconds = GhLsMirror_ParseSeconds(reply);
 			if (flSeconds >= 0.0f) {
 				if (pflOutSeconds)
@@ -636,29 +556,23 @@ static bool GhLsQueryCurrentOn(int port, float* pflOutSeconds) {
 				bOk = true;
 			}
 		}
-		closesocket(sock);
+		GhLsPipe_Close(pipe);
 	}
-	WSACleanup();
 	return bOk;
 }
 
-// The sample is taken on a short-lived worker, never on the game thread.
-//
-// It used to be a synchronous call at every map change - which is also every
-// save load - on the assumption that a refused localhost connect returns at
-// once. It does not on Windows (the stack retries the SYN), so with LiveSplit
-// Server off every load paid the whole 60 ms connect timeout, measured as a
-// 60 ms stall right at the end of the load.
+// The sample is taken on a short-lived worker, never on the game thread: a
+// LiveSplit that hangs would otherwise stall every map change - which is also
+// every save load - by the timeouts above.
 static ThreadHandle_t s_LsSampleThread = NULL;
 static CInterlockedInt s_nLsSampleState;	// 0 idle, 1 running, 2 finished
-static int s_nLsSamplePort = 16834;			// written before the worker starts
 static float s_flLsSampleValue = -1.0f;		// written by the worker before state 2
 static double s_dLsSampleLatency = 0.0;
 
 static unsigned GhLsSampleWorker(void*) {
 	const double start = Plat_FloatTime();
 	float value = -1.0f;
-	GhLsQueryCurrentOn(s_nLsSamplePort, &value);
+	GhLsQueryCurrentOn(&value);
 	s_flLsSampleValue = value;
 	s_dLsSampleLatency = Plat_FloatTime() - start;
 	s_nLsSampleState = 2;
@@ -671,7 +585,6 @@ bool GhLsMirror_StartCurrentQuery() {
 			return false;	// the previous one is still out
 		GhJoinWorker(s_LsSampleThread);	// finished, never collected
 	}
-	s_nLsSamplePort = gh_timer_mirror_port.GetInt();
 	s_flLsSampleValue = -1.0f;
 	s_dLsSampleLatency = 0.0;
 	s_nLsSampleState = 1;
@@ -694,14 +607,14 @@ bool GhLsMirror_FinishCurrentQuery(float* pflOutSeconds, double* pdLatency) {
 }
 
 void GhLsMirror_JoinCurrentQuery() {
-	GhJoinWorker(s_LsSampleThread);	// at most the two 60 ms timeouts
+	GhJoinWorker(s_LsSampleThread);	// at most the 60 ms timeouts
 	s_nLsSampleState = 0;
 }
 
 static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOldValue) {
 	if (gh_timer_mirror.GetBool()) {
 		GhLsMirrorStart();
-		Msg("gh_timer_mirror: enabled. Start the LiveSplit Server (Control -> Start TCP Server) if it is not running.\n");
+		Msg("gh_timer_mirror: enabled - gh_timer shows LiveSplit's time while LiveSplit runs.\n");
 	} else {
 		GhLsMirrorStop();
 	}
@@ -711,14 +624,14 @@ static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOld
 // actually doing.
 //
 // The poller already retries every 2s and PostInit already starts it at launch,
-// so a stuck link is almost never the mod's side - it is LiveSplit's Server
-// component not listening. There was no way to see that from in-game, only a
-// missing caption, so this prints the state instead of leaving you guessing.
+// so a stuck link is almost never the mod's side - it is LiveSplit not running,
+// or one too old to open its pipe. There was no way to see that from in-game,
+// only a missing caption, so this prints the state instead of leaving you guessing.
 static void GhLsMirror_Refresh_f(void)
 {
-	Msg("gh_timer_mirror: %s, port %d, poll %d ms\n",
+	Msg("gh_timer_mirror: %s, pipe %s, poll %d ms\n",
 		gh_timer_mirror.GetBool() ? "on" : GhLsMirror_On() ? "on (LiveSplit is attached)" : "OFF",
-		gh_timer_mirror_port.GetInt(),
+		kGhLsPipeName,
 		gh_timer_mirror_interval.GetInt());
 
 	if (!GhLsMirror_On()) {
@@ -732,7 +645,7 @@ static void GhLsMirror_Refresh_f(void)
 			double dAge = Plat_FloatTime() - s_dLastSampleTime;
 			Msg("  Last reading: %.3f s, %.0f ms ago.\n", s_flLastSeconds, dAge * 1000.0);
 		} else {
-			Msg("  No reading yet - nothing is answering on that port.\n");
+			Msg("  No reading yet - nothing is answering on that pipe.\n");
 		}
 	}
 
@@ -740,16 +653,15 @@ static void GhLsMirror_Refresh_f(void)
 	GhLsMirrorStop();
 	GhLsMirrorStart();
 
-	Msg("  If it stays silent, LiveSplit needs its server component:\n"
-		"  Layout > + > Control > LiveSplit Server, then right-click it > Control > Start Server.\n"
-		"  Its port must match gh_timer_mirror_port (%d).\n", gh_timer_mirror_port.GetInt());
+	Msg("  If it stays silent, start LiveSplit - a current version answers on that pipe by itself;\n"
+		"  an older one has no pipe: update it.\n");
 }
 static ConCommand gh_timer_mirror_refresh("gh_timer_mirror_refresh", GhLsMirror_Refresh_f,
-	"Reconnect to LiveSplit Server and print the current mirror state.");
+	"Reconnect to LiveSplit and print the current mirror state.");
 
 // Start the thread when config.cfg enabled the archived cvar before the DLL
 // loaded, or once LiveSplit attaches (it then runs on: a detach only stops the
-// display, and the poll of a closed port costs nothing); never let the thread
+// display, and a try at a missing pipe every 2 s costs nothing); never let the thread
 // outlive the DLL.
 class CGhLsMirrorSystem : public CAutoGameSystemPerFrame {
 public:
