@@ -13,7 +13,8 @@
 //                run's file is still being closed, while the run timer is running or armed, while a demo plays,
 //                during a level load, while spectating, and when LiveSplit with SourceSplit is not attached
 //                (GhLsd_StartAllowed, as for any run). In the main menu (no level up) gh_stop and gh_timer_stop
-//                do not run, so there the command itself first ends a run the last game left behind.
+//                do not run: there the command itself first ends a CHAPTER run the last game left behind; a full
+//                run left behind is the player's - the command says how to go on with it or stop it.
 //   The request  lives from the command to the run's start, and only in the game the command loaded: a new game
 //                the command did not load (New Game, `map`) and the main menu end it, and a chapter run still
 //                on with it. A full run is never a chapter run, and a chapter run never a full run.
@@ -44,6 +45,7 @@ static int s_pending = 0;			// the level asked for; its run starts by itself on 
 static bool s_pendingLevelUp = false;	// ...and that map's level is up (LevelInit)
 static bool s_issued = false;		// ...or the command's `map` is still on its way: no level has come up since
 static double s_issuedTime = 0.0;	// ...issued then (GhChapters::RequestExpired)
+static bool s_issuedDown = false;	// ...and the game it was issued in has gone down with no new game begun yet
 static bool s_gameInit = false;		// a game began (GameInit: `map`, `load`) since the last level came up
 static bool s_foreign = false;		// the chapter run's game is gone (a new game the command did not load, the
 									// main menu): the run ends, not finished, at its next step
@@ -143,8 +145,8 @@ static void Usage() {
 }
 
 // The main menu (no level up): gh_stop and gh_timer_stop are server.dll's and do not run there, so the command
-// ends what the game the player disconnected from left behind - a run still being recorded and the chapter run
-// with it, the timer, an armed start - as those two commands end them.
+// ends the chapter run the game the player disconnected from left behind - its recording, its timer - as those
+// two commands end one.
 static void EndLeftoverRun() {
 	CCommand stop;
 	stop.Tokenize("gh_stop");
@@ -158,17 +160,20 @@ static void Command(const char* name, const char* number) {
 	const int level = GhChapters::LevelOfCommand(name, number);
 	if (!level) { Usage(); return; }
 	const GhChapters::Level* l = GhChapters::Get(level);
-	// The main menu: a run the last game left behind is no reason to refuse - the command ends it (below).
+	// The main menu: a chapter run the last game left behind is no reason to refuse - the command ends it (below).
+	// A full run left there is the player's to go on with (its save) or to stop (on a map): refused, with that said.
 	const bool menu = !s_levelActive && !s_issued;
+	const bool timer = BlaTimer::timer()->IsRunning() || BlaTimer::timer()->IsPendingStart();
 	int why = -1;
 	if (EpisodeFolder()) why = GhChapters::REFUSED_GAME;
 	else if (PlayingDemo()) why = GhChapters::REFUSED_DEMO;
+	else if (menu && !s_level && (GhostRecord::shouldRecord || timer)) why = GhChapters::REFUSED_LEFTOVER;
 	else if (!menu && GhostRecord::shouldRecord) why = GhChapters::REFUSED_RECORDING;
 	// A finished run closes its file over the next frames, and only then is its zip packed: the load below would
 	// close it as a level shutdown does, without the zip.
 	else if (s_closing || (GhostRecord::myFile && !GhostRecord::shouldRecord && GhostRecord::s_endKind == GH_VERIFY_END_FINISH))
 		why = GhChapters::REFUSED_FINISHING;
-	else if (!menu && (BlaTimer::timer()->IsRunning() || BlaTimer::timer()->IsPendingStart())) why = GhChapters::REFUSED_TIMER;
+	else if (!menu && timer) why = GhChapters::REFUSED_TIMER;
 	else if (s_issued || (s_levelActive && !GhostEngine::IsClientInGame())) why = GhChapters::REFUSED_LOADING;
 	else if (GhostEngine::IsSpectating() || GhostEngine::IsSpectatePending()) why = GhChapters::REFUSED_SPECTATING;
 	else if (!engine->IsMapValid(l->maps[0])) why = GhChapters::REFUSED_NO_MAP;
@@ -178,13 +183,14 @@ static void Command(const char* name, const char* number) {
 		return;
 	}
 	if (!GhLsd_StartAllowed()) return;	// it says why (console and center print)
-	if (menu) EndLeftoverRun();	// only now: a command that is refused ends nothing
+	if (menu && s_level) EndLeftoverRun();	// only now: a command that is refused ends nothing
 	// A stopped run whose file is still closing closes now, as the map's level shutdown would close it: the new
 	// run never waits behind it. (A finished one was refused above.)
 	GhostRecord::FinishPendingEnd();
 	s_pending = level;
 	s_pendingLevelUp = s_startTried = false;
 	s_issued = true;
+	s_issuedDown = false;
 	s_issuedTime = Plat_FloatTime();
 	Msg(GhChapters::LoadingFormat(), level, l->name, l->maps[0], level, l->name, l->maps[0]);
 	char command[64];
@@ -193,14 +199,21 @@ static void Command(const char* name, const char* number) {
 }
 
 // CServerGameDLL::GameInit: a game begins (`map`, `load`; not a level change).
-inline void GameInit() { s_gameInit = true; }
+inline void GameInit() {
+	s_gameInit = true;
+	s_issuedDown = false;
+}
 
 // CServerGameDLL::GameShutdown. A game that began and is shut down before any level came up is a load the engine
-// could not finish: the request it may have been for is dropped.
+// could not finish: the request it may have been for is dropped. The game the command was issued in goes down
+// right before the command's own game begins (GameInit, in the same step): when a frame comes in between
+// (Think), another command took the `map`'s place (a disconnect in the same frame), and no level will come.
 inline void GameShutdown() {
-	if (!s_gameInit) return;
-	s_gameInit = s_issued = false;
-	s_pending = 0;
+	if (s_gameInit) {
+		s_gameInit = s_issued = false;
+		s_pending = 0;
+	}
+	s_issuedDown = s_issued;
 }
 
 // CServerGameDLL::LevelInit. A request lives on only on its level's first map, loaded by the command (level 1: from
@@ -208,7 +221,7 @@ inline void GameShutdown() {
 // load is never a chapter run (GhChapters::ForeignNewGame): the request dies, a chapter run still on ends.
 inline void LevelInit(const char* map, bool loadGame, bool background) {
 	const bool foreign = GhChapters::ForeignNewGame(s_gameInit, loadGame, s_issued);
-	s_issued = s_gameInit = false;
+	s_issued = s_issuedDown = s_gameInit = false;
 	s_levelActive = true;
 	s_closing = false;
 	s_held[0] = 0;
@@ -230,11 +243,11 @@ inline void LevelShutdown() {
 // `map` of the command on its way is the main menu: the game the request or the chapter run belonged to is gone.
 // The request dies here - a save loaded from the menu later is no chapter run - and a chapter run still on ends,
 // not finished, at its next step (the next level's first frame, or the command).
-// The command's `map` that has met no level for a minute never will (it was refused, or another command took
-// its place): the request is dropped, so the command works again and no later game is taken for the one it loaded.
+// The command's `map` whose place another command took (GameShutdown), or that has met no level for a minute,
+// never will: the request is dropped, so the command works again and no later game is taken for the one it loaded.
 inline void Think() {
-	if (s_issued && GhChapters::RequestExpired(Plat_FloatTime(), s_issuedTime)) {
-		s_issued = false;
+	if (s_issued && (s_issuedDown || GhChapters::RequestExpired(Plat_FloatTime(), s_issuedTime))) {
+		s_issued = s_issuedDown = false;
 		s_pending = 0;
 	}
 	if (s_levelActive || s_issued) return;
