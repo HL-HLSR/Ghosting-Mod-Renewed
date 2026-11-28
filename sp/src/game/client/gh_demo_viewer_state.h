@@ -5,6 +5,27 @@
 
 // No engine or VGUI dependencies: all world-changing operations pass this gate.
 namespace GhViewer {
+// One console text cut into commands the way the engine's command buffer cuts it (tier1 commandbuffer.cpp,
+// GetNextCommandLength): a command ends at ';' outside quotes and outside a // comment, and at every '\n', where
+// the quote state starts anew; a // comment outside quotes hides the rest of its line. The command's own text
+// (without the comment, cut to size) goes to part and text moves past it; false at the end of the text.
+inline bool NextCommand(const char*& text, char* part, size_t size) {
+    if (!*text) return false;
+    size_t n = 0;
+    bool quoted = false, commented = false;
+    for (;; ++text) {
+        const char c = *text;
+        if (!c) break;
+        if (c == '\n') { ++text; break; }
+        if (commented) continue;
+        if (c == '"') quoted = !quoted;
+        else if (!quoted && c == '/' && text[1] == '/') { commented = true; continue; }
+        else if (!quoted && c == ';') { ++text; break; }
+        if (n + 1 < size) part[n++] = c;
+    }
+    part[n] = 0;
+    return true;
+}
 class PresentationState {
 public:
     // A segment whose recorded usercmds never decode (no usercmd frames, a

@@ -187,7 +187,7 @@ struct GhDemoCommandHook {
 	bool orphan;
 };
 static GhDemoCommandHook s_DemoHooks[] = {
-    { "stopdemo" }, { "playdemo" }, { "timedemo" }, { "disconnect" },
+    { "stopdemo" }, { "playdemo" }, { "timedemo" }, { "timedemoquit" }, { "disconnect" },
     { "load" }, { "map" }, { "changelevel" }, { "restart" }, { "reload" },
     { "gameui_activate" }, { "toggleconsole" }, { "showconsole" },
     { "map_background" }, { "startupmenu" }

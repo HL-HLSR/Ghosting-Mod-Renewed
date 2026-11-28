@@ -151,6 +151,8 @@ public:
             bool owned=false;const bool loaded=TryAdoptDemo(command.Arg(1),&owned);
             if(loaded||owned)return true; // known playlists never bypass verification
         }
+        if((!Q_stricmp(command.Arg(0),"playdemo")||!Q_stricmp(command.Arg(0),"timedemo")||!Q_stricmp(command.Arg(0),"timedemoquit"))
+            &&command.ArgC()>=2&&RawRefused(command.Arg(1)))return true;
         // An external world command must not run before a live owned scale
         // restore. Both cleanup and the requested operation use normal Cbuf
         // dispatch, in that order; idle/raw commands otherwise pass through.
@@ -191,7 +193,7 @@ public:
         // What this demo recorded that playback never runs (RecordedCommand): a playlist's segment was scanned
         // by its hash worker; any other demo (playdemo, timedemo, startdemos) is scanned here, before it plays.
         if (m_active && m_waiting && m_index < m_entryRecorded.size()) m_recorded = m_entryRecorded[m_index];
-        else ScanRaw(demo);
+        else { char offender[128]; m_recorded.clear(); ScanRaw(demo, offender, sizeof(offender), &m_recorded); }
         m_recordedUntil = 0;
         if (m_active && m_waiting) m_started = true; if (!m_active) ApplyAlignment();
     }
@@ -199,19 +201,27 @@ public:
     // own. One that ends the game or the session (quit, exit, disconnect - a run whose game was closed mid-run ends
     // with its `quit`) is never run: GhostClient.cpp's hooks ask here at its dispatch. It is the demo's when the
     // demo recorded that command and has reached its tick (the last ones run right after the demo has stopped);
-    // each recorded one is taken out once, so the viewer's own quit works at any other time.
+    // each recorded one is taken out once, so the viewer's own quit works at any other time. A demo that recorded
+    // more of them than the scan keeps (its "*" entry) has every one swallowed while it plays.
     bool RecordedCommand(const CCommand& command) {
-        if (m_internal || m_recorded.empty() || !ThreadInMainThread()) return false;
+        if (m_recorded.empty() || !ThreadInMainThread()) return false;
         const bool playing = engine->IsPlayingDemo();
         if (!playing && Plat_FloatTime() > m_recordedUntil) { m_recorded.clear(); return false; }
         const int tick = playing ? engine->GetDemoPlaybackTick() : 0;
-        for (size_t i = 0; i < m_recorded.size(); ++i) {
+        const char* name = command.Arg(0);
+        for (size_t i = 0; !m_internal && i < m_recorded.size(); ++i) {
             Recorded& r = m_recorded[i];
-            if (r.done || Q_stricmp(r.name, command.Arg(0)) || (playing && r.tick > tick + 2)) continue;
-            r.done = true;
-            Msg("[GH demos] The demo's recorded \"%s\" was not run on your game.\n", r.name);
+            const bool all = r.name[0] == '*';
+            if (all ? !EndsSession(name) : (r.done || Q_stricmp(r.name, name) || (playing && r.tick > tick + 2))) continue;
+            r.done = !all;
+            Msg("[GH demos] The demo's recorded \"%s\" was not run on your game.\n", name);
             return true;
         }
+        // The demo is being left at this tick (the viewer's stopdemo or disconnect, gh_demo_stop's own stopdemo):
+        // what it recorded later is never dispatched and is not waited for - a quit right after is the viewer's.
+        if (playing && (!Q_stricmp(name, "stopdemo") || !Q_stricmp(name, "disconnect")))
+            for (size_t i = 0; i < m_recorded.size(); ++i)
+                if (m_recorded[i].tick > tick + 2) m_recorded[i].done = true;
         return false;
     }
     void OnStopped() {
@@ -861,27 +871,45 @@ private:
 
     // A recorded command that ends the viewer's game or session. Playback never runs one (RecordedCommand), in
     // any way of playing a demo, so it is no reason to refuse a segment either.
+    // The scan keeps at most kRecordedMax of them; a demo with more gets one more entry, "*": every one of them.
+    enum { kRecordedMax = 64 };
     struct Recorded { int tick; char name[12]; bool done; };
     static bool EndsSession(const char* name) {
         return !Q_stricmp(name, "quit") || !Q_stricmp(name, "exit") || !Q_stricmp(name, "disconnect");
     }
-    // The demo's own file, scanned for such commands before it plays (OnStarted: not a playlist's segment).
-    void ScanRaw(const char* demo) {
-        m_recorded.clear();
+    // The demo's own file, scanned before it plays (not a playlist's segment: its hash worker scans that): the
+    // commands it recorded that end a session go to recorded, the first one playback must not run to offender.
+    // False when the file cannot be read as a demo.
+    static bool ScanRaw(const char* demo, char* offender, size_t offenderSize, std::vector<Recorded>* recorded) {
+        offender[0] = 0;
         char name[MAX_PATH], path[MAX_PATH];
         Q_strncpy(name, demo ? demo : "", sizeof(name));
-        if (!name[0]) return;
+        if (!name[0]) return false;
         Q_DefaultExtension(name, ".dem", sizeof(name));
         if (!filesystem->RelativePathToFullPath(name, "GAME", path, sizeof(path))
-            && !filesystem->RelativePathToFullPath(name, "DEFAULT_WRITE_PATH", path, sizeof(path))) return;
+            && !filesystem->RelativePathToFullPath(name, "DEFAULT_WRITE_PATH", path, sizeof(path))) return false;
         HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-        if (file == INVALID_HANDLE_VALUE) return;
-        unsigned char header[1072]; DWORD read = 0; LARGE_INTEGER size = {}; char offender[128] = "";
-        if (GetFileSizeEx(file, &size) && ReadFile(file, header, sizeof(header), &read, NULL) && read == sizeof(header)
-            && !memcmp(header, "HL2DEMO\0", 8) && (header[8] == 3 || header[8] == 4))
-            ScanCommands(file, size.QuadPart, header[8], offender, sizeof(offender), &m_recorded);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        unsigned char header[1072]; DWORD read = 0; LARGE_INTEGER size = {};
+        const bool ok = GetFileSizeEx(file, &size) && ReadFile(file, header, sizeof(header), &read, NULL) && read == sizeof(header)
+            && !memcmp(header, "HL2DEMO\0", 8) && (header[8] == 3 || header[8] == 4)
+            && ScanCommands(file, size.QuadPart, header[8], offender, offenderSize, recorded);
         CloseHandle(file);
+        return ok;
+    }
+    // A plain playdemo, timedemo or timedemoquit gets the check a playlist's segment gets (VerifyWorker), before the engine
+    // starts it: a demo whose recorded commands would change binds, aliases or configs, load something or leave
+    // the game - or whose commands cannot be read - is not played. gh_demo_allow_commands 1 plays it anyway.
+    static bool RawRefused(const char* demo) {
+        if (gh_demo_allow_commands.GetBool()) return false;
+        char offender[128]; std::vector<Recorded> recorded;
+        const bool read = ScanRaw(demo, offender, sizeof(offender), &recorded);
+        if (read && !offender[0]) return false;
+        if (read) Warning("[GH demos] %s would run '%s' on your game; set gh_demo_allow_commands 1 to play it anyway.\n", demo, offender);
+        else Warning("[GH demos] %s cannot be read as a demo, so what it would run on your game is not known: not played. "
+            "Set gh_demo_allow_commands 1 to play it anyway.\n", demo);
+        return true;
     }
 
     // A demo replays its recorded console commands on the viewer's game.
@@ -893,39 +921,39 @@ private:
         static const char* const deny[] = { "bind", "unbind", "unbindall", "bindtoggle", "alias", "execifexists",
             "host_writeconfig", "writeconfig", "con_logfile", "connect", "retry", "redirect", "plugin_load", "plugin_unload",
             "record", "stop", "playdemo", "timedemo", "timedemoquit", "startdemos", "demos",
-            "killserver", "map", "changelevel", "load", "save", "restart", "reload", "rcon", "cmd", "toggleconsole" };
+            "killserver", "map", "changelevel", "load", "save", "restart", "reload", "rcon", "cmd", "toggleconsole",
+            // the game menu's commands (quit, disconnect, the dialogs), the engine restart, the menu's background
+            // map (it ends the playback), and a command put off to a later frame - past the demo's end, where its
+            // quit would be taken for the viewer's own
+            "gamemenucommand", "_restart", "startupmenu", "map_background", "wait" };
         CCommand args;
         bool found = false;
-        // Split on ';' outside quotes, like the command buffer does.
+        // Cut into commands the way the command buffer cuts the text (GhViewer::NextCommand).
         char part[512];
         const char* p = text;
-        bool quoted = false;
-        size_t n = 0;
-        for (;; ++p) {
-            const char c = *p;
-            if (c == '"') quoted = !quoted;
-            if (!c || c == '\n' || (c == ';' && !quoted)) {
-                part[n] = 0; n = 0;
-                if (args.Tokenize(part) && args.ArgC()) {
-                    const char* name = args.Arg(0);
-                    if (recorded && EndsSession(name) && recorded->size() < 64) {
-                        Recorded r; r.tick = tick; r.done = false; Q_strncpy(r.name, name, sizeof(r.name));
-                        recorded->push_back(r);
-                    }
-                    bool bad = (!Q_strnicmp(name, "gh_", 3) || !Q_strnicmp(name, "_gh", 3)) && Q_stricmp(name, "_ghrd");
-                    for (int i = 0; !bad && i < ARRAYSIZE(deny); ++i) bad = !Q_stricmp(name, deny[i]);
-                    if (!Q_stricmp(name, "exec") && args.ArgC() > 1) {
-                        // the engine's own map-load configs are harmless
-                        char cfg[64]; Q_strncpy(cfg, args.Arg(1), sizeof(cfg)); V_StripExtension(cfg, cfg, sizeof(cfg));
-                        bad = Q_stricmp(cfg, "skill") && Q_stricmp(cfg, "skill_manifest") && Q_stricmp(cfg, "game");
-                    }
-                    if (bad && !found) { Q_strncpy(offender, args.GetCommandString(), (int)size); found = true; }
+        while (GhViewer::NextCommand(p, part, sizeof(part))) {
+            if (!args.Tokenize(part) || !args.ArgC()) continue;
+            const char* name = args.Arg(0);
+            if (recorded && EndsSession(name)) {
+                Recorded r; r.tick = tick; r.done = false; Q_strncpy(r.name, name, sizeof(r.name));
+                if (recorded->size() < kRecordedMax) recorded->push_back(r);
+                else {
+                    // More than are kept: playback then runs none of them at all (RecordedCommand), and a playlist's
+                    // segment or a plain playdemo is refused like any other unsafe demo.
+                    if (recorded->size() == kRecordedMax) { r.tick = 0; Q_strncpy(r.name, "*", sizeof(r.name)); recorded->push_back(r); }
+                    if (!found) { Q_strncpy(offender, "quit, exit or disconnect more than 64 times", (int)size); found = true; }
                 }
-                if (!c) return found;
-                continue;
             }
-            if (n + 1 < sizeof(part)) part[n++] = c;
+            bool bad = (!Q_strnicmp(name, "gh_", 3) || !Q_strnicmp(name, "_gh", 3)) && Q_stricmp(name, "_ghrd");
+            for (int i = 0; !bad && i < ARRAYSIZE(deny); ++i) bad = !Q_stricmp(name, deny[i]);
+            if (!Q_stricmp(name, "exec") && args.ArgC() > 1) {
+                // the engine's own map-load configs are harmless
+                char cfg[64]; Q_strncpy(cfg, args.Arg(1), sizeof(cfg)); V_StripExtension(cfg, cfg, sizeof(cfg));
+                bad = Q_stricmp(cfg, "skill") && Q_stricmp(cfg, "skill_manifest") && Q_stricmp(cfg, "game");
+            }
+            if (bad && !found) { Q_strncpy(offender, args.GetCommandString(), (int)size); found = true; }
         }
+        return found;
     }
 
     // Walk every frame (signon section included) and report the first unsafe
