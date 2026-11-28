@@ -206,7 +206,11 @@ public:
         Cancel(false);
         // The hash worker owns only this object, OS handles and a bounded read;
         // finish before client.dll is unloaded, never while advancing playback.
+#ifdef WIN32
         if (m_thread) { ThreadJoin(m_thread); ReapThread(); }
+#else
+        if (m_thread) ReapThread(); // it joins there itself: a second join of one thread is undefined
+#endif
         delete m_transition; m_transition = NULL;
     }
     // Any playdemo/startdemos gets the camera rollback of gh_playdemo too: with the engine's

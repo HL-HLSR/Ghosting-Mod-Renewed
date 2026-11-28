@@ -375,7 +375,9 @@ void GhostRecord::FinishPendingEnd() {
     if (!s_GhEndPending) return;
     if (!myFile) { s_GhEndPending = false; return; }
     // The client stops its segment at level shutdown anyway, so waiting buys
-    // nothing. The client is leaving: nothing is shown (GH_VERIFY_END_QUIET).
+    // nothing. The client is leaving: nothing is shown (GH_VERIFY_END_QUIET) -
+    // unless the end began as the run's finish: endRun keeps that kind, the
+    // run is packed and its box is set as at any finish.
     s_endKind = GH_VERIFY_END_QUIET;
     s_bEndImmediately = true;
     endRun(s_GhEndPendingTicks);

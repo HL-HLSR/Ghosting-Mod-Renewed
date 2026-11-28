@@ -187,11 +187,10 @@ inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* de
 	const int port = atoi(name);
 	if (port <= 0 || port > 65535)
 		return false;
-	const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	// Non-blocking from the start (a blocking connect has no timeout), and not handed on to a child process.
+	const int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP);
 	if (fd < 0)
 		return false;
-	const int flags = fcntl(fd, F_GETFL, 0);
-	fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 	struct sockaddr_in addr;
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
@@ -215,8 +214,10 @@ inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* de
 // One read or write, waited for up to timeoutMs. False on an error, on nothing moved, or at the timeout.
 inline bool GhLsPipe_Transfer(GhLsPipe& p, bool write, void* buf, GhLsMs size, GhLsMs& done, GhLsMs timeoutMs) {
 	done = 0;
+	const GhLsMs start = GhLsPipe_NowMs();
 	for (;;) {
-		if (GhLsPipe_Poll(p.h, write ? POLLOUT : POLLIN, timeoutMs) != 1)
+		const GhLsMs spent = GhLsPipe_NowMs() - start;	// a transfer tried again draws on the same timeout
+		if (GhLsPipe_Poll(p.h, write ? POLLOUT : POLLIN, spent < timeoutMs ? timeoutMs - spent : 0) != 1)
 			return false;
 		// MSG_NOSIGNAL: a LiveSplit that went away is an error here, never a SIGPIPE for the game.
 		const ssize_t n = write ? send(p.h, buf, size, MSG_NOSIGNAL) : recv(p.h, buf, size, 0);
