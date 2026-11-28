@@ -1317,6 +1317,43 @@ $Project
 		$File	"$SRCDIR\game\shared\gh_demo_paths.h"
 		$File	"gh_demo_run_playlist.h"
 		$File	"gh_demo_viewer_state.h"
+		// gh: the native demo recorder and its engine clock hook (from sourceoptimizetool.dll):
+		// plain C++ (exceptions, Win32 SRW locks: gh_win_sync.h), no cbase.h.
+		$File	"gh_demo_provider.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$EnableC++Exceptions	"Yes (/EHsc)"
+				}
+			}
+		}
+		$File	"gh_demo_clock.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$EnableC++Exceptions	"Yes (/EHsc)"
+				}
+			}
+		}
+		$File	"gh_demo_clock.h"
+		// gh: "No permissions to run 'ep2'": engine.dll's folder/app id table (plain Win32, no cbase.h).
+		$File	"$SRCDIR\game\shared\gh_mod_dir_permissions.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+				}
+			}
+		}
+		$File	"gh_demo_clock_policy.h"
 		// gh: pure policy headers of the HLSR probe and the sound restore fields.
 		$File	"$SRCDIR\game\shared\gh_sound_patch_fields.h"
 	}

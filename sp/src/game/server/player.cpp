@@ -74,6 +74,7 @@
 #include "GhostRecord.h"
 #include "GhostOnlineEngine.h"
 #include "gh_lsmirror.h"
+#include "gh_time_format.h"
 #include "gh_spraynet.h"
 
 #if defined USES_ECON_ITEMS
@@ -7577,6 +7578,9 @@ void CBasePlayer::HideViewModels( void )
 	}
 }
 
+void GhFinishRun(CBasePlayer* pLocalPlayer); // below; also gh_run_triggers.h
+bool GhRunTriggers_Hl2FinishWatched();         // gameinterface.cpp
+
 class CStripWeapons : public CPointEntity
 {
 	DECLARE_CLASS( CStripWeapons, CPointEntity );
@@ -7620,19 +7624,37 @@ void CStripWeapons::InputStripWeapons(inputdata_t &data)
 		&& pLocalPlayer->GetAbsOrigin().DistTo(Vector(-2449.5f, -1380.2f, -446.f)) > 256.f
 		&& pLocalPlayer->GetActiveWeapon();
 
+	// The finish itself is SourceSplit's point now (gh_run_triggers.h, the final explosion sprite being
+	// queued); this input only finishes a session that does not watch it.
+	if (bFinishTrigger && !GhRunTriggers_Hl2FinishWatched())
+		GhFinishRun(pLocalPlayer);
+
+	StripWeapons(data, false);
+}
+
+// The run's real ending: d3_breen_01's weaponstrip_end_game above, and the
+// episode endings of gh_run_triggers.h.
+void GhFinishRun(CBasePlayer* pLocalPlayer)
+{
 	// Only a TIMED run finishes here. With the timer stopped (a d3_breen_01
 	// save loaded outside a run, gh_timer_stop) GetCurrentTime() is 0, and
 	// this used to mark a 0-tick completion, write DONE with time 0 and send
 	// the race host a 0-second finish.
-	if (bFinishTrigger && BlaTimer::timer()->IsRunning())
+	if (BlaTimer::timer()->IsRunning())
 	{
-		float finalTick = BlaTimer::timer()->GetCurrentTime();
+		// BunnymodXT's order: the final time is fixed and published first (LiveSplit block, then the
+		// HUD's last message, which the demo records), before anything slow (endRun's tail and LiveSplit
+		// query can take 150 ms+).
+		const int nFinalTicks = BlaTimer::timer()->RunTicks();
+		float finalTick = (float)nFinalTicks;
+		GhLsBlock_Finish(nFinalTicks, gpGlobals->interval_per_tick);
 
 		BlaTimer::timer()->Stop();
 		// The only place a run is ever marked finished. Stop() above is the
 		// same call gh_timer_stop makes, so the flag - not the stop - is what
 		// the launcher's finish picture keys off.
 		BlaTimer::timer()->MarkCompleted(finalTick);
+		BlaTimer::timer()->DispatchTimeMessage(finalTick);
 		GhostRecord::endRun(finalTick);
 
 		engine->ClientCommand(pLocalPlayer->edict(), "stop");
@@ -7653,9 +7675,9 @@ void CStripWeapons::InputStripWeapons(inputdata_t &data)
 			flLiveSplitSeconds = -1.0f;
 
 		GhostOnlineEngine::getEngine()->sendCheckpoint(
-			2, finalTick * gpGlobals->interval_per_tick, flLiveSplitSeconds);
+			2, (float)(GhRunTimeMs(nFinalTicks, gpGlobals->interval_per_tick) / 1000.0), flLiveSplitSeconds);
 	}
-	else if (bFinishTrigger && GhostRecord::myFile && GhostRecord::shouldRecord)
+	else if (GhostRecord::myFile && GhostRecord::shouldRecord)
 	{
 		// No timed run, but a recording is open: close it exactly as gh_stop
 		// does (same run-clock ticks, GH_VERIFY_END_STOP), with no
@@ -7669,8 +7691,6 @@ void CStripWeapons::InputStripWeapons(inputdata_t &data)
 		GhostRecord::stop(noArgs);
 		engine->ClientCommand(pLocalPlayer->edict(), "stop");
 	}
-
-	StripWeapons(data, false);
 }
 
 void CStripWeapons::InputStripWeaponsAndSuit(inputdata_t &data)

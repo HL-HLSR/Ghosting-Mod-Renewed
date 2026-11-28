@@ -5,6 +5,7 @@
 #include "gh_demo_rdview.h"
 #include "gh_demo_viewer_state.h"
 #include "gh_demo_run_playlist.h"
+#include "gh_demo_restart_policy.h" // GhRun_StartsAtStartPoint
 #ifdef WIN32
 #include <wincrypt.h>
 #pragma comment(lib, "advapi32.lib")
@@ -30,9 +31,20 @@ inline void GhPbCloseFile(GhPlaybackFile f) { if (f >= 0) close(f); }
 #endif
 
 static ConVar gh_demo_map("gh_demo_map", "d1_trainstation_01", FCVAR_ARCHIVE | FCVAR_DONTRECORD,
-    "Map for gh_demo_start when gh_demo_save is empty.");
+    "Map for gh_demo_start when gh_demo_save is empty or missing. The first map of HL2, Episode One or Two means this game's first map.");
 static ConVar gh_demo_save("gh_demo_save", "start", FCVAR_ARCHIVE | FCVAR_DONTRECORD,
-    "Save for gh_demo_start; empty starts gh_demo_map. Existing load start binds still work.");
+    "Save for gh_demo_start; empty or not in this game's save folder starts gh_demo_map. Existing load start binds still work.");
+
+// One config serves Half-Life 2 and the episodes (the launcher copies it between
+// ghostingmod, episodic and ep2), so gh_demo_map holds whichever game's first map
+// was saved last: any game's first map means this game's own one.
+static const char* GhDemoFirstMapOfThisGame() {
+    char game[MAX_PATH];
+    V_FileBase(engine->GetGameDirectory(), game, sizeof(game));
+    if (!Q_stricmp(game, "episodic")) return "ep1_citadel_00";
+    if (!Q_stricmp(game, "ep2")) return "ep2_outland_01";
+    return "d1_trainstation_01";
+}
 static ConVar gh_demo_name("gh_demo_name", "", FCVAR_ARCHIVE | FCVAR_DONTRECORD,
     "Run base name (empty uses gh_name) and demo folder prefix (empty uses myrunN); folders snapshot at attempt start. Use 1..40 ASCII letters, digits, _ or -.");
 static ConVar gh_demo_allow_commands("gh_demo_allow_commands", "0", FCVAR_DONTRECORD,
@@ -466,6 +478,26 @@ public:
                 char command[256];
                 const char* save = gh_demo_save.GetString();
                 const char* map = gh_demo_map.GetString();
+                // The shared config also carries the start save's name into a game
+                // whose save folder has none (a fresh episode): start the map then.
+                if (save[0] && GhInput::SafeIdentifier(save, 64)) {
+                    char saveFile[MAX_PATH];
+                    Q_snprintf(saveFile, sizeof(saveFile), "save/%s", save);
+                    Q_DefaultExtension(saveFile, ".sav", sizeof(saveFile));
+                    if (!filesystem->FileExists(saveFile, "MOD")) {
+                        Warning("[GH demos] No save %s in this game; starting the map instead.\n", saveFile);
+                        save = "";
+                    }
+                }
+                if (GhRun_StartsAtStartPoint(map)) map = GhDemoFirstMapOfThisGame();
+                if (!save[0] && GhInput::SafeIdentifier(map, 31)) {
+                    char mapFile[MAX_PATH];
+                    Q_snprintf(mapFile, sizeof(mapFile), "maps/%s.bsp", map);
+                    if (!filesystem->FileExists(mapFile, "GAME")) {
+                        Warning("[GH demos] No map %s in this game; starting its first map instead.\n", mapFile);
+                        map = GhDemoFirstMapOfThisGame();
+                    }
+                }
                 if ((save[0] && !GhInput::SafeIdentifier(save, 64)) || (!save[0] && !GhInput::SafeIdentifier(map, 31))) {
                     m_waitingJoin = false; Warning("[GH demos] Invalid map/save setting.\n"); return;
                 }
@@ -487,9 +519,10 @@ public:
             if (Plat_FloatTime() > m_deadline) { m_waitingJoin = false; Warning("[GH demos] Map/save did not load.\n"); }
             else if (!m_leaveFirst && engine->IsInGame() && !engine->IsPlayingDemo()) {
                 m_waitingJoin = false;
-                // Trainstation_01 uses the existing official run-start trigger.
+                // A game's first map uses its official run-start point
+                // (logic_start_train, the episode points of gh_run_triggers.h).
                 char mapName[32]; V_FileBase(engine->GetLevelName(), mapName, sizeof(mapName));
-                if (Q_stricmp(mapName, "d1_trainstation_01")) engine->ServerCmd("_gh_demo_begin\n");
+                if (!GhRun_StartsAtStartPoint(mapName)) engine->ServerCmd("_gh_demo_begin\n");
                 Msg("[GH demos] Session ready; save/load recording remains armed.\n");
             }
         }

@@ -98,7 +98,7 @@ typedef struct SGT_HostRegistration {
     const SGT_LegacyProxy* proxies;
     uint32_t proxy_count;
     SGT_HostCallbacks callbacks;
-    void* demo_recorder; /* optional GHDemoRecorder003, opaque and host-owned */
+    void* demo_recorder; /* unused since the recorder moved into client.dll; kept for the ABI layout */
 } SGT_HostRegistration;
 
 typedef struct SGT_API {

@@ -8,6 +8,7 @@
 #include "view.h"
 #include "gh_demo_client_api.h"
 #include "gh_demo_hud_clock.h"
+#include "gh_time_format.h"
 
 using namespace vgui;
 
@@ -566,11 +567,15 @@ void CHudTimer::Paint(void)
 	// sends nothing after the clock stops (run finish, gh_stop), so the old
 	// 250 ms wall cap let the final time count on and then jump back down.
 	// The wall-clock check stays to drop it during loads.
+	//
+	// Only for LiveSplit's number (gh_timer_mirror): the game's own clock is whole run ticks
+	// (BlaTimer::GetCurrentTime), drawn as they are so the HUD, the .run, the demo and the
+	// LiveSplit block show the same milliseconds.
 	float flExtrap = 0.0f;
 	const double dWallAge = Plat_FloatTime() - m_dTimeRecvStamp;
 	const float flGameAge = gpGlobals->curtime - m_flTimeRecvGameTime;
 	const float flTick = (float)dTick;
-	if (m_bTimeAdvancing && dWallAge >= 0.0 && dWallAge < 0.25 &&
+	if (m_nTimeSource == 1 && m_bTimeAdvancing && dWallAge >= 0.0 && dWallAge < 0.25 &&
 		flGameAge > 0.0f && flGameAge < flTick * 2.0f)
 		flExtrap = Min(flGameAge, flTick);
 
@@ -591,7 +596,11 @@ void CHudTimer::Paint(void)
 		dSeconds = 0.0;
 	m_flSecondsTime=(float)dSeconds;
 
-	int64 nTotalMs = (int64)(dSeconds * 1000.0 + 0.5);
+	// The game's clock: whole ticks to milliseconds the way LiveSplit/SourceSplit quantise them
+	// (gh_time_format.h). LiveSplit's own number and a recorded fallback stay rounded seconds.
+	int64 nTotalMs = (m_nTimeSource != 1 && !recordedLocal)
+		? GhRunTimeMs((long long)(totalTicks + 0.5f), (float)dTick)
+		: (int64)(dSeconds * 1000.0 + 0.5);
 	const int hours   = (int)(nTotalMs / 3600000); nTotalMs %= 3600000;
 	const int minutes = (int)(nTotalMs / 60000);   nTotalMs %= 60000;
 	const int seconds = (int)(nTotalMs / 1000);

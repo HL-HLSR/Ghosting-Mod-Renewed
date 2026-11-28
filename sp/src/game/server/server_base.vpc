@@ -1017,6 +1017,17 @@ $Project
 		$File	"GhostEngine.cpp"
 		$File	"gh_debug_visuals.cpp"
 		$File	"gh_lsmirror.cpp"
+		// gh: "No permissions to run 'ep2'": engine.dll's folder/app id table (plain Win32, no cbase.h).
+		$File	"$SRCDIR\game\shared\gh_mod_dir_permissions.cpp"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+				}
+			}
+		}
 		$File	"gh_spraynet.cpp"
 		$File	"gh_spraynet.h"
 		// gh: pure (zlib only, no cbase.h), shared with client.dll and the unit test.

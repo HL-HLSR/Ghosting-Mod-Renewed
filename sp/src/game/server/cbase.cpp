@@ -1114,6 +1114,19 @@ bool CEventQueue::HasEventPending( CBaseEntity *pTarget, const char *sInputName 
 	return false;
 }
 
+// gh: an event queued by target name (an output such as logic_auto's) with this
+// input, still waiting to fire.
+bool CEventQueue::HasEventPendingByName( const char *pszTargetName, const char *sInputName )
+{
+	for ( EventQueuePrioritizedEvent_t *pCur = m_Events.m_pNext; pCur != NULL; pCur = pCur->m_pNext )
+	{
+		if ( pCur->m_iTarget != NULL_STRING && !Q_stricmp( STRING(pCur->m_iTarget), pszTargetName )
+			&& !Q_stricmp( STRING(pCur->m_iTargetInput), sInputName ) )
+			return true;
+	}
+	return false;
+}
+
 void ServiceEventQueue( void )
 {
 	VPROF("ServiceEventQueue()");

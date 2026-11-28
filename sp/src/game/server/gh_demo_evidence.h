@@ -134,27 +134,6 @@ static IGhDemoBeginStatus* GhDemoBeginStatusClient() {
 #endif
 }
 
-// The actual attached demo provider's SHA-256, regardless of its file name:
-// NULL when no verified provider is attached,
-// "" when it is loaded but its file could not be hashed.
-static const char* GhDemoProviderSha(char out[SHA256_HEX_LEN]) {
-    out[0] = 0;
-#ifdef WIN32
-    HMODULE module = (HMODULE)GhOptimizeBridge_ProviderModule();
-    if (!module) return NULL;
-    char path[MAX_PATH];
-    const DWORD length = GetModuleFileNameA(module, path, sizeof(path));
-    if (!length || length >= sizeof(path) || !GhostRecord::HashFileSha256(path, out)) out[0] = 0;
-    return out;
-#else
-    void* module = GhOptimizeBridge_ProviderModule();
-    if (!module) return NULL;
-    Dl_info info;
-    if (!dladdr(module, &info) || !info.dli_fname || !GhostRecord::HashFileSha256(info.dli_fname, out)) out[0] = 0;
-    return out;
-#endif
-}
-
 // Remove the folder reserved for a session that did not begin. It is
 // still empty; RemoveDirectory never removes a folder with anything in it.
 static void GhDemoReleaseStem(const char* stem) {
@@ -174,10 +153,8 @@ static void GhDemoReleaseStem(const char* stem) {
 // demo block made the external verifier judge it as a failed demo run).
 static void GhDemoBeginFailed(const char* stem) {
     IGhDemoBeginStatus* status = GhDemoBeginStatusClient();
-    char sha[SHA256_HEX_LEN];
-    const char* providerSha = GhDemoProviderSha(sha);
     char text[160];
-    GhDemoBeginFailureText(status ? status->LastBeginResult() : GH_DEMO_BEGIN_UNKNOWN, providerSha, text, sizeof(text));
+    GhDemoBeginFailureText(status ? status->LastBeginResult() : GH_DEMO_BEGIN_UNKNOWN, text, sizeof(text));
     Warning("Could not begin the demo session: %s; recording the ghost .run only.\n", text);
     GhDemoReleaseStem(stem);
 }

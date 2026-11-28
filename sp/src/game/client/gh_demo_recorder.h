@@ -1,6 +1,7 @@
 #pragma once
-// Compatibility/host shim only. Session state, queues and GHRD sealer live in
-// sourceoptimizetool.dll. GHDemoRecorder003 keeps its original twelve slots.
+// Host side of the native demo recorder. Session state, queues and the GHRD
+// chain live in gh_demo_provider.cpp (this DLL), behind the SGT_DemoAPI table.
+// GHDemoRecorder003 keeps its original twelve slots.
 #include "gh_demo_recording.h"
 #include "gh_demo_bridge.h"
 #include "gh_demo_rd.h"
@@ -79,7 +80,6 @@ class CGhDemoRecorder : public IGhDemoRecorder, public IGhDemoBeginStatus {
     CThreadMutex m_mutex, m_clockMutex;
     SGT_DemoAPI m_api;
     void* m_instance;
-    GhDemoModHandle m_provider;
     volatile GhDemoAtomic m_shutdown, m_calls, m_clockReaders, m_mainReaders;
     // GH_DEMO_BEGIN_*: why the last attach and the last Begin failed (main thread).
     int m_attachResult, m_beginResult;
@@ -146,32 +146,20 @@ class CGhDemoRecorder : public IGhDemoRecorder, public IGhDemoBeginStatus {
         GhDemoPosix::ReleaseModuleRef(ref);
 #endif
     }
-    void ReleaseProviderReference() {
-        GhDemoModHandle old=NULL;
-        { AUTO_LOCK(m_mutex);if(!m_instance&&!m_calls) { old=m_provider;m_provider=NULL; } }
-        ReleaseRef(old); // never inside an addon callback/active call
-    }
     bool EnsureAttached() {
         if(!ThreadInMainThread())return false;
-        ReleaseProviderReference();
-        m_attachResult=GH_DEMO_BEGIN_NOT_READY; // shutting down, or a detached provider still in a call
-        { AUTO_LOCK(m_mutex);if(IsShutdown())return false;if(m_instance)return true;if(m_provider)return false; }
-        GhDemoModHandle module=(GhDemoModHandle)GhOptimizeBridge_ProviderModule(),reference=NULL;
-        if(!module||!AcquireRefFromAddr((const void*)module,&reference)) { m_attachResult=GH_DEMO_BEGIN_NO_PROVIDER;return false; }
-#ifdef WIN32
-        SGT_GetDemoApiFn get=(SGT_GetDemoApiFn)GetProcAddress(reference,"SGT_GetDemoApi");
-#else
-        SGT_GetDemoApiFn get=(SGT_GetDemoApiFn)dlsym(reference,"SGT_GetDemoApi");
-#endif
+        m_attachResult=GH_DEMO_BEGIN_NOT_READY; // shutting down, or the recorder did not attach
+        { AUTO_LOCK(m_mutex);if(IsShutdown())return false;if(m_instance)return true; }
+        // The recorder is in this DLL (gh_demo_provider.cpp), not exported.
         SGT_DemoAPI api={};void* instance=NULL;
-        if(!get||get(1,sizeof(api),&api)!=0||api.size!=sizeof(api)||api.version!=1||api.pointer_bytes!=sizeof(void*)||
-            !api.Attach||!api.Detach||!api.Begin||!api.End||!api.Pump||!api.Notify||!api.AllowRecord||!api.ReadEvent||!api.ReportFinished||!api.SetIdentity||!api.Emit||!api.Status||!api.Chain||!api.ShutdownHost) { m_attachResult=GH_DEMO_BEGIN_OLD_PROVIDER;ReleaseRef(reference);return false; }
+        SGT_DemoSetProviderReady(1);
+        if(SGT_GetDemoApi(1,sizeof(api),&api)!=0)return false;
         SGT_DemoHost h={};h.size=sizeof(h);h.version=1;h.pointer_bytes=sizeof(void*);h.user=this;
         h.IsMain=HostMain;h.Now=HostNow;h.Snapshot=HostSnapshot;h.FileExists=HostFileExists;h.Dispatch=HostDispatch;
         h.QueueRecorded=HostQueue;h.ReadCvar=HostCvar;h.RandomBytes=HostRandom;h.BeforeSegment=HostBeforeSegment;h.Detached=HostDetached;
-        if(api.Attach(&h,&instance)!=0) { ReleaseRef(reference);return false; }
+        if(api.Attach(&h,&instance)!=0)return false;
         char build[64],client[65],server[65];
-        { AUTO_LOCK(m_mutex);m_api=api;m_instance=instance;m_provider=reference;Q_strncpy(build,m_build,sizeof(build));Q_strncpy(client,m_clientSha,sizeof(client));Q_strncpy(server,m_serverSha,sizeof(server)); }
+        { AUTO_LOCK(m_mutex);m_api=api;m_instance=instance;Q_strncpy(build,m_build,sizeof(build));Q_strncpy(client,m_clientSha,sizeof(client));Q_strncpy(server,m_serverSha,sizeof(server)); }
         api.SetIdentity(instance,build,client,server);
         return true;
     }
@@ -281,7 +269,7 @@ class CGhDemoRecorder : public IGhDemoRecorder, public IGhDemoBeginStatus {
         SGT_DemoStatus s={};s.size=sizeof(s);Call c(this);if(c.instance)c.api.Status(c.instance,&s);return s;
     }
 public:
-    CGhDemoRecorder():m_instance(NULL),m_provider(NULL),m_shutdown(false),m_calls(0),m_clockReaders(0),m_mainReaders(0),
+    CGhDemoRecorder():m_instance(NULL),m_shutdown(false),m_calls(0),m_clockReaders(0),m_mainReaders(0),
         m_attachResult(GH_DEMO_BEGIN_UNKNOWN),m_beginResult(GH_DEMO_BEGIN_UNKNOWN),m_clockOwner(NULL),m_clockEpoch(0) {
         memset(&m_api,0,sizeof(m_api));memset(&m_clock,0,sizeof(m_clock));m_build[0]=m_clientSha[0]=m_serverSha[0]=0;
     }
@@ -359,7 +347,6 @@ public:
         { AUTO_LOCK(m_mutex);api=m_api;instance=m_instance; }
         while(GhDemoLoad(&m_calls)||GhDemoLoad(&m_mainReaders))GhDemoYield();
         if(instance&&api.ShutdownHost(instance)!=0)Warning("[GH demos] Client shutdown abandoned unfinished demo evidence or native closure.\n");
-        ReleaseProviderReference();
     }
 };
 static CGhDemoRecorder g_GhDemoRecorder;

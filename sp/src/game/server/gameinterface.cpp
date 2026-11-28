@@ -119,6 +119,10 @@ static bool s_GhWaitFirstServerFrame = false;
 // mirrored on other machines (brush models like func_physbox).
 #include "hl2/weapon_physcannon.h"	// GetPlayerHeldEntity
 #include "gh_input_validation.h"	// GhInput::NormalizeModelPath
+#include "gh_demo_restart_policy.h"	// GhRun_StartsAtStartPoint
+#include "gh_run_triggers.h"		// the episodes' run start and finish points
+bool GhRunTriggers_Hl2FinishWatched() { return GhRunTriggers::WatchesHl2Finish(); }	// player.cpp
+int GhModDirPermissionsState();	// gh_mod_dir_permissions.cpp
 static bool GhostCollectHeldProp(CBasePlayer* pl, char* model, int modelLen, Vector& pos, QAngle& ang)
 {
 	model[0] = 0;
@@ -1162,6 +1166,11 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 	// in DLLInit (no engine yet) or ClientActive (too late). gh_fast_reconnect.h
 	GhFastReconnect_LevelInit( engine->IsDedicatedServer(), gpGlobals->maxClients );
 	GhostRecord::PrepareDemoMapLoad(pMapName, loadGame, background); // a background map only ever drops a restart
+	GhRunTriggers::LevelInit(pMapName, loadGame, background);
+	{	// gh_mod_dir_permissions.cpp, once (developer 1): 1 = server.dll patched, 2 = client.dll had (it loads first)
+		static bool s_said = false;
+		if (!s_said) { s_said = true; DevMsg("[gh] engine game-folder table: %d\n", GhModDirPermissionsState()); }
+	}
 	// eLoadType is assigned later below. The actual LevelInit argument is
 	// authoritative already, including arbitrary maps loaded as backgrounds.
 	GhOptimizeBridge_HostEvent(SGT_PHASE_LEVEL_INIT, pMapName, engine->IsDedicatedServer(), gpGlobals->maxClients, &background);
@@ -1483,10 +1492,15 @@ void CServerGameDLL::GameFrame( bool simulating )
 	// SourceSplit instead of running ~5-15 ticks ahead.
 	if (BlaTimer::timer()->IsPendingStart())
 	{
-		if (Q_stricmp(gpGlobals->mapname.ToCStr(), "d1_trainstation_01") != 0)
+		if (!GhRun_StartsAtStartPoint(gpGlobals->mapname.ToCStr()))
 		{
 			// Left the map while armed without ever crossing - disarm.
 			BlaTimer::timer()->ClearPendingStart();
+		}
+		else if (Q_stricmp(gpGlobals->mapname.ToCStr(), "d1_trainstation_01") != 0)
+		{
+			// An episode's first map: its start point is watched by
+			// GhRunTriggers::Frame below.
 		}
 		else if (CBasePlayer* pPlayer = UTIL_GetLocalPlayer())
 		{
@@ -1500,6 +1514,9 @@ void CServerGameDLL::GameFrame( bool simulating )
 			}
 		}
 	}
+
+	// Episode One and Two: their run start and finish points (gh_run_triggers.h).
+	GhRunTriggers::Frame();
 
 	// Dispatch while running OR while a start is armed: GetCurrentTime() returns 0
 	// when not running, so this zeroes the HUD during the armed window (between

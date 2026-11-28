@@ -13,8 +13,9 @@
 // 002: both classes grew after the first published layout (001), so a module and a
 // game DLL from different sides of that change refuse each other instead of calling
 // past the end of a vtable.
+// 004: IGhVerify::SealGhrdMac (the native demo recorder moved into client.dll).
 
-#define GH_VERIFY_INTERFACE "GhVerify003"
+#define GH_VERIFY_INTERFACE "GhVerify004"
 #define GH_VERIFY_DLL_NAME "ghosting_verify.dll"
 #define GH_VERIFY_FACTORY_NAME "GhVerify_Create"
 // The module exports:
@@ -229,6 +230,11 @@ public:
 		if (text && textSize > 0) text[0] = 0;
 		return 0;
 	}
+
+	// --- GHRD recording (client gh_demo_provider.cpp) ---
+	// The chain MAC of one record the recorder seals (same inputs as CheckGhrdMac):
+	// 1 = the 16-byte mac is written; 0 = not sealed (the record gets a zero MAC).
+	virtual int SealGhrdMac(const unsigned char* /*prevMac*/, unsigned /*seq*/, const unsigned char* /*head*/, int /*headLength*/, unsigned char* /*mac*/) { return 0; }
 };
 
 // The loaded module's hooks, or a static no-op object: never NULL.

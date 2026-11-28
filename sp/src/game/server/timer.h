@@ -8,6 +8,7 @@
 #include "gh_lsmirror.h"
 
 extern IFileSystem* filesystem;
+extern ConVar gh_sl_penalty;	// gameinterface.cpp
 
 #ifdef WIN32
 #define NEWLINE "\r\n"
@@ -27,6 +28,7 @@ public:
 		m_bPendingStart = false;
 		m_iLastTick = -1;// sentinel: rebased on the first FrameUpdate()
 		m_dLastRealTime = 0.0;
+		m_nRunTicks = 0;
 		m_vStart.Init();
 		m_vGoal.Init();
 	}
@@ -47,10 +49,12 @@ public:
 		m_iLastTick = GhostEngine::GetHostTick();
 		m_dLastRealTime = Plat_FloatTime();
 		m_bPendingStart = false;
+		m_nRunTicks = 0;
 		// A new run cannot inherit the previous one's finish.
 		ClearCompleted();
 		SetLevelLoad(false);
 		SetRunning(true);
+		GhLsBlock_RunStart(STRING(gpGlobals->mapname), gpGlobals->interval_per_tick);
 	}
 
 	// A start that has been ARMED (e.g. logic_start_train on d1_trainstation_01)
@@ -81,7 +85,13 @@ public:
 		// Stopped with no gap open: nothing to rebase, leave the clock alone.
 		if (!m_bIsRunning && !inLevelLoad)
 			return;
-		 
+
+		// The run clock's save/load penalty (SourceSplit's SLPenalty, locked to 1 tick for HL2 and the
+		// episodes): once per session that reached Full, here. A load cut short never gets here, so it
+		// costs nothing, as in SourceSplit. The ghost clock keeps its own penalty in ClientActive.
+		if (m_bIsRunning && inLevelLoad && gh_sl_penalty.GetInt() > 0)
+			m_nRunTicks += gh_sl_penalty.GetInt();
+
 		// ScriptedSnark: REMOVE (- 1) IF IT'S INACCURATE!
 		m_iLastTick = GhostEngine::GetHostTick();
 		m_dLastRealTime = Plat_FloatTime();
@@ -146,6 +156,9 @@ public:
 			// host_tickcount is monotonic and keeps advancing through pauses, so
 			// this single path counts both active and paused time correctly.
 			GhostEngine::AddPlayTicks(delta);
+			// The run clock: whole ticks only (the wall-clock fallback below never feeds it).
+			if (m_bIsRunning)
+				m_nRunTicks += delta;
 		}
 		else if (bPaused && !GhostEngine::HasHostTick())
 		{
@@ -158,6 +171,8 @@ public:
 
 		m_iLastTick = curTick;
 		m_dLastRealTime = curRealTime;
+		if (m_bIsRunning)
+			GhLsBlock_Tick(m_nRunTicks, gpGlobals->interval_per_tick, STRING(gpGlobals->mapname));
 	}
 
 	void SetLevelLoad(bool newVal) {
@@ -172,6 +187,7 @@ public:
 	{
 		m_bIsRunning = false;
 		m_bPendingStart = false;
+		GhLsBlock_Stop();	// a finish already set "finished", which stays
 		/*float flSecondsTime = GetCurrentTime();
 		if (flSecondsTime < m_flSecondsRecord || m_flSecondsRecord == 0.0f)
 		{
@@ -236,20 +252,25 @@ public:
 		m_bIsRunning = newb;
 	}
 
-	// Current run time expressed in ticks (the HUD multiplies this by the tick
-	// interval). Derived straight from the shared play-time clock that
-	// FrameUpdate() maintains, so it inherits the load-rebasing above.
+	// Current run time in whole ticks (the HUD multiplies this by the tick interval): the run clock,
+	// fed from the same host-tick deltas as the ghost clock but integer and with the SourceSplit penalty
+	// per completed session (OnClientReady). The ghost clock (GhostEngine play time) is not this.
+	// A float of whole ticks is exact up to 2^24 ticks (46 h at 100 ticks/s).
 	float GetCurrentTime()
 	{
-		return m_bIsRunning ? GhostEngine::GetPlayTime() / gpGlobals->interval_per_tick : 0.0f;
+		return m_bIsRunning ? (float)m_nRunTicks : 0.0f;
 	}
 
-	void DispatchTimeMessage()
+	int RunTicks() { return m_nRunTicks; }
+
+	// flTicks < 0: the running time. The finish sends its final ticks once after the stop, so the HUD
+	// (and the demo, which records this message) ends on the exact final value.
+	void DispatchTimeMessage(float flTicks = -1.0f)
 	{
 		CSingleUserRecipientFilter user(UTIL_GetLocalPlayer());
 		user.MakeReliable();
 		UserMessageBegin(user, "BlaTimer_Time");
-		WRITE_FLOAT(GetCurrentTime());
+		WRITE_FLOAT(flTicks >= 0.0f ? flTicks : GetCurrentTime());
 		// Source of the value the HUD is about to draw:
 		//   0 = our own clock, mirroring is off
 		//   1 = the value came from LiveSplit (written by the mirror path)
@@ -293,6 +314,7 @@ private:
 
 	int m_iLastTick;//last engine tick seen by FrameUpdate(), the rebasing base
 	double m_dLastRealTime;//last wall-clock time, used to advance through pauses
+	int m_nRunTicks;//the run clock in whole ticks (see GetCurrentTime)
 
 
 	void WriteMapFile()
