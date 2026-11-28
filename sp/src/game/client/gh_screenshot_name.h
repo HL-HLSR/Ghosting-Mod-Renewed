@@ -175,3 +175,16 @@ inline bool GhScreenshot_BuildClick(unsigned char* out, int outSize) {
 	}
 	return true;
 }
+
+// The picture taken while a demo plays waits for its movie's first frame (gh_screenshot.cpp). One client frame of
+// that wait: the frame is on disk - END (our endmovie is due); the movie writer skips this frame (the console is
+// open, a loading screen is drawn) - WAIT, and the frame is not counted; else, after limit counted frames, GIVE_UP.
+enum { GH_SCREENSHOT_WAIT = 0, GH_SCREENSHOT_END = 1, GH_SCREENSHOT_GIVE_UP = 2 };
+static inline int GhScreenshot_FirstFrameStep(int* frames, bool exists, bool skipped, int limit)
+{
+	if (exists)
+		return GH_SCREENSHOT_END;
+	if (skipped)
+		return GH_SCREENSHOT_WAIT;
+	return ++*frames >= limit ? GH_SCREENSHOT_GIVE_UP : GH_SCREENSHOT_WAIT;
+}

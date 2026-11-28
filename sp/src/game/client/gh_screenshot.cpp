@@ -14,7 +14,7 @@
 //     gh_screenshot then takes one startmovie frame as screenshots/<name>.tga instead - its endmovie is
 //     sent only once that frame is on disk, so a movie the player records themselves is never ended by
 //     it (the engine starts no second movie: there is then no picture); not with the console open
-//     (the movie writer skips those frames).
+//     (the movie writer skips those frames, and loading screens: the wait for the frame does not count them).
 //   - The click is a WAV made in memory (gh_screenshot_name.h) and played by
 //     Win32 PlaySound: no sound file ships. Silent under -nosound and at
 //     volume 0.
@@ -101,11 +101,27 @@ static bool GhScreenshot_StartPlaybackShot(const char* name)
 	return true;
 }
 
+// Whether one movie frame can be written to the screenshots folder now: a file of a frame's size (24-bit .tga).
+static bool GhScreenshot_CanWrite(const char* name)
+{
+	char probe[GH_SCREENSHOT_PATH_MAX];
+	Q_snprintf(probe, sizeof(probe), "%s/%s.tmp", GH_SCREENSHOT_DIR, name);
+	FileHandle_t file = g_pFullFileSystem->Open(probe, "wb", GH_SCREENSHOT_PATH_ID);
+	if (!file)
+		return false;
+	static const char s_block[65536] = { 0 };
+	bool written = true;
+	for (int left = ScreenWidth() * ScreenHeight() * 3 + 18; written && left > 0; left -= (int)sizeof(s_block))
+		written = g_pFullFileSystem->Write(s_block, sizeof(s_block), file) == (int)sizeof(s_block);
+	g_pFullFileSystem->Close(file);
+	g_pFullFileSystem->RemoveFile(probe, GH_SCREENSHOT_PATH_ID);
+	return written;
+}
+
 static void GhScreenshot_PlaybackShotFrame()
 {
 	if (s_nMovieFrames < 0)
 		return;
-	++s_nMovieFrames;
 	char first[GH_SCREENSHOT_PATH_MAX], kept[GH_SCREENSHOT_PATH_MAX], extra[GH_SCREENSHOT_PATH_MAX];
 	if (!GhScreenshot_TgaPath(s_szMovieName, 0, first, (int)sizeof(first)) || !GhScreenshot_TgaPath(s_szMovieName, -1, kept, (int)sizeof(kept)))
 	{
@@ -119,21 +135,34 @@ static void GhScreenshot_PlaybackShotFrame()
 		// movie of their own the engine never starts ours (the engine has no call that tells: its tool
 		// interface's IsRecordingMovie stays false for a console startmovie, lab 2026-11-28), no frame of ours
 		// comes, and an endmovie would end theirs: none is sent, and the picture is given up.
-		if (exists)
+		// The movie writer skips frames drawn with the console open or under a loading screen: the wait does
+		// not count them, or it would give up there and leave our movie recording once they are over.
+		switch (GhScreenshot_FirstFrameStep(&s_nMovieFrames, exists, engine->Con_IsVisible() || engine->IsDrawingLoadingImage(),
+			GH_SCREENSHOT_TGA_FRAMES))
 		{
+		case GH_SCREENSHOT_END:
 			GhDemoDispatch("endmovie");
 			s_bMovieEnded = true;
 			s_nMovieFrames = 0;
-		}
-		else if (s_nMovieFrames >= GH_SCREENSHOT_TGA_FRAMES)
-		{
-			Warning("gh_screenshot: no picture - the engine did not start the picture's movie: a movie is being recorded already (startmovie), "
-				"and the picture would end it\n");
+			break;
+		case GH_SCREENSHOT_GIVE_UP:
+			// No frame of ours although frames were written: the engine did not start our movie (the player's
+			// own is recording), or ours runs and its frames cannot be written. Where a file cannot be written
+			// the movie is ours to end - it would go on for the rest of the session.
+			if (GhScreenshot_CanWrite(s_szMovieName))
+				Warning("gh_screenshot: no picture - the engine did not start the picture's movie: a movie is being recorded already (startmovie), "
+					"and the picture would end it\n");
+			else
+			{
+				GhDemoDispatch("endmovie");
+				Warning("gh_screenshot: no picture - nothing can be written to %s/ (the picture's movie was ended)\n", GH_SCREENSHOT_DIR);
+			}
 			s_nMovieFrames = -1;
+			break;
 		}
 		return;
 	}
-	if (s_nMovieFrames < 2)
+	if (++s_nMovieFrames < 2)
 		return;	// the movie may write one more frame after its endmovie
 	// Still open in the engine: again on the next frames, for a while.
 	const bool done = exists && g_pFullFileSystem->RenameFile(first, kept, GH_SCREENSHOT_PATH_ID);
