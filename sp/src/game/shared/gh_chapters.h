@@ -127,6 +127,7 @@ enum Refusal {
 	REFUSED_SPECTATING,	// gh_spectate
 	REFUSED_GAME,		// Episode One / Two
 	REFUSED_NO_MAP,		// the level's first map is not in this game
+	REFUSED_FINISHING,	// a finished run's file is still being closed (its zip is not packed yet)
 	REFUSALS
 };
 
@@ -157,6 +158,10 @@ inline const char* RefusedConsoleText(int why) {
 		// "Раны по главам есть только в Half-Life 2."
 		return "[Chapter run] Chapter runs are for Half-Life 2 only.\n"
 			"[Chapter run] \320\240\320\260\320\275\321\213 \320\277\320\276 \320\263\320\273\320\260\320\262\320\260\320\274 \320\265\321\201\321\202\321\214 \321\202\320\276\320\273\321\214\320\272\320\276 \320\262 Half-Life 2.\n";
+	case REFUSED_FINISHING:
+		// "Пройденный ран ещё сохраняется - команда ничего не сделала. Подождите секунду и нажмите ещё раз."
+		return "[Chapter run] The finished run is still being saved - the command did nothing. Wait a second, then press again.\n"
+			"[Chapter run] \320\237\321\200\320\276\320\271\320\264\320\265\320\275\320\275\321\213\320\271 \321\200\320\260\320\275 \320\265\321\211\321\221 \321\201\320\276\321\205\321\200\320\260\320\275\321\217\320\265\321\202\321\201\321\217 - \320\272\320\276\320\274\320\260\320\275\320\264\320\260 \320\275\320\270\321\207\320\265\320\263\320\276 \320\275\320\265 \321\201\320\264\320\265\320\273\320\260\320\273\320\260. \320\237\320\276\320\264\320\276\320\266\320\264\320\270\321\202\320\265 \321\201\320\265\320\272\321\203\320\275\320\264\321\203 \320\270 \320\275\320\260\320\266\320\274\320\270\321\202\320\265 \320\265\321\211\321\221 \321\200\320\260\320\267.\n";
 	default:
 		// "Первой карты этой главы нет в игре."
 		return "[Chapter run] The first map of this chapter is not in the game.\n"
@@ -188,11 +193,33 @@ inline const char* RefusedScreenText(int why) {
 	case REFUSED_GAME:
 		// "Раны по главам есть только в Half-Life 2"
 		return "Chapter runs are for Half-Life 2 only\n\320\240\320\260\320\275\321\213 \320\277\320\276 \320\263\320\273\320\260\320\262\320\260\320\274 \320\265\321\201\321\202\321\214 \321\202\320\276\320\273\321\214\320\272\320\276 \320\262 Half-Life 2";
+	case REFUSED_FINISHING:
+		// "Глава не начата: пройденный ран ещё сохраняется"
+		return "Chapter run not started: the finished run is still being saved\n\320\223\320\273\320\260\320\262\320\260 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202\320\260: \320\277\321\200\320\276\320\271\320\264\320\265\320\275\320\275\321\213\320\271 \321\200\320\260\320\275 \320\265\321\211\321\221 \321\201\320\276\321\205\321\200\320\260\320\275\321\217\320\265\321\202\321\201\321\217";
 	default:
 		// "Глава не начата: её первой карты нет в игре"
 		return "Chapter run not started: its first map is not in the game\n\320\223\320\273\320\260\320\262\320\260 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202\320\260: \320\265\321\221 \320\277\320\265\321\200\320\262\320\276\320\271 \320\272\320\260\321\200\321\202\321\213 \320\275\320\265\321\202 \320\262 \320\270\320\263\321\200\320\265";
 	}
 }
+
+// The command's request, from the command to the run's start (server\gh_chapter_run.h holds it).
+// A level coming up is a new game the command did not load (New Game, `map`) when a game began for it (GameInit:
+// `map` and `load` run it, a level change does not), it is no save, and the command's own `map` is not the one on
+// its way. Such a game is never a chapter run: a request left waiting dies there and a chapter run still on ends.
+inline bool ForeignNewGame(bool gameInit, bool loadGame, bool issued) { return gameInit && !loadGame && !issued; }
+
+// The request after a level came up (CServerGameDLL::LevelInit): it lives on (the level, else 0) only on its
+// level's first map, loaded by the command - level 1 from a save of that map too (its run begins at the map's
+// start point either way).
+inline int RequestAtLevelInit(int pending, const char* map, bool loadGame, bool background, bool foreign) {
+	const Level* l = Get(pending);
+	return l && !foreign && !background && Same(map, l->maps[0]) && (!loadGame || pending == 1) ? pending : 0;
+}
+
+// The command's `map` that has met no level after this long never will (the load failed): the request is dropped,
+// and the command works again.
+enum { REQUEST_SECONDS = 60 };
+inline bool RequestExpired(double now, double issuedAt) { return now - issuedAt > REQUEST_SECONDS; }
 
 // How a chapter run ended without its finish.
 enum NotFinished {

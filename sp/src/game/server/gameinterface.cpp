@@ -1050,6 +1050,7 @@ float CServerGameDLL::GetTickInterval( void ) const
 bool CServerGameDLL::GameInit( void )
 {
 	GhostRecord::DemoRestartGameInit(); // gh: a load's GameInit comes before its level (gh_demo_restart_policy.h)
+	GhChapterRun::GameInit(); // gh: a new game the chapter command did not load is no chapter run (gh_chapter_run.h)
 	ResetGlobalState();
 	engine->ServerCommand( "exec game.cfg\n" );
 	engine->ServerExecute( );
@@ -1069,6 +1070,7 @@ bool CServerGameDLL::GameInit( void )
 void CServerGameDLL::GameShutdown( void )
 {
 	GhostRecord::DemoRestartGameShutdown(); // gh: right after GameInit = a load the engine could not finish
+	GhChapterRun::GameShutdown(); // gh: ...and then no chapter request waits for it (gh_chapter_run.h)
 	ResetGlobalState();
 }
 
@@ -1993,6 +1995,7 @@ void CServerGameDLL::PreClientUpdate( bool simulating )
 
 void CServerGameDLL::Think( bool finalTick )
 {
+	GhChapterRun::Think(); // gh: the main menu ends a chapter request (gh_chapter_run.h)
 	if ( m_fAutoSaveDangerousTime != 0.0f && m_fAutoSaveDangerousTime < gpGlobals->curtime )
 	{
 		// The safety timer for a dangerous auto save has expired
