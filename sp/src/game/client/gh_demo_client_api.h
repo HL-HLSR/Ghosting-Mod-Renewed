@@ -12,6 +12,9 @@ bool GhDemoReportPending();
 bool GhDemoRunActive();
 class CCommand;
 bool GhDemoExternalCommand(const CCommand& command);
+// quit / exit / disconnect at their dispatch: true when the demo that is playing (or has just stopped) recorded
+// this command. It is then not run: playback never ends the viewer's game or session by a recorded command.
+bool GhDemoRecordedCommand(const CCommand& command);
 void GhDemoCancelPlayback();
 // Client display only: held, validated recorded local seconds, never a clock
 // written back to the server. False until a timer-bearing record is available.

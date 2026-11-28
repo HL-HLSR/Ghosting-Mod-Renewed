@@ -58,7 +58,7 @@ private:
 
 class CGhDemoPlayback : public GhViewer::CommandSink {
 public:
-    CGhDemoPlayback() : m_active(false), m_waiting(false), m_started(false), m_internal(false),
+    CGhDemoPlayback() : m_recordedUntil(0), m_active(false), m_waiting(false), m_started(false), m_internal(false),
         m_pendingStart(false), m_waitingJoin(false), m_leaveFirst(false), m_index(0),
         m_deadline(0), m_thread(NULL), m_cancel(0), m_verified(false), m_gate(this),
         m_paused(false), m_controlsApplied(false), m_checkIndex(0),
@@ -186,8 +186,36 @@ public:
     // Any playdemo/startdemos gets the camera rollback of gh_playdemo too: with the engine's
     // legacy rollback the local player is drawn at another time than the props, so a held
     // prop trails behind it and jumps (4 units on average, up to 71, at 700 u/s).
-    void OnStarted() { m_presentation.Clear();InterlockedExchange(&m_readyGeneration,0); if (m_active && m_waiting) m_started = true; if (!m_active) ApplyAlignment(); }
+    void OnStarted(const char* demo) {
+        m_presentation.Clear();InterlockedExchange(&m_readyGeneration,0);
+        // What this demo recorded that playback never runs (RecordedCommand): a playlist's segment was scanned
+        // by its hash worker; any other demo (playdemo, timedemo, startdemos) is scanned here, before it plays.
+        if (m_active && m_waiting && m_index < m_entryRecorded.size()) m_recorded = m_entryRecorded[m_index];
+        else ScanRaw(demo);
+        m_recordedUntil = 0;
+        if (m_active && m_waiting) m_started = true; if (!m_active) ApplyAlignment();
+    }
+    // A demo replays its recorded console commands on the viewer's game: the engine queues them like the viewer's
+    // own. One that ends the game or the session (quit, exit, disconnect - a run whose game was closed mid-run ends
+    // with its `quit`) is never run: GhostClient.cpp's hooks ask here at its dispatch. It is the demo's when the
+    // demo recorded that command and has reached its tick (the last ones run right after the demo has stopped);
+    // each recorded one is taken out once, so the viewer's own quit works at any other time.
+    bool RecordedCommand(const CCommand& command) {
+        if (m_internal || m_recorded.empty() || !ThreadInMainThread()) return false;
+        const bool playing = engine->IsPlayingDemo();
+        if (!playing && Plat_FloatTime() > m_recordedUntil) { m_recorded.clear(); return false; }
+        const int tick = playing ? engine->GetDemoPlaybackTick() : 0;
+        for (size_t i = 0; i < m_recorded.size(); ++i) {
+            Recorded& r = m_recorded[i];
+            if (r.done || Q_stricmp(r.name, command.Arg(0)) || (playing && r.tick > tick + 2)) continue;
+            r.done = true;
+            Msg("[GH demos] The demo's recorded \"%s\" was not run on your game.\n", r.name);
+            return true;
+        }
+        return false;
+    }
     void OnStopped() {
+        m_recordedUntil = Plat_FloatTime() + 1.0; // the demo's last commands are dispatched after its stop
         if (m_active && m_waiting && m_started) {
             m_stopObserved=true; m_presentation.Clear();
             if(ThreadInMainThread()&&m_transition)m_transition->Hold(true); // a segment ended: a new transition
@@ -287,6 +315,12 @@ public:
             }
             if(fromRun&&!filesystem->FileExists(file,"MOD"))Q_snprintf(file,sizeof(file),"demos/%s.ghmeta",stem);
             else if (!filesystem->FileExists(file, "MOD")) {
+                // A run folder that has segments but no playlist: its run was never closed.
+                if (GhDemoPath::SessionFolder(stem)) {
+                    bool found = false;
+                    const bool playing = LoadFolder(stem, &found);
+                    if (found) return playing;
+                }
                 // A base name (gh_demo_start myrun) plays its newest run with
                 // demos. Its segments live in a run folder; the run's own
                 // public block, runs/myrun_NNN.run, names them.
@@ -365,6 +399,77 @@ public:
         }
         if(requiredFirst && (entries.empty()||!GhViewer::FirstMember(requiredFirst,entries[0].file)))return false;
         if(requiredFirst&&owned)*owned=true;
+        if (incomplete) AppendUnlisted(entries);
+        return StartEntries(entries, incomplete, file);
+    }
+    // The run folder's segment number and engine-split number of demos/<folder>/segmentNNN[_S].dem, as one key.
+    static unsigned SegmentOrder(const char* file) {
+        const char* leaf = strrchr(file, '/'); leaf = leaf ? leaf + 8 : file; // past "/segment"
+        const unsigned segment = (unsigned)atoi(leaf);
+        const char* split = strchr(leaf, '_');
+        return segment * 10000u + (split ? (unsigned)atoi(split + 1) % 10000u : 1u);
+    }
+    // The demo segments that are in the run folder demos/<stem>/, in their order, as playlist entries without a
+    // hash: nothing holds one for them, so they play unverified. A file that is no demo (a segment that never
+    // opened) is left out.
+    static void FolderSegments(const char* stem, std::vector<GhDemo::PlaylistEntry>& entries) {
+        entries.clear();
+        char pattern[200]; Q_snprintf(pattern, sizeof(pattern), "demos/%s/segment*.dem", stem);
+        FileFindHandle_t find = FILESYSTEM_INVALID_FIND_HANDLE;
+        for (const char* name = filesystem->FindFirstEx(pattern, "DEFAULT_WRITE_PATH", &find);
+            name && entries.size() < GH_DEMO_MAX_FILES; name = filesystem->FindNext(find)) {
+            GhDemo::PlaylistEntry e = {};
+            Q_snprintf(e.file, sizeof(e.file), "demos/%s/%s", stem, name); Q_strlower(e.file);
+            if (!GhDemo::SafeFile(e.file)) continue;
+            unsigned char header[1072]; // the native header: a demo at all, and its map
+            FileHandle_t handle = filesystem->Open(e.file, "rb", "DEFAULT_WRITE_PATH");
+            const bool demo = handle && filesystem->Read(header, sizeof(header), handle) == (int)sizeof(header)
+                && !memcmp(header, "HL2DEMO\0", 8);
+            if (handle) { e.size = filesystem->Size(handle); filesystem->Close(handle); }
+            if (!demo) continue;
+            header[536 + sizeof(e.map) - 1] = 0; // map name: after the two protocols, the server and the client name
+            Q_strncpy(e.map, (const char*)header + 536, sizeof(e.map));
+            if (!GhInput::SafeIdentifier(e.map, 31)) Q_strncpy(e.map, "unknown", sizeof(e.map));
+            size_t at = entries.size(); entries.push_back(e);
+            for (; at && SegmentOrder(entries[at - 1].file) > SegmentOrder(e.file); --at) entries[at] = entries[at - 1];
+            entries[at] = e;
+        }
+        if (find != FILESYSTEM_INVALID_FIND_HANDLE) filesystem->FindClose(find);
+    }
+    // A run folder without a playlist: the run was never closed (the game was quit or it crashed mid-run), so
+    // no list of its segments was written. Its segment files play in their order, unverified, and the run is
+    // said to be incomplete. found: the folder holds demo segments at all.
+    bool LoadFolder(const char* stem, bool* found) {
+        *found = false;
+        if(g_GhDemoRecorder.ReportPending()||engine->IsRecordingDemo())return false;
+        std::vector<GhDemo::PlaylistEntry> entries;
+        FolderSegments(stem, entries);
+        if (entries.empty()) return false;
+        *found = true;
+        Warning("[GH demos] demos/%s has no playlist: its run was never closed (the game was quit or it crashed mid-run). "
+            "Playing its %d segment file(s) in order, unverified. This run is INCOMPLETE; playback is not a verification verdict.\n",
+            stem, (int)entries.size());
+        char source[100]; Q_snprintf(source, sizeof(source), "the folder demos/%s", stem);
+        return StartEntries(entries, false, source);
+    }
+    // A playlist marked incomplete lists only the segments that were closed and hashed. A run closed mid-run
+    // leaves later ones in its folder (the one open at the quit): they follow the listed ones, unverified.
+    static void AppendUnlisted(std::vector<GhDemo::PlaylistEntry>& entries) {
+        char stem[65]; const char* first = entries[0].file + 6; // "demos/<stem>/segmentNNN.dem"
+        const char* slash = strchr(first, '/');
+        if (Q_strnicmp(entries[0].file, "demos/", 6) || !slash || (size_t)(slash - first) >= sizeof(stem)) return;
+        memcpy(stem, first, slash - first); stem[slash - first] = 0;
+        std::vector<GhDemo::PlaylistEntry> folder;
+        FolderSegments(stem, folder);
+        const unsigned last = SegmentOrder(entries.back().file);
+        int added = 0;
+        for (size_t i = 0; i < folder.size() && entries.size() < GH_DEMO_MAX_FILES; ++i)
+            if (SegmentOrder(folder[i].file) > last) { entries.push_back(folder[i]); ++added; }
+        if (added)
+            Warning("[GH demos] %d more segment file(s) of demos/%s are not in its playlist (the run was never closed): "
+                "they play after the listed ones, unverified.\n", added, stem);
+    }
+    bool StartEntries(std::vector<GhDemo::PlaylistEntry>& entries, bool incomplete, const char* file) {
         if (m_thread && ThreadWaitForObject((HANDLE)m_thread, true, 0) != WAIT_OBJECT_0) {
             Warning("[GH demos] Previous hash check is stopping; try again shortly.\n"); return false;
         }
@@ -375,6 +480,7 @@ public:
         m_rangeFirst = 0; m_rangeLast = (size_t)-1; // one SetRange for one load
         m_lockedFiles.assign(m_entries.size(), INVALID_HANDLE_VALUE);
         m_entryTicks.assign(m_entries.size(), -1);
+        m_entryRecorded.assign(m_entries.size(), std::vector<Recorded>());
         if (!m_transition && enginevgui) m_transition = new CGhDemoTransition;
         SaveViewerSettings();
         // Hide only once for an explicit viewer start; never close UI the
@@ -634,6 +740,7 @@ private:
             if (m_active && m_verified && !InterlockedCompareExchange(&m_cancel, 0, 0)) {
                 m_lockedFiles[m_checkIndex] = m_checkedFile;
                 m_entryTicks[m_checkIndex] = m_checkTicks;
+                m_entryRecorded[m_checkIndex] = m_checkRecorded;
             }
             else CloseHandle(m_checkedFile);
             m_checkedFile = INVALID_HANDLE_VALUE;
@@ -722,7 +829,8 @@ private:
             ok = ok && !InterlockedCompareExchange(&self->m_cancel, 0, 0) && CryptGetHashParam(hash, HP_HASHVAL, digest, &length, 0);
             if (ok) {
                 for (int i = 0; i < 32; ++i) Q_snprintf(text + i * 2, 3, "%02x", digest[i]);
-                ok = !Q_stricmp(text, self->m_check.sha256);
+                // A run folder played without its playlist (LoadFolder) has no hash to hold a segment to.
+                ok = !self->m_check.sha256[0] || !Q_stricmp(text, self->m_check.sha256);
             }
         }
         if (hash) CryptDestroyHash(hash);
@@ -730,7 +838,8 @@ private:
         bool unsafe = false;
         if (ok && !InterlockedCompareExchange(&self->m_cancel, 0, 0)) {
             char offender[128] = "";
-            if (!ScanCommands(file, size.QuadPart, header[8], offender, sizeof(offender))) {
+            self->m_checkRecorded.clear(); // the worker's until it is reaped (ReapThread)
+            if (!ScanCommands(file, size.QuadPart, header[8], offender, sizeof(offender), &self->m_checkRecorded)) {
                 ok = false; self->m_checkCode = "SEGMENT_MALFORMED";
                 Q_snprintf(self->m_error, sizeof(self->m_error), "Segment %s has malformed frames", self->m_check.file);
             } else if (offender[0] && !self->m_allowCommands) {
@@ -750,15 +859,43 @@ private:
         return 0;
     }
 
+    // A recorded command that ends the viewer's game or session. Playback never runs one (RecordedCommand), in
+    // any way of playing a demo, so it is no reason to refuse a segment either.
+    struct Recorded { int tick; char name[12]; bool done; };
+    static bool EndsSession(const char* name) {
+        return !Q_stricmp(name, "quit") || !Q_stricmp(name, "exit") || !Q_stricmp(name, "disconnect");
+    }
+    // The demo's own file, scanned for such commands before it plays (OnStarted: not a playlist's segment).
+    void ScanRaw(const char* demo) {
+        m_recorded.clear();
+        char name[MAX_PATH], path[MAX_PATH];
+        Q_strncpy(name, demo ? demo : "", sizeof(name));
+        if (!name[0]) return;
+        Q_DefaultExtension(name, ".dem", sizeof(name));
+        if (!filesystem->RelativePathToFullPath(name, "GAME", path, sizeof(path))
+            && !filesystem->RelativePathToFullPath(name, "DEFAULT_WRITE_PATH", path, sizeof(path))) return;
+        HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+        if (file == INVALID_HANDLE_VALUE) return;
+        unsigned char header[1072]; DWORD read = 0; LARGE_INTEGER size = {}; char offender[128] = "";
+        if (GetFileSizeEx(file, &size) && ReadFile(file, header, sizeof(header), &read, NULL) && read == sizeof(header)
+            && !memcmp(header, "HL2DEMO\0", 8) && (header[8] == 3 || header[8] == 4))
+            ScanCommands(file, size.QuadPart, header[8], offender, sizeof(offender), &m_recorded);
+        CloseHandle(file);
+    }
+
     // A demo replays its recorded console commands on the viewer's game.
     // Submitted demos are untrusted: refuse ones that would change binds,
     // aliases or configs, connect somewhere, load code, or run mod commands.
-    static bool UnsafeCommand(const char* text, char* offender, size_t size) {
+    // True when the line holds one; the first goes to offender. Every command of
+    // the line that ends a session goes to recorded, with the frame's tick.
+    static bool UnsafeCommand(const char* text, char* offender, size_t size, int tick = 0, std::vector<Recorded>* recorded = NULL) {
         static const char* const deny[] = { "bind", "unbind", "unbindall", "bindtoggle", "alias", "execifexists",
             "host_writeconfig", "writeconfig", "con_logfile", "connect", "retry", "redirect", "plugin_load", "plugin_unload",
-            "quit", "exit", "disconnect", "record", "stop", "playdemo", "timedemo", "timedemoquit", "startdemos", "demos",
+            "record", "stop", "playdemo", "timedemo", "timedemoquit", "startdemos", "demos",
             "killserver", "map", "changelevel", "load", "save", "restart", "reload", "rcon", "cmd", "toggleconsole" };
         CCommand args;
+        bool found = false;
         // Split on ';' outside quotes, like the command buffer does.
         char part[512];
         const char* p = text;
@@ -771,6 +908,10 @@ private:
                 part[n] = 0; n = 0;
                 if (args.Tokenize(part) && args.ArgC()) {
                     const char* name = args.Arg(0);
+                    if (recorded && EndsSession(name) && recorded->size() < 64) {
+                        Recorded r; r.tick = tick; r.done = false; Q_strncpy(r.name, name, sizeof(r.name));
+                        recorded->push_back(r);
+                    }
                     bool bad = (!Q_strnicmp(name, "gh_", 3) || !Q_strnicmp(name, "_gh", 3)) && Q_stricmp(name, "_ghrd");
                     for (int i = 0; !bad && i < ARRAYSIZE(deny); ++i) bad = !Q_stricmp(name, deny[i]);
                     if (!Q_stricmp(name, "exec") && args.ArgC() > 1) {
@@ -778,9 +919,9 @@ private:
                         char cfg[64]; Q_strncpy(cfg, args.Arg(1), sizeof(cfg)); V_StripExtension(cfg, cfg, sizeof(cfg));
                         bad = Q_stricmp(cfg, "skill") && Q_stricmp(cfg, "skill_manifest") && Q_stricmp(cfg, "game");
                     }
-                    if (bad) { Q_strncpy(offender, args.GetCommandString(), (int)size); return true; }
+                    if (bad && !found) { Q_strncpy(offender, args.GetCommandString(), (int)size); found = true; }
                 }
-                if (!c) return false;
+                if (!c) return found;
                 continue;
             }
             if (n + 1 < sizeof(part)) part[n++] = c;
@@ -788,8 +929,10 @@ private:
     }
 
     // Walk every frame (signon section included) and report the first unsafe
-    // console command. False = malformed frame structure.
-    static bool ScanCommands(HANDLE file, LONGLONG size, int protocol, char* offender, size_t offenderSize) {
+    // console command, and every recorded one that ends a session with its tick.
+    // False = malformed frame structure.
+    static bool ScanCommands(HANDLE file, LONGLONG size, int protocol, char* offender, size_t offenderSize,
+        std::vector<Recorded>* recorded = NULL) {
         LARGE_INTEGER pos; pos.QuadPart = 1072;
         if (!SetFilePointerEx(file, pos, NULL, FILE_BEGIN)) return false;
         LONGLONG at = 1072;
@@ -828,7 +971,9 @@ private:
                     if (!command[i]) return false;
                 command[length] = 0;
                 at += length;
-                if (!offender[0]) UnsafeCommand(command, offender, offenderSize);
+                char later[128]; int tick = 0;
+                memcpy(&tick, head + 1, 4); // the frame: command, tick, [player slot]
+                UnsafeCommand(command, offender[0] ? later : offender, offender[0] ? sizeof(later) : offenderSize, tick, recorded);
                 continue;
             }
             pos.QuadPart = length;
@@ -837,6 +982,10 @@ private:
         }
         return true;
     }
+    std::vector<Recorded> m_recorded;                   // the playing demo's (RecordedCommand)
+    std::vector<std::vector<Recorded> > m_entryRecorded; // each verified playlist entry's
+    std::vector<Recorded> m_checkRecorded;              // the hash worker's, for the entry it checks
+    double m_recordedUntil;                             // a stopped demo's are due until then
     bool m_active, m_waiting, m_started, m_internal, m_pendingStart, m_waitingJoin, m_leaveFirst;
     size_t m_index;
     double m_deadline;
@@ -888,8 +1037,11 @@ static int GhDemoFolderCompletion(const char* partial,char commands[COMMAND_COMP
     int count=0;FileFindHandle_t find=FILESYSTEM_INVALID_FIND_HANDLE;
     for(const char* name=filesystem->FindFirstEx("demos/*","DEFAULT_WRITE_PATH",&find);name;name=filesystem->FindNext(find)) {
         if(!filesystem->FindIsDirectory(find)||!GhDemoPath::SessionFolder(name))continue;
-        char playlist[180];
-        if(!GhDemoPath::PlaylistName(name,playlist,sizeof(playlist),true)||!filesystem->FileExists(playlist,"DEFAULT_WRITE_PATH"))continue;
+        // With its playlist, or (a run that was never closed) with its first segment at least.
+        char playlist[180],segment[180];
+        const bool listed=GhDemoPath::PlaylistName(name,playlist,sizeof(playlist),true)&&filesystem->FileExists(playlist,"DEFAULT_WRITE_PATH");
+        if(!listed&&(!GhDemoPath::SegmentName(name,1,segment,sizeof(segment)-4,true)||!Q_strncat(segment,".dem",sizeof(segment),COPY_ALL_CHARACTERS)
+            ||!filesystem->FileExists(segment,"DEFAULT_WRITE_PATH")))continue;
         count=GhViewer::AddRunFolderCompletion<COMMAND_COMPLETION_MAXITEMS,COMMAND_COMPLETION_ITEM_LENGTH>(partial,name,commands,count);
     }
     if(find!=FILESYSTEM_INVALID_FIND_HANDLE)filesystem->FindClose(find);

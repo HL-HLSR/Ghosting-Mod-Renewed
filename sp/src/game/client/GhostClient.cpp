@@ -196,6 +196,7 @@ static void __fastcall DemoCommandDispatchHook(void* thisPtr, void* edx, const C
 	for (int i = 0; i < ARRAYSIZE(s_DemoHooks); ++i) {
 		GhDemoCommandHook& hook = s_DemoHooks[i];
 		if (hook.command == thisPtr) {
+            if(!hook.orphan&&GhDemoRecordedCommand(command))return; // the playing demo's own disconnect: never run
             if(!hook.orphan&&GhDemoExternalCommand(command))return;
             if(!hook.orphan)GhOptimizeBridge_HostEvent(SGT_PHASE_CLIENT_COMMAND,NULL,false,0,const_cast<CCommand*>(&command));
 			hook.dispatch(thisPtr, edx, command); return;
@@ -209,6 +210,9 @@ static void __fastcall DemoCommandDispatchHook(void* thisPtr, void* edx, const C
 // final runtime records once the engine has already closed the segment.
 static void QuitDispatch(DispatchFn original, void* thisPtr, void* edx, const CCommand& command)
 {
+    // A quit the playing demo recorded (its runner closed the game mid-run) never closes the viewer's game.
+    if (GhDemoRecordedCommand(command))
+        return;
     if (!command.FindArg("prompt")) {
         if (GhDemoRunActive() && engine->IsConnected() && !engine->IsPlayingDemo())
             Warning("[GH demos] Quitting during native recording: final demo evidence may be incomplete. Use gh_stop and wait for its report before quitting to retain final evidence.\n");

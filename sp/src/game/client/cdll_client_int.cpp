@@ -98,6 +98,7 @@ void GhDemoUpdate() {
 bool GhDemoReportPending() { return g_GhDemoRecorder.ReportPending() || g_GhDemoPlayback.HashPending(); }
 bool GhDemoRunActive() { return g_GhDemoRecorder.ReportPending(); }
 bool GhDemoExternalCommand(const CCommand& command) { return g_GhDemoPlayback.ExternalCommand(command); }
+bool GhDemoRecordedCommand(const CCommand& command) { return g_GhDemoPlayback.RecordedCommand(command); }
 void GhDemoCancelPlayback() { g_GhDemoPlayback.Cancel(false); }
 bool GhDemoAlignView() { return g_GhDemoPlayback.AlignView(); }
 bool GhDemoGetRecordedHudTime(float& seconds) { return engine->IsPlayingDemo()&&g_GhDemoRdView.GetRecordedHudTime(seconds); }
@@ -2660,7 +2661,7 @@ void CHLClient::OnDemoRecordStop()
 void CHLClient::OnDemoPlaybackStart( char const* pDemoBaseName )
 {
     GhKeys_ResetDemoInput();
-    g_GhDemoPlayback.OnStarted();
+    g_GhDemoPlayback.OnStarted( pDemoBaseName );
     if ( !g_GhDemoPlayback.IsActive() ) g_GhDemoRdView.Reset(); // a plain playdemo
 #if defined( REPLAY_ENABLED )
 	// Load any ragdoll override frames from disk

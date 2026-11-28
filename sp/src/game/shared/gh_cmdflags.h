@@ -17,13 +17,18 @@
 // open, and a failing load does too. Recorded, playback would refuse that
 // segment (gh_demo_playback, "load"), or with gh_demo_allow_commands 1 it would
 // load a save on the viewer's game.
+//
+// `quit` and `exit` get it as well: the engine quits a frame later, so a game closed mid-run recorded its
+// own quit into the last segment, and a plain playdemo of that segment closed the viewer's game. (Playback
+// also refuses to run a recorded quit, exit or disconnect of older demos: gh_demo_playback.h.)
 inline void GhMarkCommandsDontRecord() {
 	if (!g_pCVar) return;
 	for (ConCommandBase* command = g_pCVar->GetCommands(); command; command = command->GetNext()) {
 		const char* name = command->GetName();
 		if (!name || Q_stricmp(name, "_ghrd") == 0) continue;
 		if (Q_strnicmp(name, "gh_", 3) == 0 || Q_strnicmp(name, "_gh", 3) == 0
-			|| Q_stricmp(name, "load") == 0 || Q_stricmp(name, "reload") == 0)
+			|| Q_stricmp(name, "load") == 0 || Q_stricmp(name, "reload") == 0
+			|| Q_stricmp(name, "quit") == 0 || Q_stricmp(name, "exit") == 0)
 			command->AddFlags(FCVAR_DONTRECORD);
 	}
 }
