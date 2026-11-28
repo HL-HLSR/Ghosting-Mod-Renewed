@@ -5,6 +5,15 @@
 
 // No engine or VGUI dependencies: all world-changing operations pass this gate.
 namespace GhViewer {
+// A demo's console frame as stored. The engine reads its bytes into a buffer it never clears and runs that buffer
+// up to the first NUL, so only a frame of 1..limit bytes whose last byte is its only NUL is exactly what will run:
+// an empty frame runs the frame before it again, and one without the NUL runs that frame's tail after its own text.
+inline bool ConsoleFrameOk(const char* data, int length, int limit = 1024) {
+    if (length < 1 || length > limit || data[length - 1]) return false;
+    for (int i = 0; i + 1 < length; ++i)
+        if (!data[i]) return false;
+    return true;
+}
 // One console text cut into commands the way the engine's command buffer cuts it (tier1 commandbuffer.cpp,
 // GetNextCommandLength): a command ends at ';' outside quotes and outside a // comment, and at every '\n', where
 // the quote state starts anew; a // comment outside quotes hides the rest of its line. The command's own text

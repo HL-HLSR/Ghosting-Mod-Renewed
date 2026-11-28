@@ -146,13 +146,14 @@ public:
         // current transition. The console only pauses the hold while it is open.
         if(!Q_stricmp(command.Arg(0),"gameui_activate")) { ViewerEscape();return false; }
         if(!Q_stricmp(command.Arg(0),"toggleconsole")||!Q_stricmp(command.Arg(0),"showconsole")) { ViewerConsole();return false; }
+        // A demo that is refused is refused before anything is torn down: a playlist that plays goes on.
+        if((!Q_stricmp(command.Arg(0),"playdemo")||!Q_stricmp(command.Arg(0),"timedemo")||!Q_stricmp(command.Arg(0),"timedemoquit"))
+            &&command.ArgC()>=2&&RawRefused(command.Arg(1)))return true;
         Cancel(false);
         if(!Q_stricmp(command.Arg(0),"playdemo")&&command.ArgC()==2) {
             bool owned=false;const bool loaded=TryAdoptDemo(command.Arg(1),&owned);
             if(loaded||owned)return true; // known playlists never bypass verification
         }
-        if((!Q_stricmp(command.Arg(0),"playdemo")||!Q_stricmp(command.Arg(0),"timedemo")||!Q_stricmp(command.Arg(0),"timedemoquit"))
-            &&command.ArgC()>=2&&RawRefused(command.Arg(1)))return true;
         // An external world command must not run before a live owned scale
         // restore. Both cleanup and the requested operation use normal Cbuf
         // dispatch, in that order; idle/raw commands otherwise pass through.
@@ -886,8 +887,8 @@ private:
         Q_strncpy(name, demo ? demo : "", sizeof(name));
         if (!name[0]) return false;
         Q_DefaultExtension(name, ".dem", sizeof(name));
-        if (!filesystem->RelativePathToFullPath(name, "GAME", path, sizeof(path))
-            && !filesystem->RelativePathToFullPath(name, "DEFAULT_WRITE_PATH", path, sizeof(path))) return false;
+        // Every search path, as the engine opens a demo (no path id).
+        if (!filesystem->RelativePathToFullPath(name, NULL, path, sizeof(path))) return false;
         HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
         if (file == INVALID_HANDLE_VALUE) return false;
@@ -922,10 +923,10 @@ private:
             "host_writeconfig", "writeconfig", "con_logfile", "connect", "retry", "redirect", "plugin_load", "plugin_unload",
             "record", "stop", "playdemo", "timedemo", "timedemoquit", "startdemos", "demos",
             "killserver", "map", "changelevel", "load", "save", "restart", "reload", "rcon", "cmd", "toggleconsole",
-            // the game menu's commands (quit, disconnect, the dialogs), the engine restart, the menu's background
-            // map (it ends the playback), and a command put off to a later frame - past the demo's end, where its
-            // quit would be taken for the viewer's own
-            "gamemenucommand", "_restart", "startupmenu", "map_background", "wait" };
+            // the game menu's commands (quit, disconnect, the dialogs), the engine restart, the other ways to
+            // load a map or leave the demo at a tick of its choosing, and a command put off to a later frame -
+            // past the demo's end, where its quit would be taken for the viewer's own
+            "gamemenucommand", "_restart", "startupmenu", "map_background", "map_commentary", "map_edit", "stopdemo", "wait" };
         CCommand args;
         bool found = false;
         // Cut into commands the way the command buffer cuts the text (GhViewer::NextCommand).
@@ -991,13 +992,11 @@ private:
             if (cmd == 4) {
                 // Never skip an opaque console frame: the verifier must inspect
                 // every command that playback could execute.
-                if (length > 1024) return false;
+                if (length < 1 || length > 1024) return false;
                 if (!ReadFile(file, command, length, &read, NULL) || read != (DWORD)length) return false;
-                // A terminal NUL is normal; extra bytes after an earlier NUL
-                // would otherwise disappear from command inspection.
-                for (int i = 0; i + 1 < length; ++i)
-                    if (!command[i]) return false;
-                command[length] = 0;
+                // Only a frame the engine runs exactly as written: its final NUL, no other, not empty
+                // (GhViewer::ConsoleFrameOk) - or what is inspected here is not what playback executes.
+                if (!GhViewer::ConsoleFrameOk(command, length)) return false;
                 at += length;
                 char later[128]; int tick = 0;
                 memcpy(&tick, head + 1, 4); // the frame: command, tick, [player slot]
