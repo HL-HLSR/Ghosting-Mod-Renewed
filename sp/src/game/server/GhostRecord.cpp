@@ -439,14 +439,20 @@ void GhostRecord::writeHeader() {
 }
 
 void GhostRecord::endRun(float finalTickCount) {
+    // A finish stays a finish while its file closes. Whoever ends the run again meanwhile sets its own kind first
+    // (a level or game shutdown: quiet; gh_stop, a new run's start: stopped), and the verification module packs
+    // the run's zip only for GH_VERIFY_END_FINISH: a disconnect, a map or a quit right after the finish lost it.
+    static bool s_finishEnding = false;
     if (s_GhEndPending) {
         // Called again while the native demo is still closing (the frame
         // retry, gh_stop, a new run's BeginRun): the first call's length is
         // the run's - a later caller's timer may already read 0.
         finalTickCount = s_GhEndPendingTicks;
-    } else if (myFile && !s_bEndImmediately) {
+        if (s_finishEnding) s_endKind = GH_VERIFY_END_FINISH;
+    } else {
+        s_finishEnding = myFile && s_endKind == GH_VERIFY_END_FINISH;
         // First call: the verification module's last evidence, while the demo can still carry it.
-        GhVerify()->OnRunEnding();
+        if (myFile && !s_bEndImmediately) GhVerify()->OnRunEnding();
     }
     shouldRecord = false;
     if (demoRecording && myFile) {
