@@ -138,8 +138,11 @@ static float GhLsMirror_ParseSeconds(const char* s) {
 // The block is found from outside by its exported name (SourceSplit, the lab).
 #ifdef _WIN32
 #define GH_LS_BLOCK extern "C" __declspec(dllexport) __declspec(align(8)) volatile GhLiveSplitBlock
+#define GH_LS_BLOCK_HERE GH_LS_BLOCK
 #else
 #define GH_LS_BLOCK extern "C" __attribute__((visibility("default"), aligned(8))) volatile GhLiveSplitBlock
+// g++ warns about `extern` on a definition; the declaration above it has already given it C linkage.
+#define GH_LS_BLOCK_HERE __attribute__((visibility("default"), aligned(8))) volatile GhLiveSplitBlock
 #endif
 
 //-----------------------------------------------------------------------------
@@ -822,7 +825,7 @@ static CGhLsMirrorSystem s_GhLsMirrorSystem;
 // The LiveSplit block (gh_livesplit_block.h). Initialised data, so the magic sits in .data once; it
 // is spelled as characters, never as a string literal, so no second copy lands in .rdata where the
 // ASL's scan could hit it. Writers: main thread only (BlaTimer, triggers.cpp, GhFinishRun).
-GH_LS_BLOCK GhostingLiveSplit = {
+GH_LS_BLOCK_HERE GhostingLiveSplit = {
 	{ 'G', 'H', 'O', 'S', 'T', 'I', 'N', 'G', '-', 'L', 'S', '-', 'v', '1', 0, 0 } };
 
 static char s_szLsVisited[256][64];	// maps of this run, for "a changelevel to a map not yet seen"
