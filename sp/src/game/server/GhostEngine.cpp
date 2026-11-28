@@ -536,7 +536,16 @@ extern void GhostSpectate_RestorePlayer(CBasePlayer* pl, const Vector& origin, c
 // still checks the slot holds our own copy before restoring (see below).
 // ============================================================================
 
+#ifdef WIN32
 typedef void (__fastcall *SpecDispatchFn)(void* pCmd, void* edx, const CCommand& command);
+// ConCommandBase: 10 virtuals (0-9); ConCommand adds AutoCompleteSuggest(10),
+// CanAutoComplete(11), Dispatch(12).
+static const int kSpecDispatchIndex = 12;
+#else
+typedef void (*SpecDispatchFn)(void* pCmd, const CCommand& command);
+// Itanium C++ ABI has D1+D0 destructor slots (0-10); Dispatch is slot 13.
+static const int kSpecDispatchIndex = 13;
+#endif
 
 struct SpecBlockedCmd {
 	ConCommand* pCmd;
@@ -551,10 +560,6 @@ struct SpecBlockedCmd {
 static CUtlVector<SpecBlockedCmd> s_SpecBlockedCmds;
 static bool s_bSpecCmdBlockInstalled = false;
 
-// ConCommandBase: 10 virtuals (0-9); ConCommand adds AutoCompleteSuggest(10),
-// CanAutoComplete(11), Dispatch(12).
-static const int kSpecDispatchIndex = 12;
-
 // Names missing from this engine build are simply skipped by FindCommand.
 static const char* s_SpecBlockedNames[] = {
 	"save", "autosave", "autosavedangerous", "quicksave", "kill"
@@ -567,7 +572,11 @@ static const char* s_SpecExitNames[] = {
 static void GhostSpec_Stop(CBasePlayer* pl);
 static void GhostSpec_ClearPending();
 
+#ifdef WIN32
 static void __fastcall SpecBlockDispatchHook(void* thisPtr, void* edx, const CCommand& command)
+#else
+static void SpecBlockDispatchHook(void* thisPtr, const CCommand& command)
+#endif
 {
 	for (int i = 0; i < s_SpecBlockedCmds.Count(); i++) {
 		if (s_SpecBlockedCmds[i].pCmd == (ConCommand*)thisPtr) {
@@ -577,7 +586,11 @@ static void __fastcall SpecBlockDispatchHook(void* thisPtr, void* edx, const CCo
 			bool bExitInstead = s_SpecBlockedCmds[i].bExitInstead;
 
 			if (s_SpecBlockedCmds[i].bOrphan) {
+#ifdef WIN32
 				pOriginal(thisPtr, edx, command);	// spectate is over: pass-through
+#else
+				pOriginal(thisPtr, command);
+#endif
 				return;
 			}
 
@@ -602,7 +615,11 @@ static void __fastcall SpecBlockDispatchHook(void* thisPtr, void* edx, const CCo
 				if (CBasePlayer* pl = UTIL_GetLocalPlayer())
 					GhostSpec_Stop(pl);
 			}
+#ifdef WIN32
 			pOriginal(thisPtr, edx, command);
+#else
+			pOriginal(thisPtr, command);
+#endif
 			return;
 		}
 	}
@@ -632,11 +649,20 @@ static void GhostSpec_InstallCmdBlockList(const char* const* names, int count, b
 			continue;
 		}
 		void** pOrigVtable = *ppVtable;
+#ifdef WIN32
 		size_t vtableSize = (kSpecDispatchIndex + 1) * sizeof(void*);
 		void** pHookedVtable = (void**)malloc(vtableSize);
 		if (!pHookedVtable)
 			continue;
 		memcpy(pHookedVtable, pOrigVtable, vtableSize);
+#else
+		size_t vtableSize = (kSpecDispatchIndex + 3) * sizeof(void*);
+		void** raw = (void**)malloc(vtableSize);
+		if (!raw)
+			continue;
+		memcpy(raw, pOrigVtable - 2, vtableSize);
+		void** pHookedVtable = raw + 2;
+#endif
 		SpecBlockedCmd info;
 		info.pCmd = pCmd;
 		info.pOrigVtable = pOrigVtable;
@@ -668,7 +694,11 @@ static void GhostSpec_RemoveCmdBlock() {
 		void*** ppVtable = (void***)e.pCmd;
 		if (*ppVtable == e.pHookedVtable) {
 			*ppVtable = e.pOrigVtable;
+#ifdef WIN32
 			free(e.pHookedVtable);
+#else
+			free(e.pHookedVtable - 2);
+#endif
 			s_SpecBlockedCmds.Remove(i);
 		} else {
 			// Someone hooked the command after us (or already unhooked us).

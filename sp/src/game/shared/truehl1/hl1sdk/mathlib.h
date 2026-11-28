@@ -36,6 +36,10 @@ typedef	int	fixed16_t;
 
 struct mplane_s;
 
+#ifndef _WIN32
+#define vec3_origin th1_vec3_origin
+#define nanmask th1_nanmask
+#endif
 extern vec3_t vec3_origin;
 extern	int nanmask;
 

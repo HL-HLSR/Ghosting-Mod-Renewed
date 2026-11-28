@@ -27,9 +27,9 @@
 ////////////////////////////////////////////////////////////
 #include "cbase.h"
 #pragma warning( disable : 4005 )
-#include "include\SFML\UdpSocket.hpp"
-#include "include\SFML\IpAddress.hpp"
-#include "include\SFML\Packet.hpp"
+#include "include/SFML/UdpSocket.hpp"
+#include "include/SFML/IpAddress.hpp"
+#include "include/SFML/Packet.hpp"
 #include "NetworkSocketImpl.hpp"
 #include <algorithm>
 
@@ -137,7 +137,7 @@ Socket::Status UdpSocket::receive(void* data, std::size_t size, std::size_t& rec
 
     // Receive a chunk of bytes
     priv::SocketImpl::AddrLength addressSize = sizeof(address);
-    int sizeReceived = VCRHook_recvfrom(getHandle(), static_cast<char*>(data), static_cast<int>(size), 0, reinterpret_cast<sockaddr*>(&address), &addressSize);
+    int sizeReceived = VCRHook_recvfrom(getHandle(), static_cast<char*>(data), static_cast<int>(size), 0, reinterpret_cast<sockaddr*>(&address), reinterpret_cast<int*>(&addressSize));
 
     // Check for errors
     if (sizeReceived < 0)

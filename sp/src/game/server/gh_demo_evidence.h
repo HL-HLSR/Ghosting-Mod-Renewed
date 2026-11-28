@@ -7,8 +7,34 @@
 #include "gh_demo_rd.h"
 #include "timer.h"
 #include "gh_load_profile.h"
-#ifdef WIN32
 #include "gh_demo_artifacts.h"
+
+#ifndef WIN32
+static CreateInterfaceFn GhDemoClientFactoryPosix() {
+    struct FindCtx { char path[1024]; bool found; } ctx;
+    ctx.path[0] = 0; ctx.found = false;
+    struct Helper {
+        static int Cb(struct dl_phdr_info* info, size_t, void* data) {
+            FindCtx* c = static_cast<FindCtx*>(data);
+            if (!info->dlpi_name || !info->dlpi_name[0]) return 0;
+            const char* base = strrchr(info->dlpi_name, '/');
+            base = base ? base + 1 : info->dlpi_name;
+            if (!strcmp(base, "client.so")) {
+                Q_strncpy(c->path, info->dlpi_name, sizeof(c->path));
+                c->found = true;
+                return 1;
+            }
+            return 0;
+        }
+    };
+    dl_iterate_phdr(Helper::Cb, &ctx);
+    if (!ctx.found) return NULL;
+    void* handle = dlopen(ctx.path, RTLD_LAZY | RTLD_NOLOAD);
+    if (!handle) return NULL;
+    CreateInterfaceFn fn = (CreateInterfaceFn)dlsym(handle, "CreateInterface");
+    dlclose(handle);
+    return fn;
+}
 #endif
 
 // Demos are always written by the engine into the writable mod folder. Resolve
@@ -23,7 +49,8 @@ static IGhDemoRecorder* GhDemoClient() {
     CreateInterfaceFn factory = (CreateInterfaceFn)GetProcAddress(module, "CreateInterface");
     return factory ? (IGhDemoRecorder*)factory(GH_DEMO_INTERFACE, NULL) : NULL;
 #else
-    return NULL;
+    CreateInterfaceFn factory = GhDemoClientFactoryPosix();
+    return factory ? (IGhDemoRecorder*)factory(GH_DEMO_INTERFACE, NULL) : NULL;
 #endif
 }
 
@@ -41,7 +68,6 @@ static const GhDemoClock s_GhDemoClock = { GhDemoClockRunTime, GhDemoClockTimer,
 // the folder itself and scanning persisted names avoids reuse across resets.
 static bool GhDemoMakeStem(char* out, int size) {
     if(!out||size<=0)return false;out[0]=0;
-#ifdef WIN32
     filesystem->CreateDirHierarchy("demos", GH_DEMO_PATH_ID);
     char root[MAX_PATH];
     if(!filesystem->RelativePathToFullPath("demos",GH_DEMO_PATH_ID,root,sizeof(root)))return false;
@@ -55,28 +81,20 @@ static bool GhDemoMakeStem(char* out, int size) {
         return false;
     }
     return GhDemoArtifact::ReserveSessionFolder(root,prefix,out,(size_t)size);
-#else
-    return false;
-#endif
 }
 
 // The original stays in runs/ for ordinary ghost playback. Copy only after its
 // encrypted tail and final header have been written and the source is closed.
 static bool GhDemoArtifactDestination(const char* relative,char* out,int size) {
-#ifdef WIN32
     if(!relative||Q_strncmp(relative,"demos/",6)||!out||size<=0)return false;
     char root[MAX_PATH];
     // RelativePathToFullPath only finds existing entries. Resolve the existing
     // write-root directory, then append our already validated, final filename.
     return filesystem->RelativePathToFullPath("demos",GH_DEMO_PATH_ID,root,sizeof(root))&&
         GhDemoArtifact::Join(root,"/",relative+6,out,(size_t)size);
-#else
-    return false;
-#endif
 }
 
 static bool GhDemoCopyFinalizedRun(const char* canonical,const char* stem) {
-#ifdef WIN32
     // The copy's name is cleaned, not refused: gh_name may hold brackets, '!',
     // Cyrillic... (demos M10). The original in runs/ keeps its own name.
     char leaf[150];
@@ -87,9 +105,6 @@ static bool GhDemoCopyFinalizedRun(const char* canonical,const char* stem) {
        !filesystem->RelativePathToFullPath(canonical,GH_DEMO_PATH_ID,source,sizeof(source))||
        !GhDemoArtifactDestination(relative,destination,sizeof(destination)))return false;
     return GhDemoArtifact::CopyFinalizedRun(source,destination);
-#else
-    return false;
-#endif
 }
 
 static void GhDemoIssue(const char* detail, const char* map = NULL, float when = -1.0f) {
@@ -114,7 +129,8 @@ static IGhDemoBeginStatus* GhDemoBeginStatusClient() {
     CreateInterfaceFn factory = (CreateInterfaceFn)GetProcAddress(module, "CreateInterface");
     return factory ? (IGhDemoBeginStatus*)factory(GH_DEMO_BEGIN_STATUS_INTERFACE, NULL) : NULL;
 #else
-    return NULL;
+    CreateInterfaceFn factory = GhDemoClientFactoryPosix();
+    return factory ? (IGhDemoBeginStatus*)factory(GH_DEMO_BEGIN_STATUS_INTERFACE, NULL) : NULL;
 #endif
 }
 
@@ -131,18 +147,24 @@ static const char* GhDemoProviderSha(char out[SHA256_HEX_LEN]) {
     if (!length || length >= sizeof(path) || !GhostRecord::HashFileSha256(path, out)) out[0] = 0;
     return out;
 #else
-    return NULL;
+    void* module = GhOptimizeBridge_ProviderModule();
+    if (!module) return NULL;
+    Dl_info info;
+    if (!dladdr(module, &info) || !info.dli_fname || !GhostRecord::HashFileSha256(info.dli_fname, out)) out[0] = 0;
+    return out;
 #endif
 }
 
 // Remove the folder reserved for a session that did not begin. It is
 // still empty; RemoveDirectory never removes a folder with anything in it.
 static void GhDemoReleaseStem(const char* stem) {
-#ifdef WIN32
     char root[MAX_PATH], full[MAX_PATH];
     if (!GhDemoPath::SessionFolder(stem) || !filesystem->RelativePathToFullPath("demos", GH_DEMO_PATH_ID, root, sizeof(root))
         || !GhDemoArtifact::Join(root, "/", stem, full, sizeof(full))) return;
+#ifdef WIN32
     RemoveDirectoryA(full);
+#else
+    rmdir(full);
 #endif
 }
 
@@ -176,9 +198,9 @@ static unsigned int GhDemoReadU32(const unsigned char* data) {
 // Check the finalized native header/footer before queuing its SHA-256. A closed
 // event alone must not turn a missing, truncated or still-open file green.
 static bool GhDemoClosedFile(GhostDemoFile& entry) {
-#ifdef WIN32
     char path[MAX_PATH];
     if (!filesystem->RelativePathToFullPath(entry.file, GH_DEMO_PATH_ID, path, sizeof(path))) return false;
+#ifdef WIN32
     // No write sharing: fails while the engine still has the file open.
     HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -216,7 +238,44 @@ static bool GhDemoClosedFile(GhostDemoFile& entry) {
     CloseHandle(file);
     return valid;
 #else
-    return false;
+    int file = open(path, O_RDONLY);
+    if (file < 0) return false;
+    unsigned char header[1072], footer[6];
+    struct stat st;
+    auto readExact = [](int fd, void* dst, size_t n) -> bool {
+        size_t done = 0;
+        while (done < n) {
+            ssize_t r = read(fd, (unsigned char*)dst + done, n - done);
+            if (r <= 0) return false;
+            done += (size_t)r;
+        }
+        return true;
+    };
+    bool valid = fstat(file, &st) == 0 && st.st_size >= 1076 &&
+        readExact(file, header, sizeof(header)) &&
+        !memcmp(header, "HL2DEMO\0", 8);
+    const unsigned int protocol = valid ? GhDemoReadU32(header + 8) : 0;
+    const int footerBytes = (int)Min((int64)6, (int64)st.st_size - 1072);
+    valid = valid && (protocol == 3 || protocol == 4) && GhDemoReadU32(header + 12) == 24;
+    if (valid) {
+        valid = lseek(file, -footerBytes, SEEK_END) >= 0 &&
+            readExact(file, footer, (size_t)footerBytes) &&
+            GhDemo::NativeFooter(footer, footerBytes, header + 1060, protocol);
+        float seconds;
+        memcpy(&seconds, header + 1056, sizeof(seconds));
+        valid = valid && GhInput::SaneNumber(seconds, 31536000.0f) &&
+            GhDemoReadU32(header + 1068) <= (uint64)(st.st_size - 1072);
+        const char* map = (const char*)header + 536;
+        valid = valid && memchr(map, 0, 260) && GhInput::SafeIdentifier(map, 31);
+        if (valid) {
+            entry.size = (uint64)st.st_size;
+            int ticks; memcpy(&ticks, header + 1060, sizeof(ticks));
+            entry.headerTicks = ticks;
+            Q_strncpy(entry.map, map, sizeof(entry.map));
+        }
+    }
+    close(file);
+    return valid;
 #endif
 }
 
@@ -248,7 +307,9 @@ static unsigned long long GhInterruptTime100ns() {
         if (high1 == p[2]) return ((unsigned long long)high1 << 32) | low;
     }
 #else
-    return 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 10000000ULL + (unsigned long long)(ts.tv_nsec / 100);
 #endif
 }
 
@@ -370,11 +431,7 @@ void GhostRecord::UpdateDemoRecording(bool simulating) {
 static void GhDemoWritePlaylistFile(const char* stem, const unsigned char* data, int length) {
     char file[180];
     if(!GhDemoPath::PlaylistName(stem,file,sizeof(file),true)||!data||length<=0)return;
-#ifdef WIN32
     char full[MAX_PATH];
     if(!GhDemoArtifactDestination(file,full,sizeof(full))||
        !GhDemoArtifact::WriteFinalizedArtifact(full,data,(size_t)length))Warning("Could not publish %s\n",file);
-#else
-    Warning("Could not publish %s on this platform\n",file);
-#endif
 }

@@ -1,4 +1,5 @@
 #include "cbase.h"
+#include "ienginevgui.h"
 #include "hudelement.h"
 #include "hud_numericdisplay.h"
 #include "hud_macros.h"
@@ -110,6 +111,16 @@ int GhGetCheatsWarningReserve()
 	return g_nCheatsWarningTall;
 }
 
+static bool GhSpeedHud_HiddenForMainMenu()
+{
+	if (engine->IsLevelMainMenuBackground())
+		return true;
+	// Disconnected at main menu (not mid-saveload): keep HUD off the main menu.
+	if (!engine->IsInGame() && !engine->IsDrawingLoadingImage() && enginevgui && enginevgui->IsGameUIVisible())
+		return true;
+	return false;
+}
+
 class CHudSpeedMeter : public CHudElement, public CHudNumericDisplay
 {
 	DECLARE_CLASS_SIMPLE(CHudSpeedMeter, CHudNumericDisplay);
@@ -131,6 +142,8 @@ public:
 	}
 	virtual bool ShouldDraw()
 	{
+		if (GhSpeedHud_HiddenForMainMenu())
+			return false;
 		// Hidden while ghost-spectating - the spectator bar shows the GHOST's
 		// UPS instead. Comes back on its own when spectate ends (any exit path,
 		// including a plain `disconnect`).
@@ -161,9 +174,16 @@ public:
 		ApplyLayoutConVars();
 	}
 
+	virtual void Paint()
+	{
+		if (!gh_speedmeter.GetBool() || GhSpeedHud_HiddenForMainMenu())
+			return;
+		BaseClass::Paint();
+	}
+
 	virtual void PaintBackground()
 	{
-		if (!gh_speedmeter_bg.GetBool())
+		if (!gh_speedmeter.GetBool() || !gh_speedmeter_bg.GetBool() || GhSpeedHud_HiddenForMainMenu())
 			return;
 		BaseClass::PaintBackground();
 	}
@@ -210,12 +230,22 @@ void CHudSpeedMeter::ApplyLayoutConVars()
 
 	const int align = clamp(gh_speedmeter_align.GetInt(), 0, 9);
 
+	// Auto-grow width for 5+ digit UPS (or enlarged gh_hud_fontscale) so digits
+	// never clip off the right edge of the plate, keeping horizontal alignment intact.
+	const int curWide = ComputeRequiredWide(m_nResWide);
+	int curW = 0, curH = 0;
+	GetSize(curW, curH);
+	if (curW != curWide || curH != m_nResTall)
+		SetSize(curWide, m_nResTall);
+
 	// Offsets are authored in 640x480 HudLayout space so a config moved between
 	// machines lands in the same visual spot on both.
 	const int dx = vgui::scheme()->GetProportionalScaledValueEx(GetScheme(), gh_speedmeter_x.GetInt());
 	const int dy = vgui::scheme()->GetProportionalScaledValueEx(GetScheme(), gh_speedmeter_y.GetInt());
 
-	int x = m_nResX;
+	// Default align 0 is horizontally centered (HudLayout.res xpos "c-60"), so
+	// keep it centered when the plate widens for very large speed values.
+	int x = m_nResX - (curWide - m_nResWide) / 2;
 	int y = m_nResY;
 
 	if (align > 0)
@@ -226,7 +256,7 @@ void CHudSpeedMeter::ApplyLayoutConVars()
 		const int col = (align - 1) % 3;		// 0 = left, 1 = center, 2 = right
 		const int row = (align - 1) / 3;		// 0 = top,  1 = middle, 2 = bottom
 
-		x = (col == 0) ? 0 : (col == 1) ? (sw - m_nResWide) / 2 : (sw - m_nResWide);
+		x = (col == 0) ? 0 : (col == 1) ? (sw - curWide) / 2 : (sw - curWide);
 		y = (row == 0) ? 0 : (row == 1) ? (sh - m_nResTall) / 2 : (sh - m_nResTall);
 	}
 
@@ -237,7 +267,7 @@ void CHudSpeedMeter::ApplyLayoutConVars()
 	// lost off an edge with no way back except editing the config by hand.
 	int sw, sh;
 	surface()->GetScreenSize(sw, sh);
-	x = clamp(x, 0, Max(0, sw - m_nResWide));
+	x = clamp(x, 0, Max(0, sw - curWide));
 	y = clamp(y, 0, Max(0, sh - m_nResTall));
 
 	int curX, curY;
@@ -361,8 +391,6 @@ void CHudCheatsWarning::Paint()
 
 void CHudSpeedMeter::OnThink()
 {
-	ApplyLayoutConVars();
-
 	// ScriptedSnark: I had to rewrite this code a little bit
 	// so it will work correctly in SDK 2013
 	Vector velocity(0, 0, 0);
@@ -422,6 +450,8 @@ void CHudSpeedMeter::OnThink()
 
 		SetDisplayValue(displayValue);
 	}
+
+	ApplyLayoutConVars();
 }
 
 //-----------------------------------------------------------------------------
@@ -930,13 +960,16 @@ void CHudKeystrokes::ApplySchemeSettings(vgui::IScheme* pScheme)
 	// Second, smaller face for labels too wide for their cell. Cutting them was
 	// the old answer and it was a bad one: on the full keyboard LMB, MWU and MMB
 	// all came out as a cell reading "M".
-	m_hFontTiny = pScheme->GetFont("DefaultVerySmall", true);
+	m_hFontTiny = pScheme->GetFont("HudKeystrokesTiny", true);
+	if (!m_hFontTiny) m_hFontTiny = pScheme->GetFont("DefaultVerySmall", true);
 	if (!m_hFontTiny) m_hFontTiny = pScheme->GetFont("DefaultSmall", true);
 	if (!m_hFontTiny) m_hFontTiny = m_hFont;
 }
 
 bool CHudKeystrokes::ShouldDraw()
 {
+	if (GhSpeedHud_HiddenForMainMenu())
+		return false;
 	return gh_keyshud.GetBool() && CHudElement::ShouldDraw();
 }
 
@@ -1068,6 +1101,9 @@ void CHudKeystrokes::PaintFullKeyboard(int ox, int oy, int step, int pad, const 
 
 void CHudKeystrokes::Paint()
 {
+	if (!gh_keyshud.GetBool() || GhSpeedHud_HiddenForMainMenu())
+		return;
+
 	C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
 	if (!pPlayer)
 		return;

@@ -27,8 +27,8 @@
 ////////////////////////////////////////////////////////////
 #include "cbase.h"
 #pragma warning( disable : 4005 )
-#include "include\SFML\String.hpp"
-#include "include\SFML\Utf.hpp"
+#include "include/SFML/String.hpp"
+#include "include/SFML/Utf.hpp"
 #include <iterator>
 #include <cstring>
 

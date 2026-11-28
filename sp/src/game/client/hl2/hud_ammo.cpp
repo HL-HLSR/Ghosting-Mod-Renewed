@@ -487,6 +487,14 @@ public:
 
 	void ApplyLayoutConVars()
 	{
+		if ( m_Anchor.bHave )
+		{
+			const int curWide = ComputeRequiredWide( m_Anchor.wide );
+			int curW = 0, curH = 0;
+			GetSize( curW, curH );
+			if ( curW != curWide || curH != m_Anchor.tall )
+				SetSize( curWide, m_Anchor.tall );
+		}
 		GH_ApplyHudLayoutConVars( this, m_Anchor, gh_ammo2_align, gh_ammo2_x, gh_ammo2_y );
 	}
 

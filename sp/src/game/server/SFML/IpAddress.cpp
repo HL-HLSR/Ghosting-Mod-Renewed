@@ -28,8 +28,8 @@
 #include "cbase.h"
 
 #pragma warning( disable : 4005 )
-#include "include\SFML\IpAddress.hpp"
-#include "include\SFML\Http.hpp"
+#include "include/SFML/IpAddress.hpp"
+#include "include/SFML/Http.hpp"
 #include "NetworkSocketImpl.hpp"
 #include <cstring>
 

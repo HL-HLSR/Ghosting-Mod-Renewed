@@ -87,6 +87,14 @@ public:
 private:
 	void ApplyLayoutConVars()
 	{
+		if ( m_Anchor.bHave )
+		{
+			const int curWide = ComputeRequiredWide( m_Anchor.wide );
+			int curW = 0, curH = 0;
+			GetSize( curW, curH );
+			if ( curW != curWide || curH != m_Anchor.tall )
+				SetSize( curWide, m_Anchor.tall );
+		}
 		GH_ApplyHudLayoutConVars( this, m_Anchor, gh_health_align, gh_health_x, gh_health_y );
 	}
 
@@ -137,6 +145,7 @@ void CHudHealth::Reset()
 		SetLabelText(L"HEALTH");
 	}
 	SetDisplayValue(m_iHealth);
+	ApplyLayoutConVars();
 }
 
 //-----------------------------------------------------------------------------
@@ -184,6 +193,7 @@ void CHudHealth::OnThink()
 	}
 
 	SetDisplayValue(m_iHealth);
+	ApplyLayoutConVars();
 }
 
 //-----------------------------------------------------------------------------

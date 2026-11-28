@@ -170,6 +170,7 @@ private:
 	// Picks the two runtime fonts for the gh_show*_font* cvars out of the
 	// per-setting handle cache (GhFps_FindOrBuildFont).
 	void UpdateFonts( void );
+	void DrawTextLine( vgui::HFont font, int x, int y, int r, int g, int b, int a, bool bSoftOutline, const char *pText );
 	// The font a readout should draw with: its own if configured, else the
 	// scheme font the panel has always used.
 	vgui::HFont FpsFont( void ) const { return ( m_bFpsFontUsable && m_hFpsFont != vgui::INVALID_FONT ) ? m_hFpsFont : m_hFont; }
@@ -189,6 +190,8 @@ private:
 	// use" is tracked separately rather than by dropping the handle.
 	bool			m_bFpsFontUsable;
 	bool			m_bPosFontUsable;
+	bool			m_bLinuxDefaultFont;
+	int				m_nSizedForShowFps;
 	// The fps row embeds the map name, so a custom-font panel is re-measured
 	// whenever it changes.
 	char			m_szSizedForLevel[ MAX_PATH ];
@@ -221,6 +224,8 @@ CFPSPanel::CFPSPanel( vgui::VPANEL parent ) : BaseClass( NULL, "CFPSPanel" )
 	m_hPosFont = vgui::INVALID_FONT;
 	m_bFpsFontUsable = false;
 	m_bPosFontUsable = false;
+	m_bLinuxDefaultFont = false;
+	m_nSizedForShowFps = 0;
 	m_szSizedForLevel[0] = 0;
 	m_BatteryPercent = -1;
 	m_lastBatteryPercent = -1.0f;
@@ -265,15 +270,19 @@ void CFPSPanel::ComputeSize( void )
 	// of y) off at the screen edge. Measured on worst-case rows in the font each
 	// row is drawn with; the stock scheme font keeps the stock 300 px exactly.
 	int panelWide = FPS_PANEL_WIDTH;
-	if ( m_bFpsFontUsable || m_bPosFontUsable )
+	m_nSizedForShowFps = cl_showfps.GetInt();
+	if ( m_bFpsFontUsable || m_bPosFontUsable || m_bLinuxDefaultFont || m_nSizedForShowFps >= 2 )
 	{
 		char fpsLine[ MAX_PATH + 64 ];
-		Q_snprintf( fpsLine, sizeof( fpsLine ), "%3i fps (%3i, %3i) %.1f ms on %s", 9999, 9999, 9999, 999.9f, pLevel );
+		if ( m_nSizedForShowFps >= 2 || m_bFpsFontUsable || m_bPosFontUsable )
+			Q_snprintf( fpsLine, sizeof( fpsLine ), "%3i fps (%3i, %3i) %.1f ms on %s", 9999, 9999, 9999, 999.9f, pLevel );
+		else
+			Q_snprintf( fpsLine, sizeof( fpsLine ), "%3i fps on %s", 9999, pLevel );
 		int need = GhFps_MeasureTextWide( FpsFont(), fpsLine );
 		need = Max( need, GhFps_MeasureTextWide( PosFont(), "pos:  -16384.00 -16384.00 -16384.00" ) );
 		need = Max( need, GhFps_MeasureTextWide( PosFont(), "ang:  -180.00 -180.00 -180.00" ) );
 		need = Max( need, GhFps_MeasureTextWide( PosFont(), "vel:  99999.99" ) );
-		panelWide = Max( FPS_PANEL_WIDTH, need + 6 );	// rows start at x = 2
+		panelWide = Max( FPS_PANEL_WIDTH, need + 10 );	// room for x margin + 1px soft outline
 		if ( wide > 0 && panelWide > wide )
 			panelWide = wide;
 	}
@@ -290,7 +299,7 @@ void CFPSPanel::ComputeSize( void )
 	// One fps row, then pos/ang/vel and the battery line in the pos font.
 	const int fpsTall = vgui::surface()->GetFontTall( FpsFont() );
 	const int posTall = vgui::surface()->GetFontTall( PosFont() );
-	SetSize( panelWide, fpsTall + 4 * posTall + 12 );
+	SetSize( panelWide, fpsTall + 4 * posTall + 18 );
 }
 
 void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
@@ -299,6 +308,32 @@ void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 
 	m_hFont = pScheme->GetFont( "DefaultFixedOutline" );
 	Assert( m_hFont );
+	m_bLinuxDefaultFont = false;
+
+#ifdef POSIX
+	// Valve's Linux vguimatsurface.so FONTFLAG_OUTLINE clips the left column
+	// of glyphs and stamps a hard opaque black box around every anti-aliased
+	// fringe pixel, turning small monospace text into jagged, unreadable blobs.
+	// Build a crisp pure anti-aliased monospace font at medium/regular weight
+	// and draw a smooth anti-aliased outline in Paint() instead.
+	{
+		int sw = 0, sh = 0;
+		vgui::surface()->GetScreenSize( sw, sh );
+		const int nDefaultTall = ( sh >= 1200 ) ? 21 : ( sh >= 900 ) ? 18 : ( sh >= 600 ) ? 16 : 14;
+		const int nFlags = vgui::ISurface::FONTFLAG_ANTIALIAS;
+		static const char *const kLinuxFaces[] = { "Noto Sans Mono", "Liberation Mono", "DejaVu Sans Mono", "DejaVu Sans" };
+		for ( int i = 0; i < ARRAYSIZE( kLinuxFaces ); ++i )
+		{
+			const GhFpsFontSlot_t &slot = s_GhFpsFontSlots[ GhFps_FindOrBuildFont( kLinuxFaces[i], nDefaultTall, 500, nFlags ) ];
+			if ( slot.bUsable && slot.hFont != vgui::INVALID_FONT )
+			{
+				m_hFont = slot.hFont;
+				m_bLinuxDefaultFont = true;
+				break;
+			}
+		}
+	}
+#endif
 
 	// A scheme reload (resolution change, language change) resets the font
 	// cache, so the runtime fonts are looked up again: a handle the reset
@@ -358,9 +393,21 @@ void CFPSPanel::UpdateFonts( void )
 			continue;
 		}
 		if ( !pFace || !pFace[0] )
+		{
+#ifdef WIN32
 			pFace = "Lucida Console";
+#else
+			pFace = "Noto Sans Mono";
+#endif
+		}
 		if ( tall <= 0 )
+		{
+#ifdef WIN32
 			tall = 10;
+#else
+			tall = 16;
+#endif
+		}
 
 		// LOGFONT::lfFaceName is 32 chars and vguimatsurface strcpy's the face
 		// into it unchecked: a long name pasted into this archived cvar would
@@ -373,8 +420,10 @@ void CFPSPanel::UpdateFonts( void )
 		pFace = szFace;
 
 		int flags = vgui::ISurface::FONTFLAG_ANTIALIAS;
+#ifndef POSIX
 		if ( fonts[i].bOutline )
 			flags |= vgui::ISurface::FONTFLAG_OUTLINE;
+#endif
 
 		// A face the system does not have makes SetFontGlyphSet fail; drop back
 		// to the scheme font rather than drawing nothing at all. The failed
@@ -398,11 +447,13 @@ void CFPSPanel::OnTick( void )
 	// Picks up console edits to the gh_show*_font* cvars without a restart.
 	UpdateFonts();
 
-	// The fps row embeds the map name; a custom-font panel is sized to it.
-	if ( m_bFpsFontUsable || m_bPosFontUsable )
+	// The fps row embeds the map name; a custom-font panel (or cl_showfps 2 on
+	// any font) is sized to it so long map names never clip at the right edge.
+	const int nShowFps = cl_showfps.GetInt();
+	if ( m_bFpsFontUsable || m_bPosFontUsable || m_bLinuxDefaultFont || nShowFps >= 2 || m_nSizedForShowFps >= 2 )
 	{
 		const char *pLevel = engine->GetLevelName();
-		if ( Q_strcmp( pLevel ? pLevel : "", m_szSizedForLevel ) != 0 )
+		if ( Q_strcmp( pLevel ? pLevel : "", m_szSizedForLevel ) != 0 || nShowFps != m_nSizedForShowFps )
 			ComputeSize();
 	}
 
@@ -468,6 +519,34 @@ void GetFPSColor( int nFps, unsigned char ucColor[3] )
 	}
 }
 
+void CFPSPanel::DrawTextLine( vgui::HFont font, int x, int y, int r, int g, int b, int a, bool bSoftOutline, const char *pText )
+{
+#ifdef POSIX
+	if ( bSoftOutline )
+	{
+		static const int kOffsets[][3] =
+		{
+			{ -1,  0, 195 },
+			{  1,  0, 195 },
+			{  0, -1, 195 },
+			{  0,  1, 195 },
+			{ -1, -1, 110 },
+			{  1, -1, 110 },
+			{ -1,  1, 110 },
+			{  1,  1, 145 },
+		};
+		for ( int i = 0; i < ARRAYSIZE( kOffsets ); ++i )
+		{
+			g_pMatSystemSurface->DrawColoredText( font, x + kOffsets[i][0], y + kOffsets[i][1],
+				0, 0, 0, kOffsets[i][2], "%s", pText );
+		}
+	}
+#else
+	(void)bSoftOutline;
+#endif
+	g_pMatSystemSurface->DrawColoredText( font, x, y, r, g, b, a, "%s", pText );
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : 
@@ -477,8 +556,16 @@ void CFPSPanel::Paint()
 	// Running y cursor. The rows used to be stacked as i * (fontTall + 2) off a
 	// single shared font; now fps and pos can be different sizes, so each row
 	// advances by the height of the font it was actually drawn in.
+#ifdef POSIX
+	int yRow = 3;
+	int x = 4;
+#else
 	int yRow = 2;
 	int x = 2;
+#endif
+	const bool bFpsSoftOutline = ( m_bFpsFontUsable || m_bLinuxDefaultFont ) && gh_showfps_fontoutline.GetBool();
+	const bool bPosSoftOutline = ( m_bPosFontUsable || m_bLinuxDefaultFont ) && gh_showpos_fontoutline.GetBool();
+	char szText[ MAX_PATH + 96 ];
 
 	if ( g_bDisplayParticlePerformance )
 	{
@@ -486,10 +573,8 @@ void CFPSPanel::Paint()
 		if ( nPerf )
 		{
 			unsigned char ucColor[3]={ 0,255,0 };
-			g_pMatSystemSurface->DrawColoredText(
-				m_hFont, x, 42,
-				ucColor[0], ucColor[1], ucColor[2],
-				255, "Particle Performance Metric : %d", (nPerf+50)/100 );
+			Q_snprintf( szText, sizeof( szText ), "Particle Performance Metric : %d", (nPerf+50)/100 );
+			DrawTextLine( m_hFont, x, 42, ucColor[0], ucColor[1], ucColor[2], 255, m_bLinuxDefaultFont, szText );
 		}
 	}
 	float realFrameTime = gpGlobals->realtime - m_lastRealTime;
@@ -524,14 +609,16 @@ void CFPSPanel::Paint()
 				nFps = static_cast<int>( m_AverageFPS );
 				float frameMS = realFrameTime * 1000.0f;
 				GetFPSColor( nFps, ucColor );
-				g_pMatSystemSurface->DrawColoredText( FpsFont(), x, yRow, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps (%3i, %3i) %.1f ms on %s", nFps, m_low, m_high, frameMS, engine->GetLevelName() );
+				Q_snprintf( szText, sizeof( szText ), "%3i fps (%3i, %3i) %.1f ms on %s", nFps, m_low, m_high, frameMS, engine->GetLevelName() );
+				DrawTextLine( FpsFont(), x, yRow, ucColor[0], ucColor[1], ucColor[2], 255, bFpsSoftOutline, szText );
 			}
 			else
 			{
 				m_AverageFPS = -1;
 				nFps = static_cast<int>( 1.0f / realFrameTime );
 				GetFPSColor( nFps, ucColor );
-				g_pMatSystemSurface->DrawColoredText( FpsFont(), x, yRow, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps on %s", nFps, engine->GetLevelName() );
+				Q_snprintf( szText, sizeof( szText ), "%3i fps on %s", nFps, engine->GetLevelName() );
+				DrawTextLine( FpsFont(), x, yRow, ucColor[0], ucColor[1], ucColor[2], 255, bFpsSoftOutline, szText );
 			}
 
 			yRow += vgui::surface()->GetFontTall( FpsFont() ) + 2;
@@ -556,16 +643,12 @@ void CFPSPanel::Paint()
 
 		const int posRowHeight = vgui::surface()->GetFontTall( PosFont() ) + 2;
 
-		g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
-											  255, 255, 255, 255,
-											  "pos:  %.02f %.02f %.02f",
-											  vecOrigin.x, vecOrigin.y, vecOrigin.z );
+		Q_snprintf( szText, sizeof( szText ), "pos:  %.02f %.02f %.02f", vecOrigin.x, vecOrigin.y, vecOrigin.z );
+		DrawTextLine( PosFont(), x, yRow, 255, 255, 255, 255, bPosSoftOutline, szText );
 		yRow += posRowHeight;
 
-		g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
-											  255, 255, 255, 255,
-											  "ang:  %.02f %.02f %.02f",
-											  angles.x, angles.y, angles.z );
+		Q_snprintf( szText, sizeof( szText ), "ang:  %.02f %.02f %.02f", angles.x, angles.y, angles.z );
+		DrawTextLine( PosFont(), x, yRow, 255, 255, 255, 255, bPosSoftOutline, szText );
 		yRow += posRowHeight;
 
 		Vector vel( 0, 0, 0 );
@@ -575,10 +658,8 @@ void CFPSPanel::Paint()
 			vel = player->GetLocalVelocity();
 		}
 
-		g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
-											  255, 255, 255, 255,
-											  "vel:  %.2f",
-											  vel.Length() );
+		Q_snprintf( szText, sizeof( szText ), "vel:  %.2f", vel.Length() );
+		DrawTextLine( PosFont(), x, yRow, 255, 255, 255, 255, bPosSoftOutline, szText );
 		yRow += posRowHeight;
 	}
 	
@@ -595,13 +676,12 @@ void CFPSPanel::Paint()
 		{
 			if ( m_BatteryPercent == 255 )
 			{
-				g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
-													 255, 255, 255, 255,  "battery: On AC" );
+				DrawTextLine( PosFont(), x, yRow, 255, 255, 255, 255, bPosSoftOutline, "battery: On AC" );
 			}
 			else
 			{
-				g_pMatSystemSurface->DrawColoredText( PosFont(), x, yRow,
-											 255, 255, 255, 255,  "battery:  %d%%",m_BatteryPercent );
+				Q_snprintf( szText, sizeof( szText ), "battery:  %d%%", m_BatteryPercent );
+				DrawTextLine( PosFont(), x, yRow, 255, 255, 255, 255, bPosSoftOutline, szText );
 			}
 		}
 	}

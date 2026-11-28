@@ -5,6 +5,7 @@
 //======================================
 
 #include "cbase.h"
+#ifdef WIN32
 #pragma warning( disable : 4005 )
 #pragma comment(lib, "Dbghelp.lib")
 #pragma comment( lib, "psapi.lib" )
@@ -2610,3 +2611,102 @@ CON_COMMAND_F(gh_crash_test, "Crashes the game on purpose to test the crash log 
 		Msg("gh_crash_test: unknown kind \"%s\". Kinds: av_read, av_write, div0, stack_overflow, pure_call, out_of_memory.\n", pszKind);
 }
 #endif // GH_DEVELOPER_CRASH_TEST
+
+#else // !WIN32 (POSIX Linux crash handler + chat-mark interface)
+#include <signal.h>
+#include <execinfo.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <dlfcn.h>
+#include <time.h>
+#include <stdio.h>
+#include "CrashHandler.h"
+#include "gh_crash_chat_mark.h"
+#include "igamesystem.h"
+
+void GhCrash_ChatEchoBegin() {}
+void GhCrash_ChatEchoEnd() {}
+void GhMemJournal_RunEnd() {}
+
+class CGhCrashChatMark : public IGhCrashChatMark
+{
+public:
+	virtual void ChatEchoBegin() { GhCrash_ChatEchoBegin(); }
+	virtual void ChatEchoEnd() { GhCrash_ChatEchoEnd(); }
+};
+EXPOSE_SINGLE_INTERFACE(CGhCrashChatMark, IGhCrashChatMark, GH_CRASH_CHAT_MARK_INTERFACE);
+
+class CWindowsCrashHandler
+{
+public:
+	CWindowsCrashHandler() {}
+};
+CWindowsCrashHandler s_CrashHandler;
+
+namespace {
+struct sigaction s_prevSegv, s_prevAbrt, s_prevFpe, s_prevIll, s_prevBus;
+bool s_posixCrashInstalled = false;
+char s_crashDir[512] = "";
+
+void PosixSignalHandler(int sig)
+{
+	char path[640];
+	if (s_crashDir[0]) {
+		struct timespec ts;
+		clock_gettime(CLOCK_REALTIME, &ts);
+		snprintf(path, sizeof(path), "%s/crash_linux_%ld.txt", s_crashDir, (long)ts.tv_sec);
+		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (fd >= 0) {
+			char hdr[128];
+			int n = snprintf(hdr, sizeof(hdr),
+				"Ghosting Mod: Renewed (Linux) fatal signal %d\nBacktrace:\n", sig);
+			if (n > 0) { ssize_t ig = write(fd, hdr, (size_t)n); (void)ig; }
+			void* frames[64];
+			int count = backtrace(frames, 64);
+			backtrace_symbols_fd(frames, count, fd);
+			close(fd);
+		}
+	}
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
+class CPosixCrashSystem : public CAutoGameSystem
+{
+public:
+	CPosixCrashSystem() : CAutoGameSystem("CPosixCrashSystem") {}
+	virtual bool Init()
+	{
+		if (s_posixCrashInstalled) return true;
+		Dl_info di;
+		if (dladdr((const void*)&PosixSignalHandler, &di) && di.dli_fname) {
+			Q_strncpy(s_crashDir, di.dli_fname, sizeof(s_crashDir));
+			char* s1 = strrchr(s_crashDir, '/'); // .../bin/server.so
+			if (s1) { *s1 = 0; char* s2 = strrchr(s_crashDir, '/'); if (s2) *s2 = 0; }
+		}
+		struct sigaction sa;
+		memset(&sa, 0, sizeof(sa));
+		sa.sa_handler = PosixSignalHandler;
+		sa.sa_flags = SA_RESETHAND;
+		sigaction(SIGSEGV, &sa, &s_prevSegv);
+		sigaction(SIGABRT, &sa, &s_prevAbrt);
+		sigaction(SIGFPE,  &sa, &s_prevFpe);
+		sigaction(SIGILL,  &sa, &s_prevIll);
+		sigaction(SIGBUS,  &sa, &s_prevBus);
+		s_posixCrashInstalled = true;
+		return true;
+	}
+	virtual void Shutdown()
+	{
+		if (!s_posixCrashInstalled) return;
+		sigaction(SIGSEGV, &s_prevSegv, NULL);
+		sigaction(SIGABRT, &s_prevAbrt, NULL);
+		sigaction(SIGFPE,  &s_prevFpe,  NULL);
+		sigaction(SIGILL,  &s_prevIll,  NULL);
+		sigaction(SIGBUS,  &s_prevBus,  NULL);
+		s_posixCrashInstalled = false;
+	}
+};
+static CPosixCrashSystem s_PosixCrashSystem;
+} // namespace
+#endif // WIN32

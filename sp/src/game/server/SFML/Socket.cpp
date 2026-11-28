@@ -27,7 +27,7 @@
 ////////////////////////////////////////////////////////////
 #include "cbase.h"
 #pragma warning( disable : 4005 )
-#include "include\SFML\Socket.hpp"
+#include "include/SFML/Socket.hpp"
 #include "NetworkSocketImpl.hpp"
 
 

@@ -68,6 +68,14 @@ public:
 private:
 	void ApplyLayoutConVars()
 	{
+		if ( m_Anchor.bHave )
+		{
+			const int curWide = ComputeRequiredWide( m_Anchor.wide );
+			int curW = 0, curH = 0;
+			GetSize( curW, curH );
+			if ( curW != curWide || curH != m_Anchor.tall )
+				SetSize( curWide, m_Anchor.tall );
+		}
 		GH_ApplyHudLayoutConVars( this, m_Anchor, gh_suit_align, gh_suit_x, gh_suit_y );
 	}
 
@@ -105,6 +113,7 @@ void CHudBattery::Reset( void )
 {
 	SetLabelText(g_pVGuiLocalize->Find("#Valve_Hud_SUIT"));
 	SetDisplayValue(m_iBat);
+	ApplyLayoutConVars();
 }
 
 //-----------------------------------------------------------------------------
@@ -170,6 +179,7 @@ void CHudBattery::OnThink( void )
 	m_iBat = m_iNewBat;
 
 	SetDisplayValue(m_iBat);
+	ApplyLayoutConVars();
 }
 
 //-----------------------------------------------------------------------------

@@ -17,6 +17,53 @@
 #include <winsock2.h>	// must precede windows.h
 #include <windows.h>
 #pragma comment(lib, "ws2_32.lib")
+typedef SOCKET GhLsSocket;
+#define GH_LS_INVALID_SOCKET INVALID_SOCKET
+static inline void GhLsCloseSock(GhLsSocket s) { closesocket(s); }
+static inline int GhLsSendFlags() { return 0; }
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <poll.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+typedef int GhLsSocket;
+#define GH_LS_INVALID_SOCKET (-1)
+static inline void GhLsCloseSock(GhLsSocket s) { close(s); }
+static inline int GhLsSendFlags() { return MSG_NOSIGNAL; }
+
+// POSIX poll() wrapper: safe for any fd number (>= FD_SETSIZE) and retries EINTR
+// against a monotonic Plat_FloatTime() deadline so engine signals never spuriously
+// kill the LiveSplit mirror socket.
+static int GhLsPollFd(GhLsSocket sock, short events, int timeoutMs) {
+	const double dDeadline = Plat_FloatTime() + (double)timeoutMs / 1000.0;
+	for (;;) {
+		int nRem = (int)((dDeadline - Plat_FloatTime()) * 1000.0 + 0.5);
+		if (nRem < 0)
+			nRem = 0;
+		pollfd pfd;
+		pfd.fd = sock;
+		pfd.events = events;
+		pfd.revents = 0;
+		int rc = poll(&pfd, 1, nRem);
+		if (rc < 0 && errno == EINTR)
+			continue;
+		if (rc <= 0)
+			return rc;
+		if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+			// On POLLIN with POLLHUP, let recv() drain any remaining buffered bytes first.
+			if ((events & POLLIN) && (pfd.revents & POLLIN))
+				return 1;
+			return -1;
+		}
+		return (pfd.revents & events) ? 1 : 0;
+	}
+}
 #endif
 #pragma warning(pop)
 #include "gh_thread_shutdown.h"
@@ -125,7 +172,7 @@ static float GhLsMirror_ParseSeconds(const char* s) {
 	return flSeconds;
 }
 
-#ifdef WIN32
+#if defined(WIN32) || defined(POSIX)
 
 //-----------------------------------------------------------------------------
 // Shared snapshot
@@ -163,27 +210,74 @@ static ThreadHandle_t s_LsMirrorThread = NULL;
 //-----------------------------------------------------------------------------
 enum { GH_LSQ_OK = 0, GH_LSQ_EMPTY = 1, GH_LSQ_DEAD = 2 };
 
-static int GhLsQueryCmdRc(SOCKET sock, const char* cmd, char* out, int outSize, int timeoutMs) {
+static int GhLsQueryCmdRc(GhLsSocket sock, const char* cmd, char* out, int outSize, int timeoutMs) {
 	if (outSize > 0)
 		out[0] = 0;
-	if (send(sock, cmd, Q_strlen(cmd), 0) <= 0)
-		return GH_LSQ_DEAD;
-	fd_set rfds; FD_ZERO(&rfds); FD_SET(sock, &rfds);
-	timeval tv; tv.tv_sec = timeoutMs / 1000; tv.tv_usec = (timeoutMs % 1000) * 1000;
-	if (select(0, &rfds, NULL, NULL, &tv) != 1)
-		return GH_LSQ_DEAD;
+	const int nCmdLen = Q_strlen(cmd);
+	int nSentTotal = 0;
+	while (nSentTotal < nCmdLen) {
+		int ns = send(sock, cmd + nSentTotal, nCmdLen - nSentTotal, GhLsSendFlags());
+		if (ns < 0) {
+#ifndef WIN32
+			if (errno == EINTR) continue;
+#endif
+			return GH_LSQ_DEAD;
+		}
+		if (ns == 0)
+			return GH_LSQ_DEAD;
+		nSentTotal += ns;
+	}
+
 	char buf[128];
-	int n = recv(sock, buf, sizeof(buf) - 1, 0);
-	if (n <= 0)
+	int nTotal = 0;
+	const double dDeadline = Plat_FloatTime() + (double)timeoutMs / 1000.0;
+	while (nTotal < (int)sizeof(buf) - 1) {
+		int nRemMs = (int)((dDeadline - Plat_FloatTime()) * 1000.0 + 0.5);
+		if (nRemMs <= 0 && nTotal > 0)
+			break;
+		if (nRemMs < 1)
+			nRemMs = 1;
+
+#ifdef WIN32
+		fd_set rfds; FD_ZERO(&rfds); FD_SET(sock, &rfds);
+		timeval tv; tv.tv_sec = nRemMs / 1000; tv.tv_usec = (nRemMs % 1000) * 1000;
+		if (select((int)sock + 1, &rfds, NULL, NULL, &tv) != 1) {
+			if (nTotal > 0) break;
+			return GH_LSQ_DEAD;
+		}
+#else
+		if (GhLsPollFd(sock, POLLIN, nRemMs) != 1) {
+			if (nTotal > 0) break;
+			return GH_LSQ_DEAD;
+		}
+#endif
+		int n = recv(sock, buf + nTotal, (int)sizeof(buf) - 1 - nTotal, 0);
+		if (n < 0) {
+#ifndef WIN32
+			if (errno == EINTR) continue;
+#endif
+			return GH_LSQ_DEAD;
+		}
+		if (n == 0) {
+			if (nTotal == 0)
+				return GH_LSQ_DEAD;
+			break;
+		}
+		nTotal += n;
+		buf[nTotal] = 0;
+		if (strchr(buf, '\n') != NULL)
+			break;
+	}
+	if (nTotal <= 0)
 		return GH_LSQ_DEAD;
-	buf[n] = 0;
+	buf[nTotal] = 0;
 	for (char* p = buf; *p; ++p)
 		if (*p == '\r' || *p == '\n') { *p = 0; break; }
 	Q_strncpy(out, buf, outSize);
 	return out[0] ? GH_LSQ_OK : GH_LSQ_EMPTY;
 }
 
-static bool GhLsQueryCmdOn(SOCKET sock, const char* cmd, char* out, int outSize, int timeoutMs) {
+static bool GhLsQueryCmdOn(GhLsSocket sock, const char* cmd, char* out, int outSize, int timeoutMs) {
 	return GhLsQueryCmdRc(sock, cmd, out, outSize, timeoutMs) == GH_LSQ_OK;
 }
 
@@ -208,20 +302,16 @@ static bool GhLsIsMisalignedClock(const char* s) {
 }
 
 // The live mirror wants the running value.
-static bool GhLsQueryOn(SOCKET sock, char* out, int outSize, int timeoutMs) {
+static bool GhLsQueryOn(GhLsSocket sock, char* out, int outSize, int timeoutMs) {
 	return GhLsQueryCmdOn(sock, "getcurrenttime\r\n", out, outSize, timeoutMs);
 }
 
-// Connect with a bounded timeout; INVALID_SOCKET on failure.
-static SOCKET GhLsConnect(int port, int timeoutMs) {
-	SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	if (sock == INVALID_SOCKET)
-		return INVALID_SOCKET;
-	// No SYN retransmissions (SIO_TCP_INITIAL_RTO, Windows 8+; the v120_xp SDK
-	// lacks the names). Windows answers a reset from a closed port by trying
-	// the SYN again, so "LiveSplit Server is not running" only surfaced after
-	// the whole timeout: 150 ms at every run end and reset, 60 ms per load for
-	// the samples. Without retries the refusal arrives at once. Best effort.
+// Connect with a bounded timeout; GH_LS_INVALID_SOCKET on failure.
+static GhLsSocket GhLsConnect(int port, int timeoutMs) {
+	GhLsSocket sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (sock == GH_LS_INVALID_SOCKET)
+		return GH_LS_INVALID_SOCKET;
+#ifdef WIN32
 	{
 		struct { unsigned short rtt; unsigned char maxSynRetransmissions; } rto = { 0xFFFF, 0xFE };	// default RTT, none
 		DWORD ignored = 0;
@@ -229,29 +319,48 @@ static SOCKET GhLsConnect(int port, int timeoutMs) {
 	}
 	u_long nb = 1;
 	ioctlsocket(sock, FIONBIO, &nb);
+#else
+	int fl = fcntl(sock, F_GETFL, 0);
+	fcntl(sock, F_SETFL, fl | O_NONBLOCK);
+#endif
 	sockaddr_in addr;
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
 	addr.sin_addr.s_addr = inet_addr("127.0.0.1");
-	addr.sin_port = htons((u_short)port);
-	connect(sock, (sockaddr*)&addr, sizeof(addr));
+	addr.sin_port = htons((unsigned short)port);
+	int connRc = connect(sock, (sockaddr*)&addr, sizeof(addr));
 
-	// Watch the exception set as well as the write set.
-	//
-	// On Windows a non-blocking connect reports success by making the socket
-	// writable and failure by making it EXCEPTIONAL. Passing NULL for exceptfds
-	// therefore meant a refused connection woke nothing and select sat out the
-	// whole timeout. (Watching it is necessary but was not enough: the reset
-	// is only reported once the SYN retries are spent - see the ioctl above.)
+#ifndef WIN32
+	if (connRc != 0) {
+		if (errno != EINPROGRESS && errno != EINTR) {
+			GhLsCloseSock(sock);
+			return GH_LS_INVALID_SOCKET;
+		}
+		if (GhLsPollFd(sock, POLLOUT, timeoutMs) != 1) {
+			GhLsCloseSock(sock);
+			return GH_LS_INVALID_SOCKET;
+		}
+	}
+	int soErr = 0; socklen_t soLen = sizeof(soErr);
+	if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &soErr, &soLen) != 0 || soErr != 0) {
+		GhLsCloseSock(sock);
+		return GH_LS_INVALID_SOCKET;
+	}
+	fcntl(sock, F_SETFL, fl & ~O_NONBLOCK);
+	int one = 1;
+	setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#else
+	(void)connRc;
 	fd_set wfds; FD_ZERO(&wfds); FD_SET(sock, &wfds);
 	fd_set efds; FD_ZERO(&efds); FD_SET(sock, &efds);
 	timeval tv; tv.tv_sec = timeoutMs / 1000; tv.tv_usec = (timeoutMs % 1000) * 1000;
-	if (select(0, NULL, &wfds, &efds, &tv) != 1 || !FD_ISSET(sock, &wfds)) {
-		closesocket(sock);
-		return INVALID_SOCKET;
+	if (select((int)sock + 1, NULL, &wfds, &efds, &tv) != 1 || !FD_ISSET(sock, &wfds)) {
+		GhLsCloseSock(sock);
+		return GH_LS_INVALID_SOCKET;
 	}
 	nb = 0;
 	ioctlsocket(sock, FIONBIO, &nb);	// tiny sends/recvs - blocking is simplest
+#endif
 	return sock;
 }
 
@@ -264,29 +373,28 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 	int port = gh_timer_mirror_port.GetInt();
 	int intervalMs = clamp(gh_timer_mirror_interval.GetInt(), 5, 500);
 
+#ifdef WIN32
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
 		s_nThreadAlive = 0;
 		return 0;
 	}
+#endif
 
-	SOCKET sock = INVALID_SOCKET;
+	GhLsSocket sock = GH_LS_INVALID_SOCKET;
 	double dNextAttempt = 0.0;
 	double dNextDelta = 0.0;
 	bool bAnnounced = false;
+	bool bWarnedNoReply = false;
 	int nDeltaFails = 0;	// consecutive delta/gold rounds that ended in a resync
 
 	while (s_bThreadRun) {
-		if (sock == INVALID_SOCKET) {
+		if (sock == GH_LS_INVALID_SOCKET) {
 			if (Plat_FloatTime() < dNextAttempt) { ThreadSleep(50); continue; }
 			sock = GhLsConnect(port, 1000);
-			if (sock == INVALID_SOCKET) {
+			if (sock == GH_LS_INVALID_SOCKET) {
 				dNextAttempt = Plat_FloatTime() + 2.0;
 				continue;
-			}
-			if (!bAnnounced) {
-				Msg("gh_timer_mirror: connected to LiveSplit Server - gh_timer now shows LiveSplit time.\n");
-				bAnnounced = true;
 			}
 		}
 
@@ -306,6 +414,11 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				bDropState = true;
 			}
 			float flSeconds = bResync ? -1.0f : GhLsMirror_ParseSeconds(reply);
+			if (!bResync && !bAnnounced && (flSeconds >= 0.0f || reply[0] == '-')) {
+				Msg("gh_timer_mirror: connected to LiveSplit Server - gh_timer now shows LiveSplit time.\n");
+				bAnnounced = true;
+				bWarnedNoReply = false;
+			}
 			if (flSeconds >= 0.0f) {
 				double dWall = Plat_FloatTime();
 				{
@@ -405,9 +518,14 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				}
 			}
 		} else {
-			closesocket(sock);
-			sock = INVALID_SOCKET;
+			GhLsCloseSock(sock);
+			sock = GH_LS_INVALID_SOCKET;
 			dNextAttempt = Plat_FloatTime() + 2.0;
+			if (!bAnnounced && !bWarnedNoReply) {
+				Warning("gh_timer_mirror: TCP port %d accepted connection but did not reply to 'getcurrenttime'. "
+						"Make sure LiveSplit TCP Server (not WebSocket Server) is started.\n", port);
+				bWarnedNoReply = true;
+			}
 			bAnnounced = false;	// re-announce when the link comes back
 			{
 				// Invalidate immediately so the HUD falls back to the local
@@ -426,8 +544,8 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 		}
 
 		if (bResync) {
-			closesocket(sock);
-			sock = INVALID_SOCKET;
+			GhLsCloseSock(sock);
+			sock = GH_LS_INVALID_SOCKET;
 			// Quick, and the clock is NOT invalidated: the last sample was read in
 			// step and GhLsMirror_GetSeconds keeps it good for a second anyway.
 			dNextAttempt = Plat_FloatTime() + 0.25;
@@ -446,9 +564,11 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 		ThreadSleep(intervalMs);
 	}
 
-	if (sock != INVALID_SOCKET)
-		closesocket(sock);
+	if (sock != GH_LS_INVALID_SOCKET)
+		GhLsCloseSock(sock);
+#ifdef WIN32
 	WSACleanup();
+#endif
 	s_nThreadAlive = 0;
 	return 0;
 }
@@ -462,17 +582,30 @@ static void GhLsMirrorStart() {
 	// worker and no way to notice.
 	s_bThreadRun = 1;
 	if (s_LsMirrorThread) {
+#ifdef WIN32
 		if (!ThreadJoin(s_LsMirrorThread, 0)) return;
+#else
+		// On Linux libtier0.so, ThreadJoin(h, 0) ignores the 0ms timeout and calls
+		// blocking pthread_join(), which deadlocks the main thread when GhLsMirrorStart()
+		// is called twice (e.g. config.cfg gh_timer_mirror "1" + CGhLsMirrorSystem::PostInit).
+		if (s_nThreadAlive) return;
+		ThreadJoin(s_LsMirrorThread);
+#endif
 		ReleaseThreadHandle(s_LsMirrorThread);
+		s_LsMirrorThread = NULL;
 	}
+	s_nThreadAlive = 1;
 	s_LsMirrorThread = CreateSimpleThread(GhLsMirrorWorker, NULL);
-	if (!s_LsMirrorThread)
+	if (!s_LsMirrorThread) {
+		s_nThreadAlive = 0;
 		s_bThreadRun = 0;
+	}
 }
 
 static void GhLsMirrorStop() {
 	s_bThreadRun = 0;
 	GhJoinWorker(s_LsMirrorThread);
+	s_nThreadAlive = 0;
 
 	AUTO_LOCK(s_Mutex);
 	s_flLastSeconds = -1.0f;
@@ -535,26 +668,16 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 		*pflOutSeconds = -1.0f;
 
 	// Independent of gh_timer_mirror: always try to grab the official reading.
+#ifdef WIN32
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
 		return false;
+#endif
 	bool bOk = false;
-	SOCKET sock = GhLsConnect(gh_timer_mirror_port.GetInt(), 150);
-	if (sock != INVALID_SOCKET) {
+	GhLsSocket sock = GhLsConnect(gh_timer_mirror_port.GetInt(), 150);
+	if (sock != GH_LS_INVALID_SOCKET) {
 		char reply[64];
 
-		// getfinaltime FIRST, getcurrenttime only as a fallback.
-		//
-		// This is the whole point of the block: the mod's own run ends a moment
-		// LATER than the split in LiveSplit (loading, the trigger firing, the
-		// message reaching us), so asking for the CURRENT time returned that
-		// later moment and the recorded final time came out bigger than what
-		// LiveSplit showed. getfinaltime returns the value of the finished run,
-		// frozen at the split - which is the official number.
-		//
-		// It answers empty (or with a dash) while a run is still going, so the
-		// fallback keeps the old behaviour for a run that ends without LiveSplit
-		// having stopped.
 		bool bGot = false;
 		if (GhLsQueryCmdOn(sock, "getfinaltime\r\n", reply, sizeof(reply), 150)) {
 			if (GhLsMirror_ParseSeconds(reply) >= 0.0f)
@@ -573,43 +696,29 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 				bOk = true;
 			}
 		}
-		closesocket(sock);
+		GhLsCloseSock(sock);
 	}
+#ifdef WIN32
 	WSACleanup();
+#endif
 	return bOk;
 }
 
-//-----------------------------------------------------------------------------
-// One-shot "getcurrenttime", for sampling LiveSplit while the run is going.
-//
-// QueryFinal above asks for the frozen final time and is called once, at the
-// end. That single number is exactly what a fake listener on this port can
-// invent for free. This is the counter to it: taken repeatedly during the run
-// and stored beside the mod's own clock, so what gets checked afterwards is not
-// the number but the RATE - does LiveSplit's clock advance the way ours does.
-//
-// A listener that answers one plausible final time has no intermediate story,
-// and inventing one means actually tracking the run, which means reading the
-// game's memory - which is the thing the integrity scanner exists to catch.
-//
-// Independent of gh_timer_mirror for the same reason QueryFinal is: the mirror
-// is a display setting and says nothing about whether LiveSplit is there.
-// Nothing is inferred from silence - a run with no answers simply has no
-// samples, which is the normal case for someone not running LiveSplit at all.
-//-----------------------------------------------------------------------------
 static bool GhLsQueryCurrentOn(int port, float* pflOutSeconds) {
 	if (pflOutSeconds)
 		*pflOutSeconds = -1.0f;
 
+#ifdef WIN32
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
 		return false;
+#endif
 
 	bool bOk = false;
 	// Short timeouts: LiveSplit is on localhost and answers in microseconds
 	// when it answers at all.
-	SOCKET sock = GhLsConnect(port, 60);
-	if (sock != INVALID_SOCKET) {
+	GhLsSocket sock = GhLsConnect(port, 60);
+	if (sock != GH_LS_INVALID_SOCKET) {
 		char reply[64];
 		if (GhLsQueryOn(sock, reply, sizeof(reply), 60)) {
 			float flSeconds = GhLsMirror_ParseSeconds(reply);
@@ -619,9 +728,11 @@ static bool GhLsQueryCurrentOn(int port, float* pflOutSeconds) {
 				bOk = true;
 			}
 		}
-		closesocket(sock);
+		GhLsCloseSock(sock);
 	}
+#ifdef WIN32
 	WSACleanup();
+#endif
 	return bOk;
 }
 

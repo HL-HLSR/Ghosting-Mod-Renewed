@@ -1,41 +1,22 @@
 "Resource/HudLayout.res"
 {
-	HudHealth [$WIN32]
+	HudHealth
 	{
 		"fieldName"		"HudHealth"
 		"xpos"	"16"
 		"ypos"	"432"
-		"wide"	"102"
+		"wide"	"108"
 		"tall"  "36"
 		"visible" "1"
 		"enabled" "1"
-
 		"PaintBackgroundType"	"2"
-		
 		"text_xpos" "8"
 		"text_ypos" "20"
 		"digit_xpos" "50"
 		"digit_ypos" "2"
 	}
-	HudHealth [$X360]
-	{
-		"fieldName"		"HudHealth"
-		"xpos"	"48"
-		"ypos"	"416"
-		"wide"	"115"
-		"tall"  "36"
-		"visible" "1"
-		"enabled" "1"
 
-		"PaintBackgroundType"	"2"
-		
-		"text_xpos" "8"
-		"text_ypos" "18"
-		"digit_xpos" "60"
-		"digit_ypos" "-1"
-	}
-	
-	HudSuit [$WIN32]
+	HudSuit
 	{
 		"fieldName"		"HudSuit"
 		"xpos"	"140"
@@ -44,33 +25,14 @@
 		"tall"  "36"
 		"visible" "1"
 		"enabled" "1"
-
 		"PaintBackgroundType"	"2"
-
 		"text_xpos" "8"
 		"text_ypos" "20"
 		"digit_xpos" "50"
 		"digit_ypos" "2"
 	}
-	HudSuit [$X360]
-	{
-		"fieldName"		"HudSuit"
-		"xpos"	"176"
-		"ypos"	"416"
-		"wide"	"117"
-		"tall"  "36"
-		"visible" "1"
-		"enabled" "1"
 
-		"PaintBackgroundType"	"2"
-
-		"text_xpos" "8"
-		"text_ypos" "18"
-		"digit_xpos" "50"
-		"digit_ypos" "-1"
-	}
-
-	HudAmmo	[$WIN32]
+	HudAmmo
 	{
 		"fieldName" "HudAmmo"
 		"xpos"	"r150"
@@ -79,9 +41,7 @@
 		"tall"  "36"
 		"visible" "1"
 		"enabled" "1"
-
 		"PaintBackgroundType"	"2"
-
 		"text_xpos" "8"
 		"text_ypos" "20"
 		"digit_xpos" "44"
@@ -89,27 +49,8 @@
 		"digit2_xpos" "98"
 		"digit2_ypos" "16"
 	}
-	HudAmmo	[$X360]
-	{
-		"fieldName" "HudAmmo"
-		"xpos"	"r208"
-		"ypos"	"416"
-		"wide"	"160"
-		"tall"  "36"
-		"visible" "1"
-		"enabled" "1"
 
-		"PaintBackgroundType"	"2"
-
-		"text_xpos" "8"
-		"text_ypos" "18"
-		"digit_xpos" "60"
-		"digit_ypos" "-1"
-		"digit2_xpos" "120"
-		"digit2_ypos" "14"
-	}
-
-	HudAmmoSecondary	[$WIN32]
+	HudAmmoSecondary
 	{
 		"fieldName" "HudAmmoSecondary"
 		"xpos"	"r76"
@@ -118,33 +59,14 @@
 		"tall"  "36"
 		"visible" "1"
 		"enabled" "1"
-
 		"PaintBackgroundType"	"2"
-
 		"text_xpos" "8"
-		"text_ypos" "22"
+		"text_ypos" "20"
 		"digit_xpos" "36"
 		"digit_ypos" "2"
 	}
-	HudAmmoSecondary	[$X360]
-	{
-		"fieldName" "HudAmmoSecondary"
-		"xpos"	"r113"
-		"ypos"	"416"
-		"wide"	"65"
-		"tall"  "36"
-		"visible" "1"
-		"enabled" "1"
 
-		"PaintBackgroundType"	"2"
-
-		"text_xpos" "8"
-		"text_ypos" "22"
-		"digit_xpos" "36"
-		"digit_ypos" "-1"
-	}
-	
-	HudSuitPower	[$WIN32]
+	HudSuitPower
 	{
 		"fieldName" "HudSuitPower"
 		"visible" "1"
@@ -153,53 +75,20 @@
 		"ypos"	"396"
 		"wide"	"102"
 		"tall"	"26"
-		
 		"AuxPowerLowColor" "255 0 0 220"
 		"AuxPowerHighColor" "255 220 0 220"
 		"AuxPowerDisabledAlpha" "70"
-
 		"BarInsetX" "8"
 		"BarInsetY" "15"
 		"BarWidth" "92"
 		"BarHeight" "4"
 		"BarChunkWidth" "6"
 		"BarChunkGap" "3"
-
 		"text_xpos" "8"
 		"text_ypos" "4"
 		"text2_xpos" "8"
 		"text2_ypos" "22"
 		"text2_gap" "10"
-
-		"PaintBackgroundType"	"2"
-	}
-	HudSuitPower	[$X360]
-	{
-		"fieldName" "HudSuitPower"
-		"visible" "1"
-		"enabled" "1"
-		"xpos"	"48"
-		"ypos"	"370"
-		"wide"	"102"
-		"tall"	"26"
-		
-		"AuxPowerLowColor" "255 100 0 220"
-		"AuxPowerHighColor" "255 220 0 220"
-		"AuxPowerDisabledAlpha" "70"
-
-		"BarInsetX" "8"
-		"BarInsetY" "19"
-		"BarWidth" "92"
-		"BarHeight" "5"
-		"BarChunkWidth" "6"
-		"BarChunkGap" "3"
-
-		"text_xpos" "8"
-		"text_ypos" "4"
-		"text2_xpos" "8"
-		"text2_ypos" "25"
-		"text2_gap" "12"
-
 		"PaintBackgroundType"	"2"
 	}
 
@@ -210,12 +99,13 @@
 		"PaintBackgroundType"	"2"
 		"xpos"	"16"
 		"ypos"	"316"
-		"tall"  "36"
+		"tall"  "35"
 		"wide"	"36"
 		"font"	"WeaponIconsSmall"
-		"icon_xpos"	"10"
-		"icon_ypos" 	"0"
+		"icon_xpos"	"8"
+		"icon_ypos" 	"-2"
 	}
+
 	HudPosture	[$X360]
 	{
 		"fieldName" 		"HudPosture"
@@ -229,24 +119,22 @@
 		"icon_xpos"	"10"
 		"icon_ypos" 	"2"
 	}
-	
+
 	HudFlashlight
 	{
 		"fieldName" "HudFlashlight"
 		"visible" "1"
 		"PaintBackgroundType"	"2"
 		"xpos"	"270"		[$WIN32]
-		"ypos"	"444"		[$WIN32]
-		"xpos_hidef"	"293"		[$X360]		// aligned to left
+		"ypos"	"444"
+		"xpos_hidef"	"306"		[$X360]		// aligned to left
 		"xpos_lodef"	"c-18"		[$X360]		// centered in screen
-		"ypos"	"428"		[$X360]				
+		"ypos"	"428"		[$X360]
 		"tall"  "24"
 		"wide"	"36"
 		"font"	"WeaponIconsSmall"
-		
 		"icon_xpos"	"4"
 		"icon_ypos" "-8"
-		
 		"BarInsetX" "4"
 		"BarInsetY" "18"
 		"BarWidth" "28"
@@ -254,6 +142,7 @@
 		"BarChunkWidth" "2"
 		"BarChunkGap" "1"
 	}
+
 	HudDamageIndicator
 	{
 		"fieldName" "HudDamageIndicator"
@@ -261,7 +150,6 @@
 		"enabled" "1"
 		"DmgColorLeft" "255 0 0 0"
 		"DmgColorRight" "255 0 0 0"
-		
 		"dmg_xpos" "30"
 		"dmg_ypos" "100"
 		"dmg_wide" "36"
@@ -278,9 +166,10 @@
 		"Circle2Radius"	"74"
 		"DashGap"	"16"
 		"DashHeight" "4"	[$WIN32]
-		"DashHeight" "6"	[$X360]		
+		"DashHeight" "6"	[$X360]
 		"BorderThickness" "88"
 	}
+
 	HudWeaponSelection
 	{
 		"fieldName" "HudWeaponSelection"
@@ -296,7 +185,7 @@
 		"MediumBoxWide_lodef"	"74"
 		"MediumBoxTall_lodef"	"50"
 		"LargeBoxWide" "112"
-		"LargeBoxTall" "80"
+		"LargeBoxTall" "84"
 		"BoxGap" "8"
 		"SelectionNumberXPos" "4"
 		"SelectionNumberYPos" "4"
@@ -387,9 +276,7 @@
 		"wide"		"500"
 		"tall"		"136"	[$WIN32]
 		"tall"		"176"	[$X360]
-
 		"BgAlpha"	"128"
-
 		"GrowTime"		"0.25"
 		"ItemHiddenTime"	"0.2"  // Nearly same as grow time so that the item doesn't start to show until growth is finished
 		"ItemFadeInTime"	"0.15"	// Once ItemHiddenTime is finished, takes this much longer to fade in
@@ -409,7 +296,7 @@
 		"tall"	 "4"
 	}
 
-	HudHistoryResource	[$WIN32]
+	HudHistoryResource
 	{
 		"fieldName" "HudHistoryResource"
 		"visible" "1"
@@ -418,27 +305,10 @@
 		"ypos"	"40"
 		"wide"	 "248"
 		"tall"	 "320"
-
-		"history_gap"	"56" [!$OSX]
-		"history_gap"	"64" [$OSX]
+		"history_gap"	"56"
 		"icon_inset"	"38"
 		"text_inset"	"36"
 		"text_inset"	"26"
-		"NumberFont"	"HudNumbersSmall"
-	}
-	HudHistoryResource	[$X360]
-	{
-		"fieldName" "HudHistoryResource"
-		"visible" "1"
-		"enabled" "1"
-		"xpos"	"r300"
-		"ypos"	"40" 
-		"wide"	 "248"
-		"tall"	 "240"
-
-		"history_gap"	"50"
-		"icon_inset"	"38"
-		"text_inset"	"36"
 		"NumberFont"	"HudNumbersSmall"
 	}
 
@@ -468,6 +338,7 @@
 		"wide"	 "640"
 		"tall"	 "480"
 	}
+
 	HudAnimationInfo
 	{
 		"fieldName" "HudAnimationInfo"
@@ -503,7 +374,7 @@
 		"center_x"				"0"	// center text horizontally
 		"center_y"				"-1"	// align text on the bottom
 		"paintbackground"		"0"
-	}	
+	}
 
 	HudHintKeyDisplay
 	{
@@ -521,12 +392,10 @@
 		"text_xgap"	"8"
 		"text_ygap"	"8"
 		"TextColor"	"255 170 0 220"
-
 		"PaintBackgroundType"	"2"
 	}
 
-
-	HudSquadStatus	[$WIN32]
+	HudSquadStatus
 	{
 		"fieldName"	"HudSquadStatus"
 		"visible"	"1"
@@ -541,56 +410,21 @@
 		"IconInsetX"	"8"
 		"IconInsetY"	"0"
 		"IconGap"		"24"
-
-		"PaintBackgroundType"	"2"
-	}
-	HudSquadStatus	[$X360]
-	{
-		"fieldName"	"HudSquadStatus"
-		"visible"	"1"
-		"enabled" "1"
-		"xpos"	"r182"
-		"ypos"	"348"
-		"wide"	"134"
-		"tall"	"62"
-		"text_xpos"	"8"
-		"text_ypos"	"44"
-		"SquadIconColor"	"255 220 0 160"
-		"IconInsetX"	"8"
-		"IconInsetY"	"-4"
-		"IconGap"		"24"
-		"IconFont"		"SquadIcon"
-
 		"PaintBackgroundType"	"2"
 	}
 
-	HudPoisonDamageIndicator	[$WIN32]
+	HudPoisonDamageIndicator
 	{
 		"fieldName"	"HudPoisonDamageIndicator"
 		"visible"	"0"
 		"enabled" "1"
 		"xpos"	"16"
-		"ypos"	"346"
+		"ypos"	"338"
 		"wide"	"136"
 		"tall"	"38"
 		"text_xpos"	"8"
 		"text_ypos"	"8"
 		"text_ygap" "14"
-		"TextColor"	"255 170 0 220"
-		"PaintBackgroundType"	"2"
-	}
-	HudPoisonDamageIndicator	[$X360]
-	{
-		"fieldName"	"HudPoisonDamageIndicator"
-		"visible"	"0"
-		"enabled" "1"
-		"xpos"	"48"
-		"ypos"	"264"
-		"wide"	"192"
-		"tall"	"46"
-		"text_xpos"	"8"
-		"text_ypos"	"6"
-		"text_ygap" "16"
 		"TextColor"	"255 170 0 220"
 		"PaintBackgroundType"	"2"
 	}
@@ -605,9 +439,8 @@
 		"wide"	"640"
 		"tall"	"480"
 		"TextColor"	"255 255 255 192"
-
 	}
-	
+
 	HUDAutoAim
 	{
 		"fieldName" "HUDAutoAim"
@@ -628,9 +461,7 @@
 		"tall"  "40"
 		"visible" "1"
 		"enabled" "1"
-		
 		"PaintBackgroundType"	"2"
-		
 		"bar_xpos"		"50"
 		"bar_ypos"		"20"
 		"bar_height"	"8"
@@ -639,14 +470,13 @@
 		"speaker_ypos"	"8"
 		"count_xpos_from_right"	"10"	// Counts from the right side
 		"count_ypos"	"8"
-		
 		"icon_texture"	"vgui/hud/icon_commentary"
 		"icon_xpos"		"0"
-		"icon_ypos"		"0"		
+		"icon_ypos"		"0"
 		"icon_width"	"40"
 		"icon_height"	"40"
 	}
-	
+
 	HudHDRDemo
 	{
 		"fieldName" "HudHDRDemo"
@@ -656,23 +486,20 @@
 		"tall"  "480"
 		"visible" "1"
 		"enabled" "1"
-		
 		"Alpha"	"255"
 		"PaintBackgroundType"	"2"
-		
 		"BorderColor"	"0 0 0 255"
 		"BorderLeft"	"16"
 		"BorderRight"	"16"
 		"BorderTop"		"16"
 		"BorderBottom"	"64"
 		"BorderCenter"	"0"
-		
 		"TextColor"		"255 255 255 255"
 		"LeftTitleY"	"422"
 		"RightTitleY"	"422"
 	}
 
-	AchievementNotificationPanel	
+	AchievementNotificationPanel
 	{
 		"fieldName"				"AchievementNotificationPanel"
 		"visible"				"1"
@@ -687,7 +514,7 @@
 	CHudVote
 	{
 		"fieldName"		"CHudVote"
-		"xpos"			"0"			
+		"xpos"			"0"
 		"ypos"			"0"
 		"wide"			"640"
 		"tall"			"480"
@@ -695,5 +522,91 @@
 		"enabled"		"1"
 		"bgcolor_override"	"0 0 0 0"
 		"PaintBackgroundType"	"0" // rounded corners
-	}	
+	}
+
+	HudSpeedMeter
+	{
+		"fieldName"		"HudSpeedMeter"
+		"xpos"			"c-60"
+		"ypos"			"432"
+		"wide"			"120"
+		"tall"			"36"
+		"visible"		"1"
+		"enabled"		"1"
+		"PaintBackgroundType"	"2"
+		"text_xpos"		"8"
+		"text_ypos"		"20"
+		"digit_xpos"		"44"
+		"digit_ypos"		"2"
+	}
+
+	HudMirror
+	{
+		"fieldName"		"HudMirror"
+		"wide"			"256"
+		"tall"			"128"
+		"PaintBackgroundType"	"1"
+	}
+
+	GhostHud
+	{
+		"fieldName"		"GhostHud"
+		"xpos"			"15"
+		"ypos"			"70"
+		"wide"			"140"
+		"tall"			"36"
+		"visible"		"1"
+		"enabled"		"1"
+		"PaintBackgroundType"	"2"
+		"TextFont"		"GhostHudFont"
+		"text_xpos"		"8"
+		"text_ypos"		"2"
+		"GhostNameColor"	"FgColor"
+		"GhostDirColor"		"255 255 255 150"
+		"GhostDistColor"	"255 255 255 150"
+		"GhostMapColor"		"255 255 255 150"
+	}
+
+	HudRunComplete
+	{
+		"fieldName"		"HudRunComplete"
+		"xpos"			"15"
+		"ypos"			"165"
+		"wide"			"256"
+		"tall"			"64"
+		"visible"		"1"
+		"enabled"		"1"
+		"PaintBackgroundType"	"2"
+		"text_xpos"		"8"
+		"text_ypos"		"2"
+	}
+
+	HudKeystrokes
+	{
+		"fieldName"		"HudKeystrokes"
+		"xpos"			"0"
+		"ypos"			"0"
+		"wide"			"640"
+		"tall"			"480"
+		"visible"		"1"
+		"enabled"		"1"
+		"PaintBackgroundType"	"0"
+	}
+
+	HudTimer
+	{
+		"fieldName"		"HudTimer"
+		"xpos"			"15"
+		"ypos"			"115"
+		"wide"			"140"
+		"tall"			"36"
+		"visible"		"1"
+		"enabled"		"1"
+		"PaintBackgroundType"	"0"
+		"paintbackground"	"0"
+		"text_xpos"		"36"
+		"text_ypos"		"12"
+		"digit_xpos"		"50"
+		"digit_ypos"		"10"
+	}
 }

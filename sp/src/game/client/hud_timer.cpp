@@ -3,6 +3,7 @@
 #include "hud_numericdisplay.h"
 #include "hud_macros.h"
 #include "iclientmode.h"
+#include "ienginevgui.h"
 #include "gh_hud_color.h"
 #include "view.h"
 #include "gh_demo_client_api.h"
@@ -186,9 +187,21 @@ public:
 		};*/
 		//Reset();
 	}
+	static bool HiddenForMenu()
+	{
+		if (engine->IsLevelMainMenuBackground())
+			return true;
+		// Hide on the main menu / Esc pause menu so the timer never collides with
+		// the title logo, while keeping it visible during saveloads/map loads.
+		if (!engine->IsDrawingLoadingImage() && enginevgui && enginevgui->IsGameUIVisible())
+			return true;
+		return false;
+	}
 	virtual void Reset();
 	virtual bool ShouldDraw()
 	{
+		if (HiddenForMenu())
+			return false;
 		return bla_timer.GetBool() && CHudElement::ShouldDraw();
 	}
 	void MsgFunc_BlaTimer_Time(bf_read& msg);
@@ -284,6 +297,7 @@ CHudTimer::CHudTimer(const char* pElementName) :
 	CHudElement(pElementName), Panel(NULL, "HudTimer")
 {
 	SetParent(g_pClientMode->GetViewport());
+	SetPaintBackgroundEnabled(false);
 
 	m_bHaveResBounds = false;
 	m_nResX = m_nResY = 0;
@@ -520,6 +534,12 @@ void CHudTimer::MsgFunc_BlaTimer_Time(bf_read& msg)
 
 void CHudTimer::Paint(void)
 {
+	// Guard directly against main menu / pause menu (CHud::ProcessInput stops polling
+	// ShouldDraw when GameUI is open), without hiding during saveloads where
+	// IsInGame()/GetLocalPlayer() momentarily drop while IsDrawingLoadingImage() is true.
+	if (!bla_timer.GetBool() || HiddenForMenu())
+		return;
+
 	ApplyLayoutConVars();
 	const bool playingDemo=engine->IsPlayingDemo();
 	const int demoTick=playingDemo?engine->GetDemoPlaybackTick():-1;

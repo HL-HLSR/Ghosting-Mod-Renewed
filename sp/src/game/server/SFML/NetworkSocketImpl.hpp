@@ -25,7 +25,7 @@
 ////////////////////////////////////////////////////////////
 // Headers
 ////////////////////////////////////////////////////////////
-#include "include\SFML\Config.hpp"
+#include "include/SFML/Config.hpp"
 
 
 #if defined(SFML_SYSTEM_WINDOWS)
@@ -34,6 +34,6 @@
 
 #else
 
-    #include <SFML/Network/Unix/SocketImpl.hpp>
+#include "NetworkUnixSocketImpl.hpp"
 
 #endif

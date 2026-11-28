@@ -20,6 +20,7 @@
 //
 //=========================================================================//
 
+#ifdef _WIN32
 #include <windows.h>
 #include <string.h>
 
@@ -539,3 +540,4 @@ void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* d
 	GhCrashDialog_Add(used, "\n");
 	MessageBoxA(NULL, s_szFallback, GH_CRASHDLG_TITLE, MB_OK | MB_ICONEXCLAMATION | MB_SETFOREGROUND | MB_TOPMOST);
 }
+#endif // _WIN32

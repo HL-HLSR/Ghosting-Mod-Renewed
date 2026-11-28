@@ -92,6 +92,10 @@ int32_t SGT_CALL SGT_DemoShutdownProvider(void);
 #ifdef __cplusplus
 }
 static_assert(sizeof(SGT_DemoEvent)==368, "demo event POD layout");
+#ifdef __GNUC__
+static_assert(__builtin_offsetof(SGT_DemoEvent,run_time)==356, "demo timestamp layout");
+#else
 static_assert(offsetof(SGT_DemoEvent,run_time)==356, "demo timestamp layout");
+#endif
 #endif
 #endif

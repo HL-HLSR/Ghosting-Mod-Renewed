@@ -30,7 +30,7 @@ inline bool GhSmokeGrid_Compute( float sizeX, float sizeY, float sizeZ, float sp
 	if ( !GhSmokeGrid_Count( sizeX, spacing, cx ) || !GhSmokeGrid_Count( sizeY, spacing, cy ) || !GhSmokeGrid_Count( sizeZ, spacing, cz ) )
 		return false;
 
-	const __int64 total = (__int64)cx * cy * cz;
+	const long long total = (long long)cx * cy * cz;
 	if ( total > kGhSmokeGridMaxCells )
 		return false;
 

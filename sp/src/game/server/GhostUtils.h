@@ -1,5 +1,11 @@
 #pragma once
 #include "cbase.h"
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
 #include <sstream>
 #include "filesystem.h"
 #include "runline.h"
@@ -14,7 +20,7 @@ public:
 	// here; GhParseColorCvar in GhostEngine.cpp is now the only one, so the
 	// two can no longer disagree on what "R G B" means.
 
-	static struct GhostData {
+	struct GhostData {
 		unsigned char version;
 		unsigned char game;
 		unsigned char trailLength;

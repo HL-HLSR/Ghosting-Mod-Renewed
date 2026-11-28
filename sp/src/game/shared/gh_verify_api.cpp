@@ -29,16 +29,28 @@ int GhGetCheatsWarningReserve();						// bla_speedmeter.cpp
 #include <windows.h>
 #pragma warning(pop)
 #undef GetCurrentTime // windows.h macro; BlaTimer::GetCurrentTime is meant (timer.h came first)
+#else
+#include <dlfcn.h>
+#include <sys/stat.h>
+#include "gh_posix_module.h"
 #endif
 #include "tier0/memdbgon.h"
 
 namespace {
 #ifdef CLIENT_DLL
 const int kIsClient = 1;
+#ifdef WIN32
 const char kSelf[] = "client.dll";
 #else
+const char kSelf[] = "client.so";
+#endif
+#else
 const int kIsClient = 0;
+#ifdef WIN32
 const char kSelf[] = "server.dll";
+#else
+const char kSelf[] = "server.so";
+#endif
 #endif
 
 class CGhVerifyNone : public IGhVerify {};	// every hook keeps its no-op default
@@ -46,15 +58,25 @@ CGhVerifyNone s_none;
 IGhVerify* s_verify = &s_none;
 #ifdef WIN32
 HMODULE s_module = NULL;
+#else
+void* s_module = NULL;
 #endif
 bool s_tailOpen = false;	// GhVerify_AppendPrivateTail is running
 
 class CGhVerifyHost : public IGhVerifyHost {
 public:
+#ifdef WIN32
 	virtual void* EngineFactory() { return (void*)Sys_GetFactory("engine.dll"); }
+#else
+	virtual void* EngineFactory() { return (void*)GhPosixGetLoadedFactory("engine.so"); }
+#endif
 	virtual void* GameFactory() { return (void*)Sys_GetFactoryThis(); }
 	virtual void* DemoRecorder() {
+#ifdef WIN32
 		CreateInterfaceFn factory = Sys_GetFactory("client.dll");
+#else
+		CreateInterfaceFn factory = GhPosixGetLoadedFactory("client.so");
+#endif
 		return factory ? factory(GH_DEMO_INTERFACE, NULL) : NULL;
 	}
 	virtual void* SgtProviderModule() { return GhOptimizeBridge_ProviderModule(); }
@@ -239,6 +261,44 @@ void GhVerify_Load() {
 	s_verify = verify;
 	DevMsg("[GH verify] %s: %s loaded (%s)\n", kSelf, GH_VERIFY_DLL_NAME, GH_VERIFY_INTERFACE);
 	s_verify->OnInit();
+#else
+	if (s_module) return;
+	Dl_info info;
+	if (!dladdr((const void*)&GhVerify_Load, &info) || !info.dli_fname || !info.dli_fname[0]) {
+		DevMsg("[GH verify] %s: own module path not known; verification module not loaded\n", kSelf);
+		return;
+	}
+	char path[1024];
+	Q_strncpy(path, info.dli_fname, sizeof(path));
+	char* slash = strrchr(path, '/');
+	static const char kName[] = "ghosting_verify.so";
+	if (!slash || size_t(slash + 1 - path) + sizeof(kName) > sizeof(path)) {
+		DevMsg("[GH verify] %s: own module path too long; verification module not loaded\n", kSelf);
+		return;
+	}
+	Q_strncpy(slash + 1, kName, sizeof(path) - size_t(slash + 1 - path));
+	struct stat st;
+	if (stat(path, &st) != 0 || S_ISDIR(st.st_mode)) {
+		DevMsg("[GH verify] %s: no %s beside it; verification hooks off\n", kSelf, kName);
+		return;
+	}
+	void* module = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+	if (!module) {
+		DevMsg("[GH verify] %s: %s did not load (%s); verification hooks off\n", kSelf, kName, dlerror());
+		return;
+	}
+	GhVerifyCreateFn create = reinterpret_cast<GhVerifyCreateFn>(dlsym(module, GH_VERIFY_FACTORY_NAME));
+	IGhVerify* verify = create ? static_cast<IGhVerify*>(create(GH_VERIFY_INTERFACE, static_cast<IGhVerifyHost*>(&s_verifyHost), kIsClient)) : NULL;
+	if (!verify) {
+		DevMsg("[GH verify] %s: %s has no %s for %s; verification hooks off\n", kSelf, kName,
+			create ? "object" : GH_VERIFY_FACTORY_NAME, GH_VERIFY_INTERFACE);
+		dlclose(module);
+		return;
+	}
+	s_module = module;
+	s_verify = verify;
+	DevMsg("[GH verify] %s: %s loaded (%s)\n", kSelf, kName, GH_VERIFY_INTERFACE);
+	s_verify->OnInit();
 #endif
 }
 
@@ -250,6 +310,13 @@ void GhVerify_Unload() {
 	s_verify = &s_none;
 	verify->OnShutdown();
 	FreeLibrary(s_module);
+	s_module = NULL;
+#else
+	if (!s_module) return;
+	IGhVerify* verify = s_verify;
+	s_verify = &s_none;
+	verify->OnShutdown();
+	dlclose(s_module);
 	s_module = NULL;
 #endif
 }

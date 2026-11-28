@@ -27,7 +27,7 @@
 ////////////////////////////////////////////////////////////
 #include "cbase.h"
 #pragma warning( disable : 4005 )
-#include "NetworkWin32SocketImpl.hpp"
+#include "NetworkSocketImpl.hpp"
 #include <cstring>
 
 namespace sf
@@ -50,28 +50,45 @@ sockaddr_in SocketImpl::createAddress(Uint32 address, unsigned short port)
 ////////////////////////////////////////////////////////////
 SocketHandle SocketImpl::invalidSocket()
 {
+#if defined(SFML_SYSTEM_WINDOWS)
     return INVALID_SOCKET;
+#else
+    return -1;
+#endif
 }
 
 
 ////////////////////////////////////////////////////////////
 void SocketImpl::close(SocketHandle sock)
 {
+#if defined(SFML_SYSTEM_WINDOWS)
     closesocket(sock);
+#else
+    ::close(sock);
+#endif
 }
 
 
 ////////////////////////////////////////////////////////////
 void SocketImpl::setBlocking(SocketHandle sock, bool block)
 {
+#if defined(SFML_SYSTEM_WINDOWS)
     u_long blocking = block ? 0 : 1;
     ioctlsocket(sock, FIONBIO, &blocking);
+#else
+    int status = fcntl(sock, F_GETFL);
+    if (block)
+        fcntl(sock, F_SETFL, status & ~O_NONBLOCK);
+    else
+        fcntl(sock, F_SETFL, status | O_NONBLOCK);
+#endif
 }
 
 
 ////////////////////////////////////////////////////////////
 Socket::Status SocketImpl::getErrorStatus()
 {
+#if defined(SFML_SYSTEM_WINDOWS)
     switch (WSAGetLastError())
     {
         case WSAEWOULDBLOCK :  return Socket::NotReady;
@@ -84,9 +101,26 @@ Socket::Status SocketImpl::getErrorStatus()
         case WSAEISCONN :      return Socket::Done; // when connecting a non-blocking socket
         default :              return Socket::Error;
     }
+#else
+    if ((errno == EAGAIN) || (errno == EINPROGRESS))
+        return Socket::NotReady;
+
+    switch (errno)
+    {
+        case EWOULDBLOCK :  return Socket::NotReady;
+        case ECONNABORTED : return Socket::Disconnected;
+        case ECONNRESET :   return Socket::Disconnected;
+        case ETIMEDOUT :    return Socket::Disconnected;
+        case ENETRESET :    return Socket::Disconnected;
+        case ENOTCONN :     return Socket::Disconnected;
+        case EPIPE :        return Socket::Disconnected;
+        default :           return Socket::Error;
+    }
+#endif
 }
 
 
+#if defined(SFML_SYSTEM_WINDOWS)
 ////////////////////////////////////////////////////////////
 // Windows needs some initialization and cleanup to get
 // sockets working properly... so let's create a class that will
@@ -107,6 +141,7 @@ struct SocketInitializer
 };
 
 SocketInitializer globalInitializer;
+#endif
 
 } // namespace priv
 

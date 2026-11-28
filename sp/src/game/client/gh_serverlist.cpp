@@ -26,9 +26,13 @@
 // is how the lab checks it (no screenshots).
 //=============================================================================
 #include "cbase.h"
+#ifndef WIN32
+#include "gh_posix_module.h"
+#endif
 #include "gh_serverlist.h"
 #include "gh_serverlist_proto.h"
 #include "gh_serverlist_net.h"
+#include "gh_mainmenu.h"
 
 #include <vgui/IVGui.h>
 #include <vgui/IPanel.h>
@@ -1702,11 +1706,20 @@ static bool GhMenu_Connected()
 	if ( !s_pfn && Plat_FloatTime() >= s_flNextTry )
 	{
 		s_flNextTry = Plat_FloatTime() + 1.0;
+#ifdef WIN32
 		CreateInterfaceFn factory = Sys_GetFactory( "server.dll" );
+#else
+		CreateInterfaceFn factory = GhPosixGetLoadedFactory( "server.so" );
+#endif
 		if ( factory )
 			s_pfn = (GhOnlineConnectedFn)factory( "GhOnlineMenuState001", NULL );
 	}
 	return s_pfn && s_pfn();
+}
+
+bool GhServerList_IsOnlineConnected()
+{
+	return GhMenu_Connected();
 }
 
 // The first panel of class pszClass under panel, depth first (read only).
@@ -1812,6 +1825,12 @@ public:
 	// title leaves no room); in the screen's top left only if that would run off the screen.
 	void Place( bool bOnline )
 	{
+		if ( GhMainMenu_IsActive() )
+		{
+			if ( IsVisible() )
+				SetVisible( false );
+			return;
+		}
 		VPANEL root = GetVParent();
 		VPANEL menu = m_hGameMenu.Get();
 		if ( !menu && Plat_FloatTime() >= m_flNextFind )

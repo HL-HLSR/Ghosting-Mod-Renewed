@@ -27,6 +27,11 @@
 #pragma warning(disable: 4005) // macro redefinition (source SDK redefines windows macros)
 #ifdef WIN32
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#include <dlfcn.h>
+#include <link.h>
 #endif
 #pragma warning(pop)
 
@@ -175,11 +180,31 @@ bool GhostRecord::HashFileSha256(const char* absPath, char out[SHA256_HEX_LEN]) 
 	out[64] = 0;
 	return true;
 #else
-	return false;
+	int fd = open(absPath, O_RDONLY);
+	if (fd < 0) return false;
+	SHA256Ctx ctx;
+	Sha256Init(&ctx);
+	unsigned char buf[16384];
+	for (;;) {
+		ssize_t n = read(fd, buf, sizeof(buf));
+		if (n < 0) {
+			close(fd);
+			return false;
+		}
+		if (n == 0) break;
+		Sha256Update(&ctx, buf, (uint32)n);
+	}
+	close(fd);
+	unsigned char digest[32];
+	Sha256Final(&ctx, digest);
+	for (int i = 0; i < 32; i++)
+		Q_snprintf(out + i * 2, 3, "%02x", digest[i]);
+	out[64] = 0;
+	return true;
 #endif
 }
 
-// Hash a module already loaded in this process, by name (e.g. "client.dll").
+// Hash a module already loaded in this process, by name (e.g. "client.dll" or "client.so").
 bool GhostRecord::HashLoadedModule(const char* moduleName, char out[SHA256_HEX_LEN]) {
 	out[0] = 0;
 #ifdef WIN32
@@ -190,7 +215,32 @@ bool GhostRecord::HashLoadedModule(const char* moduleName, char out[SHA256_HEX_L
 	if (len == 0 || len >= sizeof(path)) return false;
 	return HashFileSha256(path, out);
 #else
-	return false;
+	if (!moduleName || !moduleName[0]) return false;
+	char want[128];
+	Q_strncpy(want, moduleName, sizeof(want));
+	size_t wlen = strlen(want);
+	if (wlen > 4 && !Q_stricmp(want + wlen - 4, ".dll")) {
+		Q_strncpy(want + wlen - 4, ".so", sizeof(want) - (wlen - 4));
+	}
+	struct FindCtx { const char* name; char path[MAX_MODULE_PATH]; bool found; } ctx;
+	ctx.name = want; ctx.path[0] = 0; ctx.found = false;
+	struct Helper {
+		static int Cb(struct dl_phdr_info* info, size_t, void* data) {
+			FindCtx* c = static_cast<FindCtx*>(data);
+			if (!info->dlpi_name || !info->dlpi_name[0]) return 0;
+			const char* base = strrchr(info->dlpi_name, '/');
+			base = base ? base + 1 : info->dlpi_name;
+			if (!Q_stricmp(base, c->name)) {
+				Q_strncpy(c->path, info->dlpi_name, sizeof(c->path));
+				c->found = true;
+				return 1;
+			}
+			return 0;
+		}
+	};
+	dl_iterate_phdr(Helper::Cb, &ctx);
+	if (!ctx.found) return false;
+	return HashFileSha256(ctx.path, out);
 #endif
 }
 
@@ -215,7 +265,13 @@ int GhostRecord::s_endKind = GH_VERIFY_END_FINISH;
 // ------------------------------------------------------------------
 // Cheat hooks static data
 // ------------------------------------------------------------------
+#ifdef WIN32
 typedef void (__fastcall *DispatchFn)(void* pCmd, void* edx, const CCommand& command);
+static const int kCheatDispatchIndex = 12;
+#else
+typedef void (*DispatchFn)(void* pCmd, const CCommand& command);
+static const int kCheatDispatchIndex = 13;
+#endif
 
 struct HookedCommandInfo {
 	ConCommand* pCmd;
@@ -1287,8 +1343,12 @@ void GhostRecord::QueueDemoHash(const char* relativeFile) {
         ReleaseThreadHandle(s_ModuleHashThread);
     }
     s_ModuleHashThread = CreateSimpleThread(GhModuleHashWorker, NULL);
+#ifdef WIN32
     if (s_ModuleHashThread) ThreadSetPriority(s_ModuleHashThread, THREAD_PRIORITY_BELOW_NORMAL);
     else GhModuleHashWorker(NULL);
+#else
+    if (!s_ModuleHashThread) GhModuleHashWorker(NULL);
+#endif
 }
 
 void GhostRecord::ShutdownHashWorkers() {
@@ -1441,7 +1501,11 @@ void GhostRecord::OnMapChanged(const char* newMap) {
 // ------------------------------------------------------------------
 // Cheat command dispatch hook
 // ------------------------------------------------------------------
+#ifdef WIN32
 static void __fastcall CheatCommandDispatchHook(void* thisPtr, void* edx, const CCommand& command)
+#else
+static void CheatCommandDispatchHook(void* thisPtr, const CCommand& command)
+#endif
 {
 	for (int i = 0; i < s_HookedCommands.Count(); i++) {
 		if (s_HookedCommands[i].pCmd == (ConCommand*)thisPtr) {
@@ -1469,7 +1533,11 @@ static void __fastcall CheatCommandDispatchHook(void* thisPtr, void* edx, const 
 					bHoldLoad = GhDemoRestartHoldsLoad(command.Arg(1));
 			}
 			if (!bHoldLoad) {
+#ifdef WIN32
 				s_HookedCommands[i].pOriginal(thisPtr, edx, command);
+#else
+				s_HookedCommands[i].pOriginal(thisPtr, command);
+#endif
 				// A held load that passed and came back without PreSaveGameLoaded
 				// was refused by the engine in that dispatch (it said why).
 				if (bLoadCmd) {
@@ -1518,8 +1586,8 @@ static void GhHookDispatch(CUtlVector<HookedCommandInfo>& list, ConCommand* pCmd
 	}
 
 	void** pOrigVtable = *ppVtable;
-	size_t vtableSize = (12 + 1) * sizeof(void*); // index 12 = Dispatch
-
+#ifdef WIN32
+	size_t vtableSize = (kCheatDispatchIndex + 1) * sizeof(void*);
 	void** pHookedVtable = (void**)malloc(vtableSize);
 	if (!pHookedVtable) {
 #if defined (_DEBUG)
@@ -1527,10 +1595,21 @@ static void GhHookDispatch(CUtlVector<HookedCommandInfo>& list, ConCommand* pCmd
 #endif
 		return;
 	}
-
 	memcpy(pHookedVtable, pOrigVtable, vtableSize);
-	DispatchFn pOriginal = (DispatchFn)pOrigVtable[12];
-	pHookedVtable[12] = pfnHook;
+#else
+	size_t vtableSize = (kCheatDispatchIndex + 3) * sizeof(void*);
+	void** raw = (void**)malloc(vtableSize);
+	if (!raw) {
+#if defined (_DEBUG)
+		Msg("  %s hook: malloc failed for \"%s\".\n", pszKind, pCmd->GetName());
+#endif
+		return;
+	}
+	memcpy(raw, pOrigVtable - 2, vtableSize);
+	void** pHookedVtable = raw + 2;
+#endif
+	DispatchFn pOriginal = (DispatchFn)pOrigVtable[kCheatDispatchIndex];
+	pHookedVtable[kCheatDispatchIndex] = pfnHook;
 
 	HookedCommandInfo info;
 	info.pCmd = pCmd;
@@ -1562,7 +1641,11 @@ static void GhUnhookDispatch(CUtlVector<HookedCommandInfo>& list, bool (*keep)(c
 		void*** ppVtable = (void***)h.pCmd;
 		if (*ppVtable == h.pHookedVtable) {
 			*ppVtable = h.pOrigVtable;
+#ifdef WIN32
 			free(h.pHookedVtable);
+#else
+			free(h.pHookedVtable - 2);
+#endif
 			list.Remove(i);
 		} else {
 			Warning("Ghost recorder: \"%s\" was hooked over - leaving the hook chain alone.\n", h.pCmd->GetName());

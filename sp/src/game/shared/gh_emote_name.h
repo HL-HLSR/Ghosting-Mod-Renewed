@@ -38,10 +38,14 @@
 #pragma once
 #endif
 
+#ifdef _WIN32
 #pragma warning(push)
 #pragma warning(disable: 4005)
 #include <windows.h>
 #pragma warning(pop)
+#else
+#include <wctype.h>
+#endif
 #include <string.h>
 
 #define GH_EMOTE_NAME_MAX_BYTES		47
@@ -146,6 +150,7 @@ inline bool GhEmoteName_IsWordCodePoint( unsigned int cp )
 		 ( cp >= 0xFE4D && cp <= 0xFE4F ) || cp == 0xFF3F )
 		return true;
 
+#ifdef _WIN32
 	const WCHAR wc = (WCHAR)cp;
 	WORD wType1 = 0, wType3 = 0;
 	if ( GetStringTypeW( CT_CTYPE1, &wc, 1, &wType1 ) && ( wType1 & ( C1_ALPHA | C1_DIGIT ) ) )
@@ -153,6 +158,28 @@ inline bool GhEmoteName_IsWordCodePoint( unsigned int cp )
 	if ( GetStringTypeW( CT_CTYPE3, &wc, 1, &wType3 ) && ( wType3 & ( C3_NONSPACING | C3_VOWELMARK ) ) )
 		return true;
 	return false;
+#else
+	if ( iswalpha( (wint_t)cp ) || iswdigit( (wint_t)cp ) )
+		return true;
+	// BMP combining marks and major script blocks (locale-independent fallback)
+	if ( ( cp >= 0x00C0 && cp <= 0x02AF && cp != 0x00D7 && cp != 0x00F7 ) ||
+		 ( cp >= 0x0300 && cp <= 0x036F ) || // Combining Diacritical Marks
+		 ( cp >= 0x0370 && cp <= 0x052F ) || // Greek, Cyrillic, Cyrillic Supplement
+		 ( cp >= 0x0531 && cp <= 0x0587 ) || // Armenian
+		 ( cp >= 0x0591 && cp <= 0x05F4 ) || // Hebrew
+		 ( cp >= 0x0610 && cp <= 0x06FF ) || // Arabic
+		 ( cp >= 0x0900 && cp <= 0x0E7F ) || // Indic & Thai
+		 ( cp >= 0x1100 && cp <= 0x11FF ) || // Hangul Jamo
+		 ( cp >= 0x1DC0 && cp <= 0x1EFF ) || // Combining & Latin Extended Additional
+		 ( cp >= 0x20D0 && cp <= 0x20FF ) || // Combining Marks for Symbols
+		 ( cp >= 0x3041 && cp <= 0x30FF ) || // Hiragana & Katakana
+		 ( cp >= 0x3131 && cp <= 0x318E ) || // Hangul Compatibility Jamo
+		 ( cp >= 0x3400 && cp <= 0x9FFF ) || // CJK Unified Ideographs
+		 ( cp >= 0xAC00 && cp <= 0xD7A3 ) || // Hangul Syllables
+		 ( cp >= 0xFE20 && cp <= 0xFE2F ) )  // Combining Half Marks
+		return true;
+	return false;
+#endif
 }
 
 // What the game may send for this word: GH_EMOTE_NAME_*.
