@@ -242,6 +242,7 @@ static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex, unsigned nRunBefore, int
 	const bool bTwice = s_nSplits > 0 && s_aSplits[s_nSplits - 1].index == e.index && s_aSplits[s_nSplits - 1].runId == e.runId;
 	if (!bStale && !bTwice && s_nSplits < (int)ARRAYSIZE(s_aSplits))
 		s_aSplits[s_nSplits++] = e;
+	DevMsg(2, "gh_timer_mirror: split %d (%s)%s%s, %d kept\n", e.index, e.name, bStale ? " stale" : "", bTwice ? " twice" : "", s_nSplits);
 	return bOk;
 }
 //-----------------------------------------------------------------------------
@@ -375,10 +376,12 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					}
 				}
 
-				if (!bResync && rcGold == GH_LSQ_OK) {
+				// The index is read whatever the gold reply was: an empty "getdelta Best Segments" (a segment with
+				// no best time yet) used to skip the split record too, and the run package lost those splits.
+				if (!bResync) {
 
 					const int nIndex = atoi(idxReply);
-					const bool bHaveGold = (goldReply[0] && Q_strcmp(goldReply, "-") != 0);
+					const bool bHaveGold = rcGold == GH_LSQ_OK && (goldReply[0] && Q_strcmp(goldReply, "-") != 0);
 					const float flGold = bHaveGold ? GhLsMirror_ParseSignedSeconds(goldReply) : 0.0f;
 
 					bool bSplitChanged = false;
@@ -618,9 +621,13 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 		// The final split itself, when the worker's poll has not seen it yet (it would be missing from the run
 		// package: the module takes the list right after this).
 		if (bFinal) {
-			char idxReply[64];
-			if (GhLsPipe_Query(pipe, "getsplitindex\r\n", idxReply, sizeof(idxReply), 150) == GH_LSQ_OK && GhLsIsIndexReply(idxReply))
+			char idxReply[64] = "";
+			const int rcIdx = GhLsPipe_Query(pipe, "getsplitindex\r\n", idxReply, sizeof(idxReply), 150);
+			if (rcIdx == GH_LSQ_OK && GhLsIsIndexReply(idxReply))
 				GhLsRecordSplit(pipe, atoi(idxReply), nRunBefore, 150);
+			DevMsg(2, "gh_timer_mirror: at the finish LiveSplit has ended, split index %s (%d)\n", idxReply, rcIdx);
+		} else {
+			DevMsg(2, "gh_timer_mirror: at the finish LiveSplit has not ended in 150 ms (%d)\n", rcFinal);
 		}
 
 		if (bGot) {
