@@ -126,7 +126,10 @@ struct HmacSha256 {
 			outerPad[i] = (unsigned char)(k[i] ^ 0x5c);
 		}
 		inner.Update(innerPad, 64);
+		Wipe(k, sizeof(k));
+		Wipe(innerPad, sizeof(innerPad));
 	}
+	~HmacSha256() { Wipe(outerPad, sizeof(outerPad)); }
 	void Update(const void* data, size_t length) { inner.Update(data, length); }
 	void Final(unsigned char mac[32]) {
 		unsigned char innerDigest[32];
@@ -135,7 +138,10 @@ struct HmacSha256 {
 		outer.Update(outerPad, 64);
 		outer.Update(innerDigest, 32);
 		outer.Final(mac);
+		Wipe(innerDigest, sizeof(innerDigest));
 	}
+	// The key's copies on the stack: a volatile store the optimiser keeps.
+	static void Wipe(unsigned char* p, size_t n) { volatile unsigned char* v = p; while (n--) *v++ = 0; }
 };
 
 // base64url without padding.
