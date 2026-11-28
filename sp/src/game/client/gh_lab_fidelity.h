@@ -4,13 +4,13 @@
 // client.dll - a normal build has none of this code, so no run can use it.
 //
 // _gh_lab_fidelity <label>   writes <mod>/gh_fidelity/<label>.tsv while in game (empty: off):
-//   F  tick demoTick            each new server tick received (tick = the snapshot's server tick)
+//   F  tick demoTick curtime    each new server tick received (tick = the snapshot's server tick)
 //   E  tick idx class model  network origin xyz  network angles xyz  render origin xyz  render angles xyz
 //      dormant sequence cycle   every entity (client-only ones too) each _gh_lab_fidelity_every ticks
-//   V  tick class               a temp entity received (the engine asks its class for the event object)
-//   X  tick effect              a client effect dispatched (DispatchEffect / TE effect dispatch)
-//   S  tick name                _gh_lab_shot fired "jpeg name"
-// _gh_lab_shot <tick> <name> issues "jpeg <name>" on the first frame whose server tick >= tick (up to 32 queued).
+//   V  tick class curtime       a temp entity received (the engine asks its class for the event object)
+//   X  tick effect curtime      a client effect dispatched (DispatchEffect / TE effect dispatch)
+//   S  tick name demoTick       _gh_lab_shot fired "jpeg name"
+// _gh_lab_shot <tick> <name> [demoTick] issues "jpeg <name>" on the first frame whose server tick >= tick (up to 32 queued); with demoTick only while a demo plays, from that demo tick on.
 #ifdef GH_LAB_FIDELITY
 #include "filesystem.h"
 #include <typeinfo>
@@ -28,6 +28,7 @@ static int s_lastTick = -1;
 static int s_shotTick[32];
 static char s_shotName[32][64];
 static int s_shots = 0;
+static int s_shotDemoTick[32];	// -1: any time; else only while a demo plays, from this demo tick on
 
 inline int ServerTick() {
 	const float interval = gpGlobals->interval_per_tick > 0.0f ? gpGlobals->interval_per_tick : 0.015f;
@@ -59,7 +60,7 @@ static const char* s_effectName[kMax];
 
 inline void Line(char kind, const char* name) {
 	FileHandle_t f = s_file;
-	if (f != FILESYSTEM_INVALID_HANDLE) filesystem->FPrintf(f, "%c\t%d\t%s\n", kind, ServerTick(), name);
+	if (f != FILESYSTEM_INVALID_HANDLE) filesystem->FPrintf(f, "%c\t%d\t%s\t%.4f\n", kind, ServerTick(), name, gpGlobals->curtime);
 }
 template<int I> struct Thunk {
 	static IClientNetworkable* Event() { Line('V', s_eventName[I]); return s_event[I](); }
@@ -120,16 +121,18 @@ inline void Frame() {
 	const int tick = ServerTick();
 	for (int i = 0; i < s_shots; ++i) {
 		if (s_shotTick[i] < 0 || tick < s_shotTick[i]) continue;
+		if (s_shotDemoTick[i] >= 0 && (!engine->IsPlayingDemo() || engine->GetDemoPlaybackTick() < s_shotDemoTick[i])) continue;
 		char cmd[96];
 		Q_snprintf(cmd, sizeof(cmd), "jpeg \"%s\"\n", s_shotName[i]);
 		engine->ClientCmd_Unrestricted(cmd);
-		if (f != FILESYSTEM_INVALID_HANDLE) filesystem->FPrintf(f, "S\t%d\t%s\n", tick, s_shotName[i]);
+		if (f != FILESYSTEM_INVALID_HANDLE) filesystem->FPrintf(f, "S\t%d\t%s\t%d\n", tick, s_shotName[i],
+			engine->IsPlayingDemo() ? engine->GetDemoPlaybackTick() : engine->IsRecordingDemo() ? engine->GetDemoRecordingTick() : -1);
 		s_shotTick[i] = -1;
 	}
 	if (f == FILESYSTEM_INVALID_HANDLE || tick == s_lastTick) return;
 	s_lastTick = tick;
 	const int demoTick = engine->IsPlayingDemo() ? engine->GetDemoPlaybackTick() : engine->IsRecordingDemo() ? engine->GetDemoRecordingTick() : -1;
-	filesystem->FPrintf(f, "F\t%d\t%d\n", tick, demoTick);
+	filesystem->FPrintf(f, "F\t%d\t%d\t%.4f\n", tick, demoTick, gpGlobals->curtime);
 	const int every = _gh_lab_fidelity_every.GetInt() > 0 ? _gh_lab_fidelity_every.GetInt() : 11;
 	if (tick % every == 0) Dump(f, tick);
 	filesystem->Flush(f);
@@ -138,7 +141,8 @@ inline void Frame() {
 }
 
 CON_COMMAND_F(_gh_lab_shot, "LAB ONLY: jpeg <name> at server tick <tick>", FCVAR_HIDDEN | FCVAR_DONTRECORD) {
-	if (args.ArgC() != 3 || GhLabFid::s_shots >= 32) return;
+	if (args.ArgC() < 3 || GhLabFid::s_shots >= 32) return;
+	GhLabFid::s_shotDemoTick[GhLabFid::s_shots] = args.ArgC() > 3 ? atoi(args.Arg(3)) : -1;
 	GhLabFid::s_shotTick[GhLabFid::s_shots] = atoi(args.Arg(1));
 	Q_strncpy(GhLabFid::s_shotName[GhLabFid::s_shots++], args.Arg(2), sizeof(GhLabFid::s_shotName[0]));
 }
