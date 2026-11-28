@@ -12,11 +12,13 @@
 #include "GhostRecord.h"
 #include "tier0/threadtools.h"
 
+#ifdef WIN32	// the probe reads the Windows handle table: elsewhere nothing can look (GH_LSD_ENFORCED below)
 #pragma warning(push)
 #pragma warning(disable: 4005)
 #include <windows.h>
 #pragma warning(pop)
 #include "gh_livesplit_probe.h"
+#endif
 #include "gh_thread_shutdown.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -31,6 +33,7 @@ static CInterlockedInt s_nSourceSplitDll;	// written by the worker before s_nSta
 static CInterlockedInt s_nRun;
 static ThreadHandle_t s_Thread = NULL;
 
+#ifdef WIN32
 static unsigned GhLsdWorker(void*) {
 	GhLsdProbe probe;
 	memset(&probe, 0, sizeof(probe));
@@ -57,6 +60,17 @@ static unsigned GhLsdWorker(void*) {
 	GhLsdProbe_Free(probe);
 	return 0;
 }
+#endif
+
+// Whether a run needs LiveSplit attached here. Windows: yes. Elsewhere there is no detector (no handle table to
+// read), so the rule cannot be checked and is not enforced: the status is GH_LSD_UNCHECKED from the start, a run
+// starts, and both the console and the run's own log say that LiveSplit could not be checked.
+// To enforce it on a platform that gets a detector: 1 here, and a worker that sets s_nStatus.
+#ifdef WIN32
+#define GH_LSD_ENFORCED 1
+#else
+#define GH_LSD_ENFORCED 0
+#endif
 
 int GhLsd_Status() {
 	return s_nStatus;
@@ -68,7 +82,7 @@ bool GhLsd_Attached() {
 
 bool GhLsd_StartAllowed() {
 	const int status = s_nStatus;
-	if (status == GH_LSD_ATTACHED || !gh_livesplit_required.GetBool())
+	if (status == GH_LSD_ATTACHED || !gh_livesplit_required.GetBool() || !GH_LSD_ENFORCED)
 		return true;
 	const bool dll = s_nSourceSplitDll != 0;
 	Warning("%s%s", GhLsd_RefusedText(), GhLsd_ConsoleText(status, dll));
@@ -86,8 +100,14 @@ bool GhLsd_StartAllowed() {
 void GhLsd_LogRunStart() {
 	const int status = s_nStatus;
 	char text[96];
+#if GH_LSD_ENFORCED
 	Q_snprintf(text, sizeof(text), "livesplit: %s%s", GhLsd_LogName(status),
 		status == GH_LSD_ATTACHED || gh_livesplit_required.GetBool() ? "" : ", gh_livesplit_required 0");
+#else
+	// One line per run start, in the console and in the run's log: nothing looked, nothing was required.
+	Q_snprintf(text, sizeof(text), "livesplit: %s, not enforced on this platform", GhLsd_LogName(status));
+	Msg("[LiveSplit] LiveSplit attachment cannot be checked on this platform: the run starts without the check.\n");
+#endif
 	GhostRecord::LogRunCommand(text, status != GH_LSD_ATTACHED);
 }
 
@@ -96,13 +116,18 @@ class CGhLsdSystem : public CAutoGameSystem {
 public:
 	CGhLsdSystem() : CAutoGameSystem("GhLiveSplitDetect") {}
 	virtual bool Init() {
+#ifdef WIN32
 		s_nRun = 1;
 		s_Thread = CreateSimpleThread(GhLsdWorker, NULL);
+#else
+		s_nStatus = GH_LSD_UNCHECKED;	// no detector here: "could not check", not "LiveSplit is not running"
+#endif
 		return true;
 	}
 	virtual void Shutdown() {
 		s_nRun = 0;
-		GhJoinWorker(s_Thread);
+		if (s_Thread)
+			GhJoinWorker(s_Thread);
 	}
 };
 static CGhLsdSystem s_GhLsdSystem;

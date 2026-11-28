@@ -11,16 +11,37 @@
 // to a command without a return value. A pipe read has no timeout of its own,
 // so every transfer here is overlapped and waited for with one, then cancelled:
 // a hung LiveSplit costs the caller its timeout, never more.
+//
+// Outside Windows there is no such pipe: the same calls go to LiveSplit's TCP
+// server instead (the Linux port's link; LiveSplit under Wine with its server
+// started), the "name" being the port number as text. Only the transport below
+// differs; the queries and the finish's reading are one code for both.
 //=============================================================================
-#include <windows.h>
 #include <string.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+typedef DWORD GhLsMs;	// milliseconds, byte counts
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <time.h>
+typedef unsigned int GhLsMs;
+#endif
 
 // A query's outcome. Only DEAD (no reply in time, or the pipe broke) can leave a
 // reply owed, which on the same connection would answer the next command: the
 // caller closes the connection then. EMPTY is a reply that was an empty line.
 enum { GH_LSQ_OK = 0, GH_LSQ_EMPTY = 1, GH_LSQ_DEAD = 2 };
 
+#ifdef _WIN32
 struct GhLsPipe {
 	HANDLE h;	// INVALID_HANDLE_VALUE: closed
 	HANDLE ev;	// the event of the one transfer in flight
@@ -37,7 +58,7 @@ inline bool GhLsPipe_IsOpen(const GhLsPipe& p) {
 
 // Milliseconds, monotonic. Not GetTickCount or WaitForSingleObject below: after cbase.h tier0's
 // protected_things.h renames those to *__USE_VCR_MODE, which do not link.
-inline DWORD GhLsPipe_NowMs() {
+inline GhLsMs GhLsPipe_NowMs() {
 	LARGE_INTEGER f, c;
 	QueryPerformanceFrequency(&f);
 	QueryPerformanceCounter(&c);
@@ -60,7 +81,7 @@ inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* de
 	if (denied)
 		*denied = false;
 	GhLsPipe_Close(p);
-	const DWORD start = GhLsPipe_NowMs();
+	const GhLsMs start = GhLsPipe_NowMs();
 	for (;;) {
 		// SECURITY_IDENTIFICATION: whoever serves the pipe may learn who connected, never act as the game.
 		HANDLE h = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
@@ -77,7 +98,7 @@ inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* de
 		const DWORD error = GetLastError();
 		if (denied)
 			*denied = error == ERROR_ACCESS_DENIED;
-		const DWORD spent = GhLsPipe_NowMs() - start;
+		const GhLsMs spent = GhLsPipe_NowMs() - start;
 		if (error != ERROR_PIPE_BUSY || spent >= (DWORD)timeoutMs || !WaitNamedPipeA(name, (DWORD)timeoutMs - spent))
 			return false;
 	}
@@ -86,7 +107,7 @@ inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* de
 // One overlapped read or write, waited for up to timeoutMs. False on an error, on
 // nothing moved, or at the timeout - the transfer is then cancelled and settled,
 // so buf is free again.
-inline bool GhLsPipe_Transfer(GhLsPipe& p, bool write, void* buf, DWORD size, DWORD& done, DWORD timeoutMs) {
+inline bool GhLsPipe_Transfer(GhLsPipe& p, bool write, void* buf, GhLsMs size, GhLsMs& done, GhLsMs timeoutMs) {
 	OVERLAPPED ov;
 	memset(&ov, 0, sizeof(ov));
 	ov.hEvent = p.ev;
@@ -101,6 +122,114 @@ inline bool GhLsPipe_Transfer(GhLsPipe& p, bool write, void* buf, DWORD size, DW
 	}
 	return GetOverlappedResult(p.h, &ov, &done, FALSE) && done > 0;
 }
+
+inline void GhLsPipe_SleepMs(int ms) {
+	SleepEx(ms, FALSE);
+}
+
+#else // !_WIN32: LiveSplit's TCP server on this machine
+
+struct GhLsPipe {
+	int h;	// -1: closed
+};
+
+inline void GhLsPipe_Init(GhLsPipe& p) {
+	p.h = -1;
+}
+
+inline bool GhLsPipe_IsOpen(const GhLsPipe& p) {
+	return p.h >= 0;
+}
+
+inline GhLsMs GhLsPipe_NowMs() {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (GhLsMs)((unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)ts.tv_nsec / 1000000ULL);
+}
+
+inline void GhLsPipe_Close(GhLsPipe& p) {
+	if (p.h >= 0)
+		close(p.h);
+	GhLsPipe_Init(p);
+}
+
+inline void GhLsPipe_SleepMs(int ms) {
+	usleep((useconds_t)ms * 1000);
+}
+
+// poll() for one socket, tried again after a signal, within timeoutMs: 1 ready, 0 not in time, -1 broken.
+inline int GhLsPipe_Poll(int fd, short events, GhLsMs timeoutMs) {
+	const GhLsMs start = GhLsPipe_NowMs();
+	for (;;) {
+		const GhLsMs spent = GhLsPipe_NowMs() - start;
+		struct pollfd pfd;
+		pfd.fd = fd;
+		pfd.events = events;
+		pfd.revents = 0;
+		const int rc = poll(&pfd, 1, spent < timeoutMs ? (int)(timeoutMs - spent) : 0);
+		if (rc < 0 && errno == EINTR)
+			continue;
+		if (rc <= 0)
+			return rc;
+		// With data still to read, a hang-up is read out first.
+		if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) && !((events & POLLIN) && (pfd.revents & POLLIN)))
+			return -1;
+		return (pfd.revents & events) ? 1 : 0;
+	}
+}
+
+// name: the TCP port of LiveSplit's server on 127.0.0.1, as text. False when nothing listens there or the
+// connection is not made within timeoutMs. denied: never set here (a pipe's refusal has no like on a socket).
+inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* denied = NULL) {
+	if (denied)
+		*denied = false;
+	GhLsPipe_Close(p);
+	const int port = atoi(name);
+	if (port <= 0 || port > 65535)
+		return false;
+	const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (fd < 0)
+		return false;
+	const int flags = fcntl(fd, F_GETFL, 0);
+	fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+	struct sockaddr_in addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_port = htons((unsigned short)port);
+	int error = 0;
+	socklen_t size = sizeof(error);
+	const bool connected = (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0
+			|| ((errno == EINPROGRESS || errno == EINTR) && GhLsPipe_Poll(fd, POLLOUT, (GhLsMs)timeoutMs) == 1))
+		&& getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0;
+	if (!connected) {
+		close(fd);
+		return false;
+	}
+	const int one = 1;
+	setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));	// tiny commands, each wants its reply at once
+	p.h = fd;	// stays non-blocking: every transfer is polled for
+	return true;
+}
+
+// One read or write, waited for up to timeoutMs. False on an error, on nothing moved, or at the timeout.
+inline bool GhLsPipe_Transfer(GhLsPipe& p, bool write, void* buf, GhLsMs size, GhLsMs& done, GhLsMs timeoutMs) {
+	done = 0;
+	for (;;) {
+		if (GhLsPipe_Poll(p.h, write ? POLLOUT : POLLIN, timeoutMs) != 1)
+			return false;
+		// MSG_NOSIGNAL: a LiveSplit that went away is an error here, never a SIGPIPE for the game.
+		const ssize_t n = write ? send(p.h, buf, size, MSG_NOSIGNAL) : recv(p.h, buf, size, 0);
+		if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
+			continue;
+		if (n <= 0)
+			return false;
+		done = (GhLsMs)n;
+		return true;
+	}
+}
+
+#endif // _WIN32
 
 // The first line of the size bytes at buf, without its "\n" or "\r\n", into out
 // (outSize >= 1, cut to fit). False while no "\n" has come.
@@ -123,18 +252,18 @@ inline int GhLsPipe_Query(GhLsPipe& p, const char* cmd, char* out, int outSize, 
 	out[0] = 0;
 	if (!GhLsPipe_IsOpen(p))
 		return GH_LSQ_DEAD;
-	const DWORD start = GhLsPipe_NowMs();
-	const DWORD len = (DWORD)strlen(cmd);
-	DWORD done = 0;
+	const GhLsMs start = GhLsPipe_NowMs();
+	const GhLsMs len = (GhLsMs)strlen(cmd);
+	GhLsMs done = 0;
 	if (!GhLsPipe_Transfer(p, true, (void*)cmd, len, done, timeoutMs) || done != len)
 		return GH_LSQ_DEAD;
 	char buf[128];
 	int have = 0;
 	while (!GhLsPipe_Line(buf, have, out, outSize)) {
-		const DWORD spent = GhLsPipe_NowMs() - start;
+		const GhLsMs spent = GhLsPipe_NowMs() - start;
 		// A line longer than any LiveSplit reply: its rest would answer the next command.
-		if (spent >= (DWORD)timeoutMs || have == (int)sizeof(buf)
-			|| !GhLsPipe_Transfer(p, false, buf + have, sizeof(buf) - have, done, (DWORD)timeoutMs - spent))
+		if (spent >= (GhLsMs)timeoutMs || have == (int)sizeof(buf)
+			|| !GhLsPipe_Transfer(p, false, buf + have, sizeof(buf) - have, done, (GhLsMs)timeoutMs - spent))
 			return GH_LSQ_DEAD;
 		have += (int)done;
 	}
@@ -158,7 +287,7 @@ struct GhLsFinal {
 };
 
 // One query within what is left of the budget (at most 150 ms); DEAD once nothing is left.
-inline int GhLsPipe_BudgetQuery(GhLsPipe& p, const char* cmd, char* out, int outSize, DWORD start, int budgetMs) {
+inline int GhLsPipe_BudgetQuery(GhLsPipe& p, const char* cmd, char* out, int outSize, GhLsMs start, int budgetMs) {
 	const int left = budgetMs - (int)(GhLsPipe_NowMs() - start);
 	out[0] = 0;
 	return left > 0 ? GhLsPipe_Query(p, cmd, out, outSize, left < 150 ? left : 150) : GH_LSQ_DEAD;
@@ -166,7 +295,7 @@ inline int GhLsPipe_BudgetQuery(GhLsPipe& p, const char* cmd, char* out, int out
 
 inline void GhLsPipe_ReadFinal(const char* name, int budgetMs, int endedWaitMs, GhLsFinal& f) {
 	memset(&f, 0, sizeof(f));
-	const DWORD start = GhLsPipe_NowMs();
+	const GhLsMs start = GhLsPipe_NowMs();
 	GhLsPipe p;
 	GhLsPipe_Init(p);
 	if (!GhLsPipe_Open(p, name, budgetMs < 150 ? budgetMs : 150))
@@ -179,7 +308,7 @@ inline void GhLsPipe_ReadFinal(const char* name, int budgetMs, int endedWaitMs, 
 		f.ended = rc == GH_LSQ_OK && !strcmp(reply, "Ended");
 		if (f.ended || rc == GH_LSQ_DEAD || (int)(GhLsPipe_NowMs() - start) >= endedWaitMs)
 			break;
-		SleepEx(10, FALSE);
+		GhLsPipe_SleepMs(10);
 	}
 	// After a query that got no reply the connection owes one: nothing more is asked on it.
 	if (rc != GH_LSQ_DEAD && !f.ended) {

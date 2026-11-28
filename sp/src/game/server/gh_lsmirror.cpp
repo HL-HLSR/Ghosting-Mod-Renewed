@@ -20,8 +20,8 @@
 #pragma warning(disable: 4005)
 #ifdef WIN32
 #include <windows.h>
-#include "gh_livesplit_pipe.h"
 #endif
+#include "gh_livesplit_pipe.h"	// Windows: LiveSplit's named pipe; elsewhere its TCP server, by the same calls
 #pragma warning(pop)
 #include "gh_thread_shutdown.h"
 
@@ -135,7 +135,12 @@ static float GhLsMirror_ParseSeconds(const char* s) {
 	return flSeconds;
 }
 
-#ifdef WIN32
+// The block is found from outside by its exported name (SourceSplit, the lab).
+#ifdef _WIN32
+#define GH_LS_BLOCK extern "C" __declspec(dllexport) __declspec(align(8)) volatile GhLiveSplitBlock
+#else
+#define GH_LS_BLOCK extern "C" __attribute__((visibility("default"), aligned(8))) volatile GhLiveSplitBlock
+#endif
 
 //-----------------------------------------------------------------------------
 // Shared snapshot
@@ -166,7 +171,7 @@ static CInterlockedInt s_nPipeDenied;	// the last open: the pipe refused the gam
 
 static bool GhLsBlock_ReadRun(unsigned& runId, bool& running, double& seconds);	// by the block, below
 static bool GhLsBlock_ReadPos(unsigned& runId, int& ticks, char* map, int mapSize);	// by the block, below
-extern "C" __declspec(dllexport) __declspec(align(8)) volatile GhLiveSplitBlock GhostingLiveSplit;	// the block, below
+GH_LS_BLOCK GhostingLiveSplit;	// the block, below
 
 // The run package's LiveSplit splits (owner 2026-11-28: "лайвсплит время глав засунуть в .enc"): every split
 // index change the worker saw since the run started (GhLsBlock_RunStart clears them), under s_Mutex. The worker
@@ -174,8 +179,20 @@ extern "C" __declspec(dllexport) __declspec(align(8)) volatile GhLiveSplitBlock 
 static GhVerifyLsSplit s_aSplits[512];
 static int s_nSplits = 0;
 
+#ifdef WIN32
 // LiveSplit opens this pipe by itself at start; nothing to set up.
 static const char kGhLsPipeName[] = "\\\\.\\pipe\\LiveSplit";
+#define GH_LS_LINK "pipe"
+#else
+// No such pipe outside Windows: the link is LiveSplit's TCP server (Control - Start TCP Server in LiveSplit),
+// as in the Linux port before the pipe. gh_livesplit_pipe.h takes the port number, as text, for the name.
+static char kGhLsPipeName[8] = "16834";
+static void GhLsMirror_OnPort(IConVar* var, const char*, float) {
+	Q_snprintf(kGhLsPipeName, sizeof(kGhLsPipeName), "%d", clamp(((ConVar*)var)->GetInt(), 1, 65535));
+}
+static ConVar gh_timer_mirror_port("gh_timer_mirror_port", "16834", FCVAR_ARCHIVE, "LiveSplit Server TCP port.", GhLsMirror_OnPort);
+#define GH_LS_LINK "TCP port"
+#endif
 
 //-----------------------------------------------------------------------------
 // One query on an open connection: send a LiveSplit command, read its line.
@@ -496,12 +513,26 @@ static void GhLsMirrorStart() {
 	// worker and no way to notice.
 	s_bThreadRun = 1;
 	if (s_LsMirrorThread) {
+#ifdef WIN32
 		if (!ThreadJoin(s_LsMirrorThread, 0)) return;
+#else
+		// tier0's ThreadJoin there ignores the 0 ms and waits for the thread: a second start (config.cfg's
+		// gh_timer_mirror 1, then PostInit) hung the game. The worker's own flag says whether it lives.
+		if (s_nThreadAlive) return;
+		ThreadJoin(s_LsMirrorThread);
+#endif
 		ReleaseThreadHandle(s_LsMirrorThread);
 	}
+#ifndef WIN32
+	s_nThreadAlive = 1;	// before the worker itself says so: the next start must already see it
+#endif
 	s_LsMirrorThread = CreateSimpleThread(GhLsMirrorWorker, NULL);
-	if (!s_LsMirrorThread)
+	if (!s_LsMirrorThread) {
 		s_bThreadRun = 0;
+#ifndef WIN32
+		s_nThreadAlive = 0;
+#endif
+	}
 }
 
 static void GhLsMirrorStop() {
@@ -734,7 +765,7 @@ static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOld
 // only a missing caption, so this prints the state instead of leaving you guessing.
 static void GhLsMirror_Refresh_f(void)
 {
-	Msg("gh_timer_mirror: %s, pipe %s, poll %d ms\n",
+	Msg("gh_timer_mirror: %s, " GH_LS_LINK " %s, poll %d ms\n",
 		gh_timer_mirror.GetBool() ? "on" : GhLsMirror_On() ? "on (LiveSplit is attached)" : "OFF",
 		kGhLsPipeName,
 		gh_timer_mirror_interval.GetInt());
@@ -786,33 +817,12 @@ public:
 };
 static CGhLsMirrorSystem s_GhLsMirrorSystem;
 
-#else // !WIN32
-
-bool GhLsMirror_IsEnabled() { return false; }
-bool GhLsMirror_PipeDenied() { return false; }
-bool GhLsMirror_GetDelta(char*, int) { return false; }
-int GhLsMirror_SplitCount() { return 0; }
-bool GhLsMirror_GetSplit(int, GhVerifyLsSplit*) { return false; }
-static void GhLsMirror_ClearSplits() {}
-bool GhLsMirror_LastSplitWasGold() { return false; }
-bool GhLsMirror_GetSeconds(float& flOutSeconds) { return false; }
-int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
-	if (szOutText && nOutSize > 0) szOutText[0] = 0;
-	if (pflOutSeconds) *pflOutSeconds = -1.0f;
-	return 0;
-}
-bool GhLsMirror_StartCurrentQuery() { return false; }
-bool GhLsMirror_FinishCurrentQuery(float*, double*) { return false; }
-void GhLsMirror_JoinCurrentQuery() {}
-static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOldValue) {}
-
-#endif // WIN32
 
 // ---------------------------------------------------------------------------
 // The LiveSplit block (gh_livesplit_block.h). Initialised data, so the magic sits in .data once; it
 // is spelled as characters, never as a string literal, so no second copy lands in .rdata where the
 // ASL's scan could hit it. Writers: main thread only (BlaTimer, triggers.cpp, GhFinishRun).
-extern "C" __declspec(dllexport) __declspec(align(8)) volatile GhLiveSplitBlock GhostingLiveSplit = {
+GH_LS_BLOCK GhostingLiveSplit = {
 	{ 'G', 'H', 'O', 'S', 'T', 'I', 'N', 'G', '-', 'L', 'S', '-', 'v', '1', 0, 0 } };
 
 static char s_szLsVisited[256][64];	// maps of this run, for "a changelevel to a map not yet seen"
