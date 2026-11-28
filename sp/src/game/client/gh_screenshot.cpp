@@ -11,7 +11,10 @@
 //     screenshot named after the runner's map and clock.
 //   - While a demo plays the engine's "jpeg" writes no file (lab 2026-11-28: from the console,
 //     from client code, with every mod option and patch off), but its movie writer works, so
-//     gh_screenshot then takes one startmovie frame as screenshots/<name>.tga instead.
+//     gh_screenshot then takes one startmovie frame as screenshots/<name>.tga instead - its endmovie is
+//     sent only once that frame is on disk, so a movie the player records themselves is never ended by
+//     it (the engine starts no second movie: there is then no picture); not with the console open
+//     (the movie writer skips those frames).
 //   - The click is a WAV made in memory (gh_screenshot_name.h) and played by
 //     Win32 PlaySound: no sound file ships. Silent under -nosound and at
 //     volume 0.
@@ -62,17 +65,27 @@ static void GhScreenshot_PlayClick()
 		PlaySoundA((LPCSTR)s_wav, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
-// The playback picture in flight: startmovie runs for a frame or two, then endmovie; its first frame is
-// renamed to the screenshot's name and any later frame removed (CGhScreenshotSystem::Update).
+// The playback picture in flight: startmovie, and once its first frame is on disk, endmovie; that frame is
+// renamed to the screenshot's name and any later frame removed (GhScreenshot_PlaybackShotFrame).
 static char s_szMovieName[GH_SCREENSHOT_NAME_MAX];
-static int s_nMovieFrames = -1;	// -1: none in flight
+static int s_nMovieFrames = -1;	// -1: none in flight; else client frames since startmovie, then since endmovie
+static bool s_bMovieEnded = false;	// our endmovie was sent
+// Client frames to wait for the movie's first frame, and then for it to be free to rename (a slow disk; the
+// engine may still hold it open), as the -ghrender collector waits (gh_demo_render.h).
+#define GH_SCREENSHOT_TGA_FRAMES	200
 
 static bool GhScreenshot_StartPlaybackShot(const char* name)
 {
-	if (s_nMovieFrames >= 0 || CommandLine()->FindParm("-ghrender"))
+	const char* why = s_nMovieFrames >= 0 ? "the previous picture is still being written"
+		: CommandLine()->FindParm("-ghrender") ? "-ghrender already writes every frame"
+		: engine->IsDrawingLoadingImage() ? "the demo's level is loading"
+		// The movie writer skips every frame drawn with the console open: no picture would come.
+		: engine->Con_IsVisible() ? "while a demo plays the picture is a movie frame, and none is written with the console open - "
+			"close the console and use the key (F12)"
+		: NULL;
+	if (why)
 	{
-		Warning("gh_screenshot: %s\n", s_nMovieFrames >= 0 ? "the previous picture is still being written"
-			: "-ghrender already writes every frame");
+		Warning("gh_screenshot: no picture - %s\n", why);
 		return false;
 	}
 	char cmd[GH_SCREENSHOT_PATH_MAX + 32];
@@ -84,6 +97,7 @@ static bool GhScreenshot_StartPlaybackShot(const char* name)
 	}
 	Q_strncpy(s_szMovieName, name, sizeof(s_szMovieName));
 	s_nMovieFrames = 0;
+	s_bMovieEnded = false;
 	return true;
 }
 
@@ -92,23 +106,51 @@ static void GhScreenshot_PlaybackShotFrame()
 	if (s_nMovieFrames < 0)
 		return;
 	++s_nMovieFrames;
-	if (s_nMovieFrames == 1)
-		GhDemoDispatch("endmovie");	// the movie wrote this frame; at most one more follows
-	if (s_nMovieFrames < 3)
-		return;
 	char first[GH_SCREENSHOT_PATH_MAX], kept[GH_SCREENSHOT_PATH_MAX], extra[GH_SCREENSHOT_PATH_MAX];
-	if (GhScreenshot_TgaPath(s_szMovieName, 0, first, (int)sizeof(first)) && GhScreenshot_TgaPath(s_szMovieName, -1, kept, (int)sizeof(kept)))
+	if (!GhScreenshot_TgaPath(s_szMovieName, 0, first, (int)sizeof(first)) || !GhScreenshot_TgaPath(s_szMovieName, -1, kept, (int)sizeof(kept)))
 	{
-		if (!g_pFullFileSystem->FileExists(first, GH_SCREENSHOT_PATH_ID) || !g_pFullFileSystem->RenameFile(first, kept, GH_SCREENSHOT_PATH_ID))
-			Warning("gh_screenshot: the demo picture %s was not written\n", first);
-		for (int k = 1; k < 8 && GhScreenshot_TgaPath(s_szMovieName, k, extra, (int)sizeof(extra)); ++k)
-			if (g_pFullFileSystem->FileExists(extra, GH_SCREENSHOT_PATH_ID))
-				g_pFullFileSystem->RemoveFile(extra, GH_SCREENSHOT_PATH_ID);
+		s_nMovieFrames = -1;
+		return;
 	}
+	const bool exists = g_pFullFileSystem->FileExists(first, GH_SCREENSHOT_PATH_ID);
+	if (!s_bMovieEnded)
+	{
+		// The endmovie is ours to send only once our movie's first frame is on disk. While the player records a
+		// movie of their own the engine never starts ours (the engine has no call that tells: its tool
+		// interface's IsRecordingMovie stays false for a console startmovie, lab 2026-11-28), no frame of ours
+		// comes, and an endmovie would end theirs: none is sent, and the picture is given up.
+		if (exists)
+		{
+			GhDemoDispatch("endmovie");
+			s_bMovieEnded = true;
+			s_nMovieFrames = 0;
+		}
+		else if (s_nMovieFrames >= GH_SCREENSHOT_TGA_FRAMES)
+		{
+			Warning("gh_screenshot: no picture - the engine did not start the picture's movie: a movie is being recorded already (startmovie), "
+				"and the picture would end it\n");
+			s_nMovieFrames = -1;
+		}
+		return;
+	}
+	if (s_nMovieFrames < 2)
+		return;	// the movie may write one more frame after its endmovie
+	// Still open in the engine: again on the next frames, for a while.
+	const bool done = exists && g_pFullFileSystem->RenameFile(first, kept, GH_SCREENSHOT_PATH_ID);
+	if (!done && s_nMovieFrames < GH_SCREENSHOT_TGA_FRAMES)
+		return;
+	if (done)
+		Msg("Screenshot: %s (a demo plays: the engine writes no .jpg then)\n", kept);
+	else
+		Warning("gh_screenshot: the demo picture %s could not be renamed to %s\n", first, kept);
+	for (int k = 1; k < 8 && GhScreenshot_TgaPath(s_szMovieName, k, extra, (int)sizeof(extra)); ++k)
+		if (g_pFullFileSystem->FileExists(extra, GH_SCREENSHOT_PATH_ID))
+			g_pFullFileSystem->RemoveFile(extra, GH_SCREENSHOT_PATH_ID);
 	s_nMovieFrames = -1;
 }
 
-CON_COMMAND(gh_screenshot,"Save a .jpg screenshot to the mod's screenshots folder, named after the map and the local date and time.")
+CON_COMMAND(gh_screenshot,"Save a screenshot to the mod's screenshots folder, named after the map and the local date and time: a .jpg in the game; "
+	"while a demo plays a .tga (one movie frame: not while a movie is being recorded, and not with the console open - use the key).")
 {
 	// The last name handed to the engine: "jpeg" writes it a frame or two later, so a second
 	// press in the same second must not find that name still free.
@@ -138,13 +180,10 @@ CON_COMMAND(gh_screenshot,"Save a .jpg screenshot to the mod's screenshots folde
 	if (engine->IsPlayingDemo())
 	{
 		// The engine's jpeg/screenshot write nothing while a demo plays (lab 2026-11-28); its movie
-		// writer does: one frame of "startmovie ... tga", kept as screenshots/<name>.tga.
-		if (!GhScreenshot_StartPlaybackShot(name))
-			return;
-		GhScreenshot_PlayClick();
-		char tga[GH_SCREENSHOT_PATH_MAX];
-		GhScreenshot_TgaPath(name, -1, tga, (int)sizeof(tga));
-		Msg("Screenshot: %s (a demo plays: the engine writes no .jpg then)\n", tga);
+		// writer does: one frame of "startmovie ... tga", kept as screenshots/<name>.tga. The console line
+		// comes when the file is there (GhScreenshot_PlaybackShotFrame), or says that it is not.
+		if (GhScreenshot_StartPlaybackShot(name))
+			GhScreenshot_PlayClick();
 		return;
 	}
 	char cmd[GH_SCREENSHOT_NAME_MAX + 16];
