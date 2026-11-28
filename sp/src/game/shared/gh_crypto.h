@@ -49,8 +49,11 @@ struct Sha256 {
 			digest[i * 4 + 2] = (unsigned char)(state[i] >> 8);
 			digest[i * 4 + 3] = (unsigned char)state[i];
 		}
+		Wipe(block, sizeof(block));	// the padded tail of the input: a short key hashed whole (Sha256Of) sat here
 		Reset();
 	}
+	// A volatile store the optimiser keeps: what was hashed may be a key or made from one.
+	static void Wipe(void* p, size_t n) { volatile unsigned char* v = (volatile unsigned char*)p; while (n--) *v++ = 0; }
 
 private:
 	static size_t Min64(size_t a, size_t b) { return a < b ? a : b; }
@@ -81,6 +84,7 @@ private:
 		}
 		state[0] += a; state[1] += b; state[2] += c; state[3] += dd;
 		state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+		Wipe(w, sizeof(w));	// the message schedule: an HMAC pad block's words are the key's
 	}
 };
 
