@@ -10,6 +10,8 @@ public:
 
 	static bool playerNameDirty;
 	static bool mapNameDirty;
+	// The level now active was entered by a save load (ServerActivate): its record is TIMER_LOAD, not TIMER_MAP.
+	static bool mapEnteredByLoad;
     static bool shouldRecord;
     static bool demoRecording; // native demo segments accompany this .run
     static bool s_bEndImmediately; // shutdown: stop demos now, do not defer endRun
@@ -117,4 +119,4 @@ public:
 
 // GHRD timer record into the current demo segment (no-op without a demo
 // session). Events: GhRd::TimerEvent.
-void GhDemoRd_Timer(int event);
+void GhDemoRd_Timer(int event, float timerSeconds = -1.0f);

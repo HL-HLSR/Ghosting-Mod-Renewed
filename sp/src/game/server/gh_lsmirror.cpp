@@ -186,15 +186,20 @@ static int s_nSplits = 0;
 // LiveSplit opens this pipe by itself at start; nothing to set up.
 static const char kGhLsPipeName[] = "\\\\.\\pipe\\LiveSplit";
 #define GH_LS_LINK "pipe"
+#define GH_LS_NAME(buffer) ((void)(buffer), kGhLsPipeName)
 #else
 // No such pipe outside Windows: the link is LiveSplit's TCP server (Control - Start TCP Server in LiveSplit),
 // as in the Linux port before the pipe. gh_livesplit_pipe.h takes the port number, as text, for the name.
-static char kGhLsPipeName[8] = "16834";
+// The cvar changes on the game thread while the workers open the link: the number is kept interlocked and each
+// call formats it into a buffer of its own.
+static CInterlockedInt s_nLsPort( 16834 );
 static void GhLsMirror_OnPort(IConVar* var, const char*, float) {
-	Q_snprintf(kGhLsPipeName, sizeof(kGhLsPipeName), "%d", clamp(((ConVar*)var)->GetInt(), 1, 65535));
+	s_nLsPort = clamp(((ConVar*)var)->GetInt(), 1, 65535);
 }
 static ConVar gh_timer_mirror_port("gh_timer_mirror_port", "16834", FCVAR_ARCHIVE, "LiveSplit Server TCP port.", GhLsMirror_OnPort);
 #define GH_LS_LINK "TCP port"
+static const char* GhLsPortName(char* out, int size) { Q_snprintf(out, size, "%d", (int)s_nLsPort); return out; }
+#define GH_LS_NAME(buffer) GhLsPortName(buffer, sizeof(buffer))
 #endif
 
 //-----------------------------------------------------------------------------
@@ -295,7 +300,8 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 		if (!GhLsPipe_IsOpen(pipe)) {
 			if (Plat_FloatTime() < dNextAttempt) { ThreadSleep(50); continue; }
 			bool bDenied = false;
-			if (!GhLsPipe_Open(pipe, kGhLsPipeName, 1000, &bDenied)) {
+			char szLink[8];
+			if (!GhLsPipe_Open(pipe, GH_LS_NAME(szLink), 1000, &bDenied)) {
 				dNextAttempt = Plat_FloatTime() + 2.0;
 				s_nPipeDenied = bDenied ? 1 : 0;
 				// Once per launch: attached, yet no pipe - a LiveSplit from before it had one.
@@ -429,7 +435,8 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					s_flGoldBase = flGold;
 					s_bHaveGoldBase = bHaveGold;
 					}
-					if (bSplitChanged && !GhLsRecordSplit(pipe, nIndex, nRunBefore, 500))
+					// Index 0 is LiveSplit's timer started with no split done yet (-1 -> 0): no row for it.
+					if (bSplitChanged && nIndex != 0 && !GhLsRecordSplit(pipe, nIndex, nRunBefore, 500))
 						bResync = true;
 				}
 
@@ -634,7 +641,8 @@ int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
 	// the whole game's splits): LiveSplit's current time, returned as that and not as a final time.
 	const unsigned nRunBefore = GhostingLiveSplit.runId;
 	GhLsFinal f;
-	GhLsPipe_ReadFinal(kGhLsPipeName, 450, 150, f);
+	char szLink[8];
+	GhLsPipe_ReadFinal(GH_LS_NAME(szLink), 450, 150, f);
 	// The final split itself, when the worker's poll has not seen it yet (it would be missing from the run
 	// package: the module takes the list right after this).
 	if (f.ended && f.hasSplit) {
@@ -685,7 +693,8 @@ static bool GhLsQueryCurrentOn(float* pflOutSeconds) {
 	// when it answers at all.
 	GhLsPipe pipe;
 	GhLsPipe_Init(pipe);
-	if (GhLsPipe_Open(pipe, kGhLsPipeName, 60)) {
+	char szLink[8];
+	if (GhLsPipe_Open(pipe, GH_LS_NAME(szLink), 60)) {
 		char reply[64];
 		if (GhLsQueryOn(pipe, reply, sizeof(reply), 60)) {
 			float flSeconds = GhLsMirror_ParseSeconds(reply);
@@ -768,9 +777,10 @@ static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOld
 // only a missing caption, so this prints the state instead of leaving you guessing.
 static void GhLsMirror_Refresh_f(void)
 {
+	char szLink[8];
 	Msg("gh_timer_mirror: %s, " GH_LS_LINK " %s, poll %d ms\n",
 		gh_timer_mirror.GetBool() ? "on" : GhLsMirror_On() ? "on (LiveSplit is attached)" : "OFF",
-		kGhLsPipeName,
+		GH_LS_NAME(szLink),
 		gh_timer_mirror_interval.GetInt());
 
 	if (!GhLsMirror_On()) {

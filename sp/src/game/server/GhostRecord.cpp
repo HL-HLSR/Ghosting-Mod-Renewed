@@ -249,6 +249,7 @@ bool GhostRecord::HashLoadedModule(const char* moduleName, char out[SHA256_HEX_L
 
 bool GhostRecord::playerNameDirty = true;
 bool GhostRecord::mapNameDirty = true;
+bool GhostRecord::mapEnteredByLoad = false;
 bool GhostRecord::firstTime = true;
 bool GhostRecord::shouldRecord = false;
 bool GhostRecord::demoRecording = false;
@@ -523,7 +524,7 @@ void GhostRecord::endRun(float finalTickCount) {
             } else {
             // Last records of the run, delivered into the open segment before
             // it is stopped (End below waits for them, bounded).
-            if (BlaTimer::timer()->IsCompletedOn(STRING(gpGlobals->mapname))) GhDemoRd_Timer(GhRd::TIMER_FINISH);
+            if (BlaTimer::timer()->IsCompletedOn(STRING(gpGlobals->mapname))) GhDemoRd_Timer(GhRd::TIMER_FINISH, finalTickCount * gpGlobals->interval_per_tick);
             GhRd::Writer w;
             w.F32(GhDemoClockRunTime()); w.F32(finalTickCount * gpGlobals->interval_per_tick);
             w.U16(recorder->SegmentCount());
@@ -764,6 +765,7 @@ void GhostRecord::record(const CCommand &args) {
 		nextTime = 0.0f;
 		pauseAccumulator = 0.0f;
 		mapNameDirty = true;
+		mapEnteredByLoad = false;	// the run's first record names its first map
 		playerNameDirty = true;
 
 		// Run start: a fresh manifest and hash session, the native demo heartbeat,
@@ -1521,7 +1523,8 @@ void GhostRecord::ServiceDemoRestart() {
 bool GhostRecord::DemoRestartNeedsRecording() { return s_GhDemoRestartRecordAtStart; }
 
 void GhostRecord::OnMapChanged(const char* newMap) {
-	if (shouldRecord && newMap && newMap[0]) GhDemoRd_Timer(GhRd::TIMER_MAP);
+	if (shouldRecord && newMap && newMap[0]) GhDemoRd_Timer(mapEnteredByLoad ? GhRd::TIMER_LOAD : GhRd::TIMER_MAP);
+	mapEnteredByLoad = false;
 }
 
 // ------------------------------------------------------------------

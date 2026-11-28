@@ -92,6 +92,11 @@ static char s_szChannel[64] = "";		// twitch channel, lowercase, no '#'; written
 // emote lookup possible without a Twitch application.
 static char s_szRoomId[32] = "";		// guarded by s_Mutex
 static ThreadHandle_t s_hThread = NULL;
+#ifndef WIN32
+// The newest reader that has left its thread function, and the number of the reader s_hThread is (main thread).
+static CInterlockedInt s_nGenLeft;
+static int s_nThreadGen = 0;
+#endif
 
 //-----------------------------------------------------------------------------
 // URL parsing
@@ -836,6 +841,12 @@ static unsigned GhChat_Worker(void* pParam)
 #ifdef WIN32
 	if (args.hSelf)
 		FreeLibraryAndExitThread(args.hSelf, 0);
+#else
+	for (;;) {	// never back: an older reader may leave after a newer one
+		const int nLeft = s_nGenLeft;
+		if (args.nGen <= nLeft || s_nGenLeft.AssignIf(nLeft, args.nGen))
+			break;
+	}
 #endif
 	return 0;
 }
@@ -856,8 +867,20 @@ void GhChat_Disconnect()
 		// lookup cannot be interrupted. A reader stuck in one is left to finish
 		// on its own - it can no longer touch anything shared, and its reference
 		// on server.dll keeps its code mapped until it has left.
+#ifdef WIN32
 		if (!ThreadJoin(s_hThread, 1000))
 			Warning("gh_chat: the old Twitch reader is still busy (DNS?); it will exit on its own.\n");
+#else
+		// tier0's ThreadJoin there ignores the timeout and waits for the thread (gh_lsmirror.cpp): the reader's
+		// own mark says whether it has left, and only then is it joined.
+		bool bLeft = false;
+		for (int i = 0; i < 100 && !(bLeft = s_nGenLeft >= s_nThreadGen); ++i)
+			ThreadSleep(10);
+		if (bLeft)
+			ThreadJoin(s_hThread);
+		else
+			Warning("gh_chat: the old Twitch reader is still busy (DNS?); it will exit on its own.\n");
+#endif
 		ReleaseThreadHandle(s_hThread);
 		s_hThread = NULL;
 	}
@@ -894,6 +917,9 @@ static bool GhChat_StartTwitch(const char* pszChannel)
 	GhChatWorkerArgs_t* pArgs = new GhChatWorkerArgs_t;
 	pArgs->nGen = s_nGen;
 	pArgs->hSelf = hSelf;
+#ifndef WIN32
+	s_nThreadGen = s_nGen;
+#endif
 	s_hThread = CreateSimpleThread(GhChat_Worker, pArgs);
 	if (!s_hThread)
 	{

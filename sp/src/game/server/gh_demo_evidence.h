@@ -215,6 +215,9 @@ static bool GhDemoClosedFile(GhostDemoFile& entry) {
     CloseHandle(file);
     return valid;
 #else
+    // shortcut: open() shares with a writer here, so a demo the engine still has open is told only by its
+    // header and footer (Windows refuses the open itself); add a lock or a stat comparison if such a file ever
+    // passes these checks.
     int file = open(path, O_RDONLY);
     if (file < 0) return false;
     unsigned char header[1072], footer[6];
@@ -265,10 +268,12 @@ static void GhDemoRdSend(unsigned type, const GhRd::Writer& w) {
     if (recorder) recorder->Emit(type, w.Data(), (int)w.Size());
 }
 
-void GhDemoRd_Timer(int event) {
+// timerSeconds < 0: the timer as it reads now. The finish gives its own: the timer has stopped by then and reads 0.
+void GhDemoRd_Timer(int event, float timerSeconds) {
     if (!GhDemoRdActive()) return;
     GhRd::Writer w;
-    w.F32(GhDemoClockRunTime()); w.U8(event); w.F32(GhDemoClockTimer()); w.Str8(STRING(gpGlobals->mapname));
+    w.F32(GhDemoClockRunTime()); w.U8(event); w.F32(timerSeconds < 0.0f ? GhDemoClockTimer() : timerSeconds);
+    w.Str8(STRING(gpGlobals->mapname));
     GhDemoRdSend(GhRd::TIMER, w);
 }
 

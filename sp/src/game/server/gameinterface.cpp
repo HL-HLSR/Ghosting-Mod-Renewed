@@ -1351,6 +1351,7 @@ void CServerGameDLL::ServerActivate( edict_t *pEdictList, int edictCount, int cl
 	}
 
 	GhostRecord::mapNameDirty = true;
+	GhostRecord::mapEnteredByLoad = gpGlobals->eLoadType == MapLoad_LoadGame;
 	GhostEngine::getEngine()->ResetGhosts();
 	GhostOnlineEngine::getEngine()->ResetGhosts();
 	IGameSystem::LevelInitPostEntityAllSystems();
