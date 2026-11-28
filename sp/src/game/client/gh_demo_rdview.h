@@ -31,6 +31,7 @@ public:
         m_seenAny = false;
         m_finished = false;
         m_skipped = false;
+        m_hasRun = false;
         m_parts.RemoveAll();
         m_held.RemoveAll();
         m_status[0] = m_event[0] = m_map[0] = 0;
@@ -233,6 +234,13 @@ private:
         switch (type) {
         case GhRd::SEGMENT_BEGIN: {
             unsigned char runId[16]; r.Bytes(runId, 16);
+            // One playback is one run. The verification module holds a run's segments to one chain key by this id
+            // (the old key is public), so a segment under another id among them is foreign, not a new run.
+            if (!m_hasRun) { memcpy(m_runId, runId, sizeof(m_runId)); m_hasRun = true; }
+            else if (memcmp(m_runId, runId, sizeof(m_runId))) {
+                ++m_gaps;
+                Note("Segment belongs to another run (foreign segment)", true);
+            }
             m_segment = r.U16();
             r.Str(a, sizeof(a), false);
             r.Str(m_map, sizeof(m_map), false);
@@ -293,6 +301,7 @@ private:
     }
 
     bool m_anchored, m_seenAny, m_finished, m_skipped;
+    bool m_hasRun; unsigned char m_runId[16]; // the run id of this playback's first SEGMENT_BEGIN
     unsigned m_nextSeq;
     unsigned char m_prevMac[GhRd::MAC_BYTES];
     int m_records, m_bad, m_gaps, m_detections, m_carried, m_unchecked, m_segment;
