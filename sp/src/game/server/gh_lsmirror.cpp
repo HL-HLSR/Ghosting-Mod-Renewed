@@ -219,6 +219,7 @@ static bool GhLsQueryOn(GhLsPipe& pipe, char* out, int outSize, int timeoutMs) {
 // (the caller resyncs); what was read is kept either way. nRunBefore: the block's run number read before the
 // index was asked - an index of the run before GhLsBlock_RunStart is dropped, never stamped with the new run.
 // The worker and the finish (GhLsMirror_QueryFinal) both append; the same index twice in a row is one split.
+static void GhLsKeepSplit(GhVerifyLsSplit& e, unsigned nRunBefore);
 static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex, unsigned nRunBefore, int timeoutMs) {
 	GhVerifyLsSplit e;
 	memset(&e, 0, sizeof(e));
@@ -235,6 +236,13 @@ static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex, unsigned nRunBefore, int
 	} else {
 		e.name[0] = 0;
 	}
+	GhLsKeepSplit(e, nRunBefore);
+	return bOk;
+}
+
+// One split into s_aSplits, with our run clock and map from the LiveSplit block (the worker's GhLsRecordSplit and
+// the finish's GhLsMirror_QueryFinal).
+static void GhLsKeepSplit(GhVerifyLsSplit& e, unsigned nRunBefore) {
 	// The main thread may be writing the block: once more. Unread both times, the split has no run number, run
 	// clock or map of ours: it is not kept (a row with run number 0 would be a row of no run).
 	const bool bPos = GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map))
@@ -246,7 +254,6 @@ static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex, unsigned nRunBefore, int
 		s_aSplits[s_nSplits++] = e;
 	DevMsg(2, "gh_timer_mirror: split %d (%s)%s%s%s, %d kept\n", e.index, e.name, bStale ? " stale" : "", bTwice ? " twice" : "",
 		bPos ? "" : " block unread", s_nSplits);
-	return bOk;
 }
 //-----------------------------------------------------------------------------
 // Poller thread
@@ -576,76 +583,45 @@ bool GhLsMirror_GetSeconds(float& flOutSeconds) {
 	return true;
 }
 
-bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
+int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
 	if (szOutText && nOutSize > 0)
 		szOutText[0] = 0;
 	if (pflOutSeconds)
 		*pflOutSeconds = -1.0f;
 
-	// Independent of gh_timer_mirror: always try to grab the official reading.
-	// On the game thread: each step is bounded (open 150 ms, each query 150 ms).
-	bool bOk = false;
-	GhLsPipe pipe;
-	GhLsPipe_Init(pipe);
-	if (GhLsPipe_Open(pipe, kGhLsPipeName, 150)) {
-		char reply[64];
-
-		// getfinaltime FIRST, getcurrenttime only as a fallback.
-		//
-		// This is the whole point of the block: the mod's own run ends a moment
-		// LATER than the split in LiveSplit (loading, the trigger firing, the
-		// message reaching us), so asking for the CURRENT time returned that
-		// later moment and the recorded final time came out bigger than what
-		// LiveSplit showed. getfinaltime returns the value of the finished run,
-		// frozen at the split - which is the official number.
-		//
-		// It answers empty (or with a dash) while a run is still going, so the
-		// fallback keeps the old behaviour for a run that ends without LiveSplit
-		// having stopped.
-		bool bGot = false, bFinal = false;
-		const unsigned nRunBefore = GhostingLiveSplit.runId;
-		// SourceSplit makes LiveSplit's last split a moment AFTER this frame (it reads the block's "finished"
-		// from outside): getfinaltime is asked again for at most 150 ms in all until LiveSplit has ended.
-		const double dGiveUp = Plat_FloatTime() + 0.15;
-		int rcFinal;
-		for (;;) {
-			rcFinal = GhLsPipe_Query(pipe, "getfinaltime\r\n", reply, sizeof(reply), 150);
-			bFinal = rcFinal == GH_LSQ_OK && GhLsMirror_ParseSeconds(reply) >= 0.0f;
-			if (bFinal || rcFinal == GH_LSQ_DEAD || Plat_FloatTime() >= dGiveUp)
-				break;
-			ThreadSleep(10);
-		}
-		if (bFinal)
-			bGot = true;
-		// Not after a timeout: getfinaltime's late reply would be read as this one's.
-		else if (rcFinal != GH_LSQ_DEAD)
-			bGot = GhLsQueryOn(pipe, reply, sizeof(reply), 150);
-
-		// The final split itself, when the worker's poll has not seen it yet (it would be missing from the run
-		// package: the module takes the list right after this).
-		if (bFinal) {
-			char idxReply[64] = "";
-			const int rcIdx = GhLsPipe_Query(pipe, "getsplitindex\r\n", idxReply, sizeof(idxReply), 150);
-			if (rcIdx == GH_LSQ_OK && GhLsIsIndexReply(idxReply))
-				GhLsRecordSplit(pipe, atoi(idxReply), nRunBefore, 150);
-			DevMsg(2, "gh_timer_mirror: at the finish LiveSplit has ended, split index %s (%d)\n", idxReply, rcIdx);
-		} else {
-			DevMsg(2, "gh_timer_mirror: at the finish LiveSplit has not ended in 150 ms (%d)\n", rcFinal);
-		}
-
-		if (bGot) {
-			float flSeconds = GhLsMirror_ParseSeconds(reply);
-			if (flSeconds >= 0.0f) {
-				if (szOutText)
-					Q_strncpy(szOutText, reply, nOutSize);
-				if (pflOutSeconds)
-					*pflOutSeconds = flSeconds;
-				bOk = true;
-			}
-		}
-		GhLsPipe_Close(pipe);
+	// Independent of gh_timer_mirror: always try to grab the official reading. On the game thread, so the
+	// whole of it - open, the wait for LiveSplit to end, every query - fits in 450 ms (GhLsPipe_ReadFinal).
+	//
+	// The final time is LiveSplit's only once its timer has ENDED. While it has not, getfinaltime answers the
+	// comparison's final time - the runner's personal best - and that was recorded as this run's final time
+	// (and the final split was dropped as an index seen twice). SourceSplit makes LiveSplit's last split a
+	// moment AFTER the finish frame (it reads the block's "finished" from outside), so the phase is asked
+	// again for up to 150 ms. Not ended by then (the splits go on past our finish, as in a chapter run with
+	// the whole game's splits): LiveSplit's current time, returned as that and not as a final time.
+	const unsigned nRunBefore = GhostingLiveSplit.runId;
+	GhLsFinal f;
+	GhLsPipe_ReadFinal(kGhLsPipeName, 450, 150, f);
+	// The final split itself, when the worker's poll has not seen it yet (it would be missing from the run
+	// package: the module takes the list right after this).
+	if (f.ended && f.hasSplit) {
+		GhVerifyLsSplit e;
+		memset(&e, 0, sizeof(e));
+		e.index = f.splitIndex;
+		Q_strncpy(e.name, f.splitName, sizeof(e.name));
+		Q_strncpy(e.lsTime, f.splitTime, sizeof(e.lsTime));
+		e.lsSeconds = GhLsMirror_ParseSeconds(e.lsTime);
+		GhLsKeepSplit(e, nRunBefore);
 	}
-	return bOk;
+	DevMsg(2, "gh_timer_mirror: at the finish LiveSplit %s, time \"%s\"%s\n", !f.opened ? "has no pipe" : f.ended ? "has ended"
+		: "has not ended in 150 ms", f.time, f.ended && !f.hasSplit ? ", the last split not read" : "");
+	const float flSeconds = GhLsMirror_ParseSeconds(f.time);
+	if (flSeconds < 0.0f)
+		return 0;
+	if (szOutText)
+		Q_strncpy(szOutText, f.time, nOutSize);
+	if (pflOutSeconds)
+		*pflOutSeconds = flSeconds;
+	return f.ended ? 2 : 1;
 }
 
 //-----------------------------------------------------------------------------
@@ -820,10 +796,10 @@ bool GhLsMirror_GetSplit(int, GhVerifyLsSplit*) { return false; }
 static void GhLsMirror_ClearSplits() {}
 bool GhLsMirror_LastSplitWasGold() { return false; }
 bool GhLsMirror_GetSeconds(float& flOutSeconds) { return false; }
-bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
+int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
 	if (szOutText && nOutSize > 0) szOutText[0] = 0;
 	if (pflOutSeconds) *pflOutSeconds = -1.0f;
-	return false;
+	return 0;
 }
 bool GhLsMirror_StartCurrentQuery() { return false; }
 bool GhLsMirror_FinishCurrentQuery(float*, double*) { return false; }

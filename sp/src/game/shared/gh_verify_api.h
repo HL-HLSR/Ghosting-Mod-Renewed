@@ -131,7 +131,8 @@ public:
 	// One tail block into the run file. Only inside IGhVerify::OnAppendPrivateTail,
 	// and never a public block type (mod version, display binds, playlist, end).
 	virtual void WriteTailBlock(int type, const unsigned char* data, int length) = 0;
-	// LiveSplit (gh_lsmirror.h): the final time with one query, and the worker
+	// LiveSplit (gh_lsmirror.h): its time at the run's end with one reading - 2 = its timer had ended and text
+	// is its final time, 1 = it had not and text is its current time, 0 = no reading - and the worker
 	// query of the current time used for mid-run samples.
 	virtual int QueryLiveSplitFinal(char* text, int textSize, float* seconds) = 0;
 	virtual int StartLiveSplitQuery() = 0;

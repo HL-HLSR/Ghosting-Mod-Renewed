@@ -128,7 +128,7 @@ public:
 		GhostRecord::writeBlock((GhostTailBlockType)type, data, length);
 	}
 	virtual int QueryLiveSplitFinal(char* text, int textSize, float* seconds) {
-		return text && textSize > 0 && seconds && GhLsMirror_QueryFinal(text, textSize, seconds) ? 1 : 0;
+		return text && textSize > 0 && seconds ? GhLsMirror_QueryFinal(text, textSize, seconds) : 0;
 	}
 	virtual int StartLiveSplitQuery() { return GhLsMirror_StartCurrentQuery() ? 1 : 0; }
 	virtual int FinishLiveSplitQuery(float* seconds, double* latency) {

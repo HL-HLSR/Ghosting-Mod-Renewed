@@ -23,10 +23,12 @@
 // not connected, the sample is stale, or the reply was unparsable.
 bool GhLsMirror_GetSeconds(float& flOutSeconds);
 
-// Synchronous one-shot "getfinaltime" (else "getcurrenttime") on its own pipe connection (150 ms per step),
-// independent of the gh_timer_mirror cvar - used at run end for the metadata.
+// Synchronous one-shot reading of LiveSplit at run end, on its own pipe connection (450 ms in all), independent
+// of the gh_timer_mirror cvar - for the metadata. 2: LiveSplit's timer had ended and szOutText is its final time
+// ("getfinaltime"); 1: it had not ended (within 150 ms) and szOutText is its current time ("getcurrenttime") - never
+// "getfinaltime" then, which answers the personal best's final time while the timer runs; 0: no reading.
 // szOutText receives the raw LiveSplit reply (exact, sub-ms precision).
-bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds);
+int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds);
 
 // One-shot "getcurrenttime" for mid-run sampling, independent of the mirror
 // setting, taken on a worker thread so a map change never waits for it. Used to
