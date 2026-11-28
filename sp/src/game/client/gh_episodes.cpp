@@ -25,6 +25,7 @@
 #endif
 
 #include "gh_episodes.h"
+#include "gh_episodes_args.h"
 #include "gh_presence.h"
 #include "tier0/icommandline.h"
 #include "tier1/strtools.h"
@@ -365,15 +366,6 @@ void GhEpisodes_Query( GhEpisodeAvailability_t &out )
 //-----------------------------------------------------------------------------
 // Standalone relaunch (used outside HLSR or with an older HLSR without episode.switch)
 //-----------------------------------------------------------------------------
-static bool GhEp_ShouldDropArgWithValue( const char *pszArg )
-{
-	if ( !pszArg )
-		return false;
-	return Q_stricmp( pszArg, "-game" ) == 0
-		|| Q_stricmp( pszArg, "+map" ) == 0
-		|| Q_stricmp( pszArg, "+playdemo" ) == 0
-		|| Q_stricmp( pszArg, "+gh_menu_category" ) == 0;
-}
 
 static bool GhEpisodes_RelaunchStandalone( GhExpansion_t target )
 {
@@ -398,16 +390,17 @@ static bool GhEpisodes_RelaunchStandalone( GhExpansion_t target )
 	if ( pCmd )
 	{
 		const int argc = pCmd->ParmCount();
+		CUtlVector<const char *> parms;
+		CUtlVector<bool> keep;
+		for ( int i = 0; i < argc; ++i )
+			parms.AddToTail( pCmd->GetParm( i ) );
+		keep.SetCount( argc );
+		GhEpArgs_Keep( parms.Base(), argc, keep.Base() );	// -game and every +command go (gh_episodes_args.h)
 		for ( int i = 1; i < argc; ++i )
 		{
-			const char *pszParm = pCmd->GetParm( i );
-			if ( !pszParm || !pszParm[0] )
+			const char *pszParm = parms[i];
+			if ( !keep[i] )
 				continue;
-			if ( GhEp_ShouldDropArgWithValue( pszParm ) )
-			{
-				++i;
-				continue;
-			}
 			if ( Q_stricmp( pszParm, "-multirun" ) == 0 )
 				bHasMultirun = true;
 			char szEsc[512];
@@ -472,17 +465,13 @@ static bool GhEpisodes_RelaunchStandalone( GhExpansion_t target )
 			rawParms.AddToTail( szRawCmd + pos );
 			pos += Q_strlen( szRawCmd + pos ) + 1;
 		}
+		CUtlVector<bool> keep;
+		keep.SetCount( rawParms.Count() );
+		GhEpArgs_Keep( rawParms.Base(), rawParms.Count(), keep.Base() );	// -game and every +command go
 		for ( int i = 1; i < rawParms.Count(); ++i )
 		{
-			const char *pszParm = rawParms[i];
-			if ( !pszParm[0] )
-				continue;
-			if ( GhEp_ShouldDropArgWithValue( pszParm ) )
-			{
-				++i;
-				continue;
-			}
-			vecArgs.AddToTail( pszParm );
+			if ( keep[i] )
+				vecArgs.AddToTail( rawParms[i] );
 		}
 	}
 

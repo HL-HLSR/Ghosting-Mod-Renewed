@@ -167,13 +167,20 @@ public:
         // current transition. The console only pauses the hold while it is open.
         if(!Q_stricmp(command.Arg(0),"gameui_activate")) { ViewerEscape();return false; }
         if(!Q_stricmp(command.Arg(0),"toggleconsole")||!Q_stricmp(command.Arg(0),"showconsole")) { ViewerConsole();return false; }
-        // A demo that is refused is refused before anything is torn down: a playlist that plays goes on.
-        if((!Q_stricmp(command.Arg(0),"playdemo")||!Q_stricmp(command.Arg(0),"timedemo")||!Q_stricmp(command.Arg(0),"timedemoquit"))
+        // The first segment of a run whose playlist is on disk is the playlist's to answer (TryAdoptDemo: its name
+        // as typed, with or without demos/, and its own end codes for an unsafe or malformed segment).
+        const bool play=!Q_stricmp(command.Arg(0),"playdemo");
+        char canonical[160],manifest[180];
+        const bool listed=play&&command.ArgC()==2&&GhViewer::DemoRequest(command.Arg(1),canonical,sizeof(canonical))&&
+            GhViewer::ManifestCandidate(canonical,manifest,sizeof(manifest))&&filesystem->FileExists(manifest,"MOD");
+        // Any other demo that is refused is refused before anything is torn down: a playlist that plays goes on.
+        if(!listed&&(play||!Q_stricmp(command.Arg(0),"timedemo")||!Q_stricmp(command.Arg(0),"timedemoquit"))
             &&command.ArgC()>=2&&RawRefused(command.Arg(1)))return true;
         Cancel(false);
-        if(!Q_stricmp(command.Arg(0),"playdemo")&&command.ArgC()==2) {
+        if(play&&command.ArgC()==2) {
             bool owned=false;const bool loaded=TryAdoptDemo(command.Arg(1),&owned);
             if(loaded||owned)return true; // known playlists never bypass verification
+            if(listed&&RawRefused(command.Arg(1)))return true; // not that playlist's after all: a plain demo
         }
         // An external world command must not run before a live owned scale
         // restore. Both cleanup and the requested operation use normal Cbuf
@@ -207,7 +214,7 @@ public:
         // The hash worker owns only this object, OS handles and a bounded read;
         // finish before client.dll is unloaded, never while advancing playback.
 #ifdef WIN32
-        if (m_thread) { ThreadJoin(m_thread); ReapThread(); }
+        if (m_thread) { ThreadWaitForObject((HANDLE)m_thread); ReapThread(); }
 #else
         if (m_thread) ReapThread(); // it joins there itself: a second join of one thread is undefined
 #endif
@@ -828,10 +835,31 @@ private:
             g_GhDemoRdView.SegmentsSkipped();
             ++m_index;
         }
-        if (m_lockedFiles[m_index] != GH_PLAYBACK_INVALID_FILE) { PlayCurrent(); return true; }
+        if (m_lockedFiles[m_index] != GH_PLAYBACK_INVALID_FILE) {
+#ifndef WIN32
+            if (!HeldFileIsPath(m_index)) {
+                Warning("[GH demos] Segment changed after its check: %s\n", m_entries[m_index].file);
+                End("SEGMENT_CHANGED", m_index); Cancel(false); return false;
+            }
+#endif
+            PlayCurrent(); return true;
+        }
         if (m_thread) return true;
         return VerifyIndex(m_index);
     }
+#ifndef WIN32
+    // open(O_RDONLY) locks nothing here: the checked file is the held descriptor, and the name may be another
+    // file by the time the engine opens it. Asked right before playdemo.
+    // shortcut: a swap between this look and the engine's own open is not seen; needs the engine to play a
+    // descriptor, which it cannot.
+    bool HeldFileIsPath(size_t index) {
+        char path[MAX_PATH]; struct stat held, now;
+        return filesystem->RelativePathToFullPath(m_entries[index].file, "DEFAULT_WRITE_PATH", path, sizeof(path))
+            && fstat(m_lockedFiles[index], &held) == 0 && stat(path, &now) == 0
+            && held.st_dev == now.st_dev && held.st_ino == now.st_ino && held.st_size == now.st_size
+            && held.st_mtim.tv_sec == now.st_mtim.tv_sec && held.st_mtim.tv_nsec == now.st_mtim.tv_nsec;
+    }
+#endif
     bool VerifyIndex(size_t index) {
         if (m_thread || m_lockedFiles[index] != GH_PLAYBACK_INVALID_FILE) return true;
         m_checkIndex = index; m_check = m_entries[index]; m_verified = false;
@@ -949,8 +977,9 @@ private:
                     self->m_check.file, offender);
             }
         }
-        // Keep successful files read-locked until cancellation/completion, so
-        // prefetch does not permit a file to change between SHA and playdemo.
+        // Keep successful files open until cancellation/completion. On Windows the handle denies writers, so
+        // prefetch does not permit a file to change between SHA and playdemo; elsewhere nothing is locked and
+        // VerifyCurrent compares the held file with the path before playdemo (HeldFileIsPath).
         if (ok) self->m_checkedFile = file;
         else if (file != GH_PLAYBACK_INVALID_FILE) GhPbCloseFile(file);
         self->m_verified = ok;

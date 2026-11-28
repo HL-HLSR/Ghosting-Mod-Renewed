@@ -1742,8 +1742,10 @@ static bool GhWin32FontFix_Install()
 		if ( Q_stricmp( pszDll, "GDI32.dll" ) != 0 )
 			continue;
 
-		IMAGE_THUNK_DATA *pOrigThunk = reinterpret_cast<IMAGE_THUNK_DATA *>(
-			pBase + ( pImp->OriginalFirstThunk ? pImp->OriginalFirstThunk : pImp->FirstThunk ) );
+		// Without the name table the bound thunks hold addresses, not name offsets: nothing to look up by name.
+		if ( !pImp->OriginalFirstThunk )
+			return false;
+		IMAGE_THUNK_DATA *pOrigThunk = reinterpret_cast<IMAGE_THUNK_DATA *>( pBase + pImp->OriginalFirstThunk );
 		IMAGE_THUNK_DATA *pFirstThunk = reinterpret_cast<IMAGE_THUNK_DATA *>( pBase + pImp->FirstThunk );
 		for ( ; pOrigThunk->u1.AddressOfData; ++pOrigThunk, ++pFirstThunk )
 		{
