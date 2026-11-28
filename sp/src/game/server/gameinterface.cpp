@@ -122,6 +122,7 @@ static bool s_GhWaitFirstServerFrame = false;
 #include "gh_demo_restart_policy.h"	// GhRun_StartsAtStartPoint
 #include "gh_run_triggers.h"		// the episodes' run start and finish points
 bool GhRunTriggers_Hl2FinishWatched() { return GhRunTriggers::WatchesHl2Finish(); }	// player.cpp
+#include "gh_chapter_run.h"			// chapter runs (individual levels): gh_chapter
 int GhModDirPermissionsState();	// gh_mod_dir_permissions.cpp
 static bool GhostCollectHeldProp(CBasePlayer* pl, char* model, int modelLen, Vector& pos, QAngle& ang)
 {
@@ -1167,6 +1168,7 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 	GhFastReconnect_LevelInit( engine->IsDedicatedServer(), gpGlobals->maxClients );
 	GhostRecord::PrepareDemoMapLoad(pMapName, loadGame, background); // a background map only ever drops a restart
 	GhRunTriggers::LevelInit(pMapName, loadGame, background);
+	GhChapterRun::LevelInit(pMapName, loadGame, background);
 	{	// gh_mod_dir_permissions.cpp, once (developer 1): 1 = server.dll patched, 2 = client.dll had (it loads first)
 		static bool s_said = false;
 		if (!s_said) { s_said = true; DevMsg("[gh] engine game-folder table: %d\n", GhModDirPermissionsState()); }
@@ -1497,6 +1499,8 @@ void CServerGameDLL::GameFrame( bool simulating )
 
 	// Episode One and Two: their run start and finish points (gh_run_triggers.h).
 	GhRunTriggers::Frame();
+	// Chapter runs: a level's start on its first map, its end without a finish (gh_chapter_run.h).
+	GhChapterRun::Frame();
 
 	// Dispatch while running OR while a start is armed: GetCurrentTime() returns 0
 	// when not running, so this zeroes the HUD during the armed window (between
@@ -2047,6 +2051,7 @@ void CServerGameDLL::LevelShutdown( void )
 	// The client is no longer in-game; it must sign on again ("_gh_ingame") before we
 	// resume sending it reliable messages. Guards against load-window Host_Errors.
 	GhostEngine::SetClientInGame(false);
+	GhChapterRun::LevelShutdown();
 
 	if (BlaTimer::timer()->IsRunning())
 	{

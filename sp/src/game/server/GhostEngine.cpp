@@ -1741,12 +1741,15 @@ bool GhostEngine::shouldDrawTrails() {
 // in GhostRecord::QueueStartAfterEnd and UpdateDemoRecording runs it once the
 // file is done.
 // A restart ends the previous run like gh_stop does (GH_VERIFY_END_STOP).
+void GhChapterRun_RunArmed();	// gameinterface.cpp (gh_chapter_run.h): chapter runs
+void GhChapterRun_RunBegins();
 
 void GhostEngine::ArmRun() {
     // An observer is not running. The map's start relay fires for whoever
     // loads d1_trainstation_01, spectators included, and stopAllRuns() below
     // would delete the very ghost being watched (or about to be).
     if (IsSpectating() || IsSpectatePending()) return;
+    GhChapterRun_RunArmed();
     GhostRecord::s_endKind = GH_VERIFY_END_STOP;
     if (GhostRecord::myFile) GhostRecord::endRun(BlaTimer::timer()->GetCurrentTime());
     if (GhostRecord::myFile) { GhostRecord::QueueStartAfterEnd(1); return; }
@@ -1779,6 +1782,7 @@ bool GhostEngine::BeginRun() {
 
 	// No playAllGhosts() here: stopAllRuns() has just emptied the roster, so it
 	// had nothing to play. Ghosts that race the run come from gh_autoplay below.
+	GhChapterRun_RunBegins();	// before the timer and the recording: the run knows whether it is a chapter run
 	BlaTimer::timer()->Start();
 	if (GhostEngine::getEngine()->shouldAutoRecord() || GhostRecord::DemoRestartNeedsRecording())
 	{

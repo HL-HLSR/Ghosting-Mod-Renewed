@@ -14,6 +14,7 @@
 #include "timer.h"
 #include "gh_lsmirror.h"
 #include "player.h"
+int GhChapterRun_Level();	// gameinterface.cpp (gh_chapter_run.h)
 #else
 #include "iclientmode.h"
 #include "hud.h"
@@ -152,6 +153,7 @@ public:
 		for (int i = 0; i < 3; ++i) { origin[i] = o[i]; velocity[i] = v[i]; }
 		return player ? 1 : 0;
 	}
+	virtual int ChapterRun() { return GhChapterRun_Level(); }
 #else
 	virtual int IsRecording() { return 0; }
 	virtual int IsDemoRecording() { return 0; }
@@ -206,6 +208,7 @@ public:
 		for (int i = 0; i < 3; ++i) { if (origin) origin[i] = 0.0f; if (velocity) velocity[i] = 0.0f; }
 		return 0;
 	}
+	virtual int ChapterRun() { return 0; }
 #endif
 };
 CGhVerifyHost s_verifyHost;

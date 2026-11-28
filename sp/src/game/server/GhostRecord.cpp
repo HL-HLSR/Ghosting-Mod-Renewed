@@ -1642,6 +1642,45 @@ static void GhReleaseRestartGuard()
 	GhUnhookDispatch(s_HookedCommands);
 }
 
+// Chapter runs (gh_chapter_run.h): `changelevel` and `changelevel2` are hooked while one is on, and only then.
+// The level change that ends the level finishes the run there, and waits until the run file is closed. A list
+// of its own: the run's load / reload / save hooks above come and go with the recording, and the verification
+// module reads only those.
+bool GhChapterRun_ChangeLevel(const CCommand& command);	// gameinterface.cpp
+static CUtlVector<HookedCommandInfo> s_ChapterHooks;
+static void __fastcall ChapterDispatchHook(void* thisPtr, void* edx, const CCommand& command)
+{
+	for (int i = 0; i < s_ChapterHooks.Count(); i++) {
+		if (s_ChapterHooks[i].pCmd != (ConCommand*)thisPtr)
+			continue;
+		if (!s_ChapterHooks[i].bRemoved && GhChapterRun_ChangeLevel(command))
+			return;	// held back: it is issued again once the run file is closed
+		s_ChapterHooks[i].pOriginal(thisPtr, edx, command);
+		return;
+	}
+}
+
+// Only from a server frame, the run's start or DLL shutdown, never from inside the hook itself.
+void GhostRecord::ChapterHooks(bool on)
+{
+	if (!on) {
+		GhUnhookDispatch(s_ChapterHooks);
+		return;
+	}
+	static const char* const kCommands[] = { "changelevel", "changelevel2" };
+	for (int i = 0; i < ARRAYSIZE(kCommands); i++)
+		GhHookDispatch(s_ChapterHooks, g_pCVar->FindCommand(kCommands[i]), (void*)ChapterDispatchHook, "CHAPTER");
+}
+
+// An endRun still waiting for its native demo to close, tried again now (as every server frame tries it).
+// True when no run file is open any more.
+bool GhostRecord::RetryPendingEnd()
+{
+	if (s_GhEndPending && myFile)
+		endRun(s_GhEndPendingTicks);
+	return myFile == NULL;
+}
+
 // DLLShutdown, after its endRun: a quit while a restart was in flight (its
 // held load issued, no run open) must not leave the kept `load`/`reload` hooks
 // pointing into server.dll once it is unloaded.
@@ -1650,6 +1689,7 @@ void GhostRecord::ReleaseCommandHooksAtShutdown()
 	s_GhDemoRestart.Clear();
 	RemoveCheatHooks();
 	GhUnhookDispatch(s_HookedCommands);
+	GhUnhookDispatch(s_ChapterHooks);
 }
 
 bool GhostRecord::CommandHookState(int index, char* name, int nameSize, bool* replaced)
@@ -1758,6 +1798,7 @@ void GhostRecord::InstallCheatEnforcement()
 	RestoreHostTimescaleWhenCheatsOff();
 }
 
+void GhChapterRun_Stopped();	// gameinterface.cpp
 void GhostRecord::stop(const CCommand &args) {
 	s_GhDemoRestart.Clear();
 	s_GhDemoRestartRecordAtStart = false;
@@ -1775,6 +1816,7 @@ void GhostRecord::stop(const CCommand &args) {
 		endRun(ticks);
 	}
     // endRun owns cleanup, including asynchronous native stop completion.
+	GhChapterRun_Stopped();	// a chapter run ends with it, not finished (gh_chapter_run.h)
 }
 
 static ConCommand stop( "gh_stop", GhostRecord::stop, "Stops recording a run.", 0);

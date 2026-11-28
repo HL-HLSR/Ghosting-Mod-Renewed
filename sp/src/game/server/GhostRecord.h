@@ -33,6 +33,10 @@ public:
     // LevelShutdown: finish an endRun still waiting for its demo (no server
     // frame may follow - menu, load screen) and drop a queued start.
     static void FinishPendingEnd();
+    // The same wait tried again now, outside a server frame: true when no run file is open any more.
+    static bool RetryPendingEnd();
+    // Chapter runs (gh_chapter_run.h): hook / unhook changelevel and changelevel2.
+    static void ChapterHooks(bool on);
 	static bool firstTime;
 
 	static float startTime;

@@ -1,0 +1,298 @@
+#ifndef GH_CHAPTER_RUN_H
+#define GH_CHAPTER_RUN_H
+// Chapter runs (individual levels; owner 2026-11-28, speedrun.com/hl2hl1 levels). The levels, their maps, the
+// command names and the texts are gh_chapters.h (pure, unit tested); this is the run. Half-Life 2 only.
+//
+//   gh_chapter <1-14>, or the level's own command (gh_chapter_route_kanal ...): meant for a key. The commands are
+//                client.dll's (GhostClient.cpp) so that they run from the main menu too - a server.dll command
+//                does not run without a server; they come in through IGhChapterRun.
+//   The command  loads the level's first map the way the New Game chapter select does - cfg\chapterN.cfg is
+//                "map <first map>", and that line is what the command issues, so the player has the chapter's
+//                normal starting equipment (the map's own new-game logic gives it). On that map already, it
+//                loads the map again. It does nothing but say why while a run is recorded, while the run timer
+//                is running or armed, while a demo plays, during a level load, while spectating, and when
+//                LiveSplit with SourceSplit is not attached (GhLsd_StartAllowed, as for any run).
+//   The start    level 1: the full run's own start on d1_trainstation_01 (the start relay arms the run, the
+//                start point begins it; from a save too). Levels 2-14: the first server frame after the client
+//                is in the game on the level's first map (GhostEngine::IsClientInGame, the signal the run
+//                clock resumes on after every load) - BeginRun there, as gh_demo_start does.
+//   The finish   the level change from the level's last map to the next level's first map, when the change is
+//                asked for (the changelevel / changelevel2 command: a trigger_changelevel issues changelevel2,
+//                and it runs before the next server frame, so the run clock reads what it read at the touch):
+//                GhFinishRun, the same finish as d3_breen_01's - the clock stops, the run and its demos close,
+//                the zip is packed. The change itself waits until the run file is closed (its last demo
+//                records go into this map's segment), then goes on unchanged. Level 14: the game's own finish.
+//   Not finished a map that is not the level's (map, changelevel, a save of another map), gh_stop, or the timer
+//                stopped: the run ends as a stopped run does (no finish time, no zip).
+// A full run never passes through here: without the command nothing below runs, and the changelevel hook is
+// installed only while a chapter run is on.
+// Included once, by gameinterface.cpp.
+#include "gh_chapters.h"
+#include "gh_time_format.h"
+#include "gh_livesplit_detect.h"
+#include "cdll_int.h"
+
+void GhFinishRun(CBasePlayer* pLocalPlayer); // player.cpp
+
+namespace GhChapterRun {
+static int s_pending = 0;			// the level asked for; its run starts by itself on its first map
+static bool s_pendingLevelUp = false;	// ...and that map's level is up (LevelInit)
+static bool s_startTried = false;	// levels 2-14: BeginRun was called for this level session
+static int s_level = 0;				// the chapter run in progress
+static bool s_levelActive = false;	// a level is up (LevelInit .. LevelShutdown)
+static bool s_closing = false;		// a finished run's file is closing: the level change waits for it
+static int s_requeues = 0;			// ...and was put back into the command buffer this many times
+static char s_held[256] = "";		// ...or is held here until the file is closed (Frame)
+static int s_finishTick = 0;		// host tick of the finish, for the developer line
+static double s_finishTime = 0.0;
+static bool s_hooked = false;
+
+static void Hooks(bool on) {
+	if (on == s_hooked) return;
+	s_hooked = on;
+	GhostRecord::ChapterHooks(on);
+}
+
+static void Screen(const char* text) {
+	CBasePlayer* player = UTIL_GetLocalPlayer();
+	if (player && GhostEngine::IsClientInGame()) ClientPrint(player, HUD_PRINTCENTER, text);
+}
+
+static bool PlayingDemo() {
+	CreateInterfaceFn factory = Sys_GetFactory("engine");
+	IVEngineClient* client = factory ? (IVEngineClient*)factory(VENGINE_CLIENT_INTERFACE_VERSION, NULL) : NULL;
+	return client && client->IsPlayingDemo();
+}
+
+static bool EpisodeFolder() {
+	char dir[MAX_PATH], game[MAX_PATH];
+	engine->GetGameDir(dir, sizeof(dir));
+	V_FileBase(dir, game, sizeof(game));
+	return !Q_stricmp(game, "episodic") || !Q_stricmp(game, "ep2");
+}
+
+static void Finished(int level, int ticks) {
+	char time[32];
+	GhFormatRunTimeMs(GhRunTimeMs(ticks, gpGlobals->interval_per_tick), time, sizeof(time));
+	const char* name = GhChapters::Get(level)->name;
+	Msg(GhChapters::FinishedFormat(), level, name, time, level, name, time);
+}
+
+// The chapter run is over without its finish. A run still going (the level's maps were left) ends here the way
+// gh_stop ends one.
+static void NotFinished(int why) {
+	const int level = s_level;
+	s_level = 0;
+	if (!level) return;
+	const char* name = GhChapters::Get(level)->name;
+	Warning(GhChapters::NotFinishedFormat(), level, name, GhChapters::NotFinishedText(why, false),
+		level, name, GhChapters::NotFinishedText(why, true));
+	Screen(GhChapters::NotFinishedScreenText(why));
+	if (!BlaTimer::timer()->IsRunning()) return;
+	if (GhostRecord::myFile && GhostRecord::shouldRecord) {
+		GhostRecord::LogRunCommand("chapter run: not finished", false);
+		GhostRecord::s_endKind = GH_VERIFY_END_STOP;
+		GhostRecord::endRun(BlaTimer::timer()->GetCurrentTime());
+	}
+	BlaTimer::timer()->Stop();
+}
+
+// The player's suit and weapons, for the list (what the level's first map gave).
+static void SayEquipment() {
+	CBasePlayer* player = UTIL_GetLocalPlayer();
+	if (!player) return;
+	char text[1024] = "";
+	for (int i = 0; i < MAX_WEAPONS; ++i) {
+		CBaseCombatWeapon* weapon = player->GetWeapon(i);
+		if (!weapon) continue;
+		Q_strncat(text, " ", sizeof(text), COPY_ALL_CHARACTERS);
+		Q_strncat(text, weapon->GetClassname(), sizeof(text), COPY_ALL_CHARACTERS);
+	}
+	Msg("[Chapter run] equipment on %s: suit %s, weapons:%s\n", STRING(gpGlobals->mapname),
+		player->IsSuitEquipped() ? "yes" : "no", text[0] ? text : " none");
+}
+
+static void Usage() {
+	Msg("%s", GhChapters::UsageText());
+	for (int level = 1; level <= GhChapters::LEVELS; ++level) {
+		const GhChapters::Level* l = GhChapters::Get(level);
+		int last = 0;
+		while (l->maps[last + 1]) ++last;
+		Msg("  %2d  %-28s %-28s %s%s%s\n", level, l->name, l->command, l->maps[0], last ? " .. " : "", last ? l->maps[last] : "");
+	}
+	if (s_level)
+		Msg("[Chapter run] now: level %d \"%s\" is running.\n", s_level, GhChapters::Get(s_level)->name);
+	else if (s_pending)
+		Msg("[Chapter run] now: level %d \"%s\" starts by itself on %s.\n", s_pending, GhChapters::Get(s_pending)->name,
+			GhChapters::Get(s_pending)->maps[0]);
+	else
+		Msg("[Chapter run] now: no chapter run.\n");
+	SayEquipment();
+}
+
+static void Command(const char* name, const char* number) {
+	const int level = GhChapters::LevelOfCommand(name, number);
+	if (!level) { Usage(); return; }
+	const GhChapters::Level* l = GhChapters::Get(level);
+	int why = -1;
+	if (EpisodeFolder()) why = GhChapters::REFUSED_GAME;
+	else if (PlayingDemo()) why = GhChapters::REFUSED_DEMO;
+	else if (GhostRecord::shouldRecord) why = GhChapters::REFUSED_RECORDING;
+	else if (BlaTimer::timer()->IsRunning() || BlaTimer::timer()->IsPendingStart()) why = GhChapters::REFUSED_TIMER;
+	else if ((s_pending && !s_pendingLevelUp) || (s_levelActive && !GhostEngine::IsClientInGame())) why = GhChapters::REFUSED_LOADING;
+	else if (GhostEngine::IsSpectating() || GhostEngine::IsSpectatePending()) why = GhChapters::REFUSED_SPECTATING;
+	else if (!engine->IsMapValid(l->maps[0])) why = GhChapters::REFUSED_NO_MAP;
+	if (why >= 0) {
+		Warning("%s", GhChapters::RefusedConsoleText(why));
+		Screen(GhChapters::RefusedScreenText(why));
+		return;
+	}
+	if (!GhLsd_StartAllowed()) return;	// it says why (console and center print)
+	// A stopped run whose file is still closing closes now, as the map's level shutdown would close it: the new
+	// run never waits behind it.
+	GhostRecord::FinishPendingEnd();
+	s_pending = level;
+	s_pendingLevelUp = s_startTried = false;
+	Msg(GhChapters::LoadingFormat(), level, l->name, l->maps[0], level, l->name, l->maps[0]);
+	char command[64];
+	Q_snprintf(command, sizeof(command), "map %s\n", l->maps[0]);
+	engine->ServerCommand(command);
+}
+
+// CServerGameDLL::LevelInit. A request lives on only on its level's first map, started fresh (level 1: from a save
+// too - its run begins at the map's start point either way).
+inline void LevelInit(const char* map, bool loadGame, bool background) {
+	s_levelActive = true;
+	s_closing = false;
+	s_held[0] = 0;
+	if (!s_pending) return;
+	if (background || !GhChapters::Same(map, GhChapters::Get(s_pending)->maps[0]) || (loadGame && s_pending != 1)) {
+		s_pending = 0;
+		return;
+	}
+	s_pendingLevelUp = true;
+	s_startTried = false;
+}
+
+inline void LevelShutdown() { s_levelActive = false; }
+
+// GhostEngine::BeginRun, right before the run starts: the run is the pending level's when it starts on that
+// level's first map; any other run is no chapter run.
+inline void RunBegins() {
+	if (s_level) NotFinished(GhChapters::TIMER_STOPPED);	// another run starts over it (BeginRun has ended its recording)
+	const char* map = STRING(gpGlobals->mapname);
+	const GhChapters::Level* l = GhChapters::Get(s_pending);
+	s_level = l && GhChapters::Same(map, l->maps[0]) ? s_pending : 0;
+	s_pending = 0;
+	if (!s_level) return;
+	Hooks(true);
+	Msg(GhChapters::StartedFormat(), s_level, l->name, map, s_level, l->name, map);
+}
+
+// GhostEngine::ArmRun (d1_trainstation_01's start relay): a level 1 run armed again - its start save loaded - is
+// a new attempt of level 1.
+inline void RunArmed() {
+	if (s_level != 1) return;
+	s_level = 0;
+	s_pending = 1;
+	s_pendingLevelUp = true;
+}
+
+// gh_stop: the chapter run is over, and so is a request still waiting for its start.
+inline void Stopped() {
+	s_pending = 0;
+	if (s_level) NotFinished(GhChapters::RUN_STOPPED);
+}
+
+// CServerGameDLL::GameFrame, after the timer's FrameUpdate and the run triggers.
+inline void Frame() {
+	if (s_closing && s_held[0] && !GhostRecord::myFile) {
+		// The finished run's file is closed: the level change it held back goes on (ChangeLevel lets it pass).
+		char command[sizeof(s_held)];
+		Q_strncpy(command, s_held, sizeof(command));
+		s_held[0] = 0;
+		engine->ServerCommand(command);
+	}
+	if (s_hooked && !s_level && !s_closing) Hooks(false);
+	if (!s_level && !s_pending) return;
+	CBasePlayer* player = UTIL_GetLocalPlayer();
+	if (!player || !GhostEngine::IsClientInGame()) return;
+	const char* map = STRING(gpGlobals->mapname);
+	if (s_pending > 1 && s_pendingLevelUp && !s_startTried) {
+		// The first frame the player is in the game on the level's first map. A refused start (BeginRun's
+		// LiveSplit gate said why) is no chapter run.
+		s_startTried = true;
+		if (!GhostEngine::BeginRun()) s_pending = 0;
+	}
+	if (!s_level) return;
+	if (!BlaTimer::timer()->IsRunning()) {
+		// Level 14 ends at the game's own finish (gh_run_triggers.h): the timer stopped as completed, here.
+		if (BlaTimer::timer()->IsCompletedOn(map)) {
+			Finished(s_level, (int)BlaTimer::timer()->CompletedTicks());
+			s_level = 0;
+		} else
+			NotFinished(GhChapters::TIMER_STOPPED);
+	} else if (!GhChapters::InLevel(s_level, map))
+		NotFinished(GhChapters::LEFT_CHAPTER);
+}
+
+// GhostRecord.cpp's dispatch hook on changelevel / changelevel2 while a chapter run is on. True: the command is
+// held back (it comes again by itself once the finished run's file is closed).
+inline bool ChangeLevel(const CCommand& command) {
+	bool finishedNow = false;
+	if (s_level && command.ArgC() >= 2 && BlaTimer::timer()->IsRunning() && !BlaTimer::timer()->InLevelLoad()
+		&& GhChapters::Finishes(s_level, STRING(gpGlobals->mapname), command.Arg(1))) {
+		CBasePlayer* player = UTIL_GetLocalPlayer();
+		if (player && GhostEngine::IsClientInGame()) {
+			const int level = s_level, ticks = BlaTimer::timer()->RunTicks();
+			s_finishTick = GhostEngine::GetHostTick();
+			s_finishTime = Plat_FloatTime();
+			GhFinishRun(player);	// s_level still says it is a chapter run (no race checkpoint)
+			s_level = 0;
+			Finished(level, ticks);
+			s_closing = finishedNow = true;
+			s_requeues = 0;
+		}
+	}
+	if (!s_closing) return false;
+	// The run's last demo records go into the demo as console commands, queued by the recorder each time the end
+	// is tried; this command is put back behind them and comes again in the same pass of the command buffer, by
+	// when they have run and the segment can be closed and the file finished: the level change then goes on in
+	// the tick it was asked in. A few rounds at most (the recorder queues a few records a round); a run that
+	// still is not closed then keeps the command until it is (Frame; endRun gives up by itself after 5 s).
+	if (!finishedNow && GhostRecord::myFile) GhostRecord::RetryPendingEnd();
+	if (!GhostRecord::myFile) {
+		s_closing = false;
+		s_held[0] = 0;
+		DevMsg("[Chapter run] the level change waited %d tick(s), %.1f ms for the run file\n",
+			GhostEngine::GetHostTick() - s_finishTick, (Plat_FloatTime() - s_finishTime) * 1000.0);
+		return false;
+	}
+	char text[sizeof(s_held)];
+	Q_snprintf(text, sizeof(text), "%s\n", command.GetCommandString());
+	DevMsg(2, "[Chapter run] %s at host tick %d: the run file is still open, %s\n", command.Arg(0), GhostEngine::GetHostTick(),
+		s_requeues < 16 ? "put back into the command buffer" : "held until it is closed");
+	if (s_requeues < 16) {
+		++s_requeues;
+		engine->ServerCommand(text);
+	} else if (!s_held[0])
+		Q_strncpy(s_held, text, sizeof(s_held));	// Frame issues it once the file is closed
+	return true;
+}
+
+// client.dll's commands come in here (IGhChapterRun, gh_chapters.h).
+class CApi : public IGhChapterRun {
+public:
+	virtual void Command(const char* name, const char* number) { GhChapterRun::Command(name, number); }
+};
+static CApi s_api;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CApi, IGhChapterRun, GH_CHAPTER_RUN_INTERFACE, s_api);
+} // namespace GhChapterRun
+
+// For GhostEngine.cpp, GhostRecord.cpp, player.cpp and gh_verify_api.cpp.
+int GhChapterRun_Level() { return GhChapterRun::s_level; }
+void GhChapterRun_RunBegins() { GhChapterRun::RunBegins(); }
+void GhChapterRun_RunArmed() { GhChapterRun::RunArmed(); }
+void GhChapterRun_Stopped() { GhChapterRun::Stopped(); }
+bool GhChapterRun_ChangeLevel(const CCommand& command) { return GhChapterRun::ChangeLevel(command); }
+#endif

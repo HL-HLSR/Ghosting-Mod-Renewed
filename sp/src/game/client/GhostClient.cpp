@@ -330,3 +330,44 @@ void RemoveGhostBindHook()
 	s_pExitHookedVtable = NULL;
 	s_OriginalExitDispatch = NULL;
 }
+
+//-----------------------------------------------------------------------------
+// Chapter runs (individual levels; gh_chapters.h, server gh_chapter_run.h): the
+// commands. They are this DLL's so that a key works from the main menu too -
+// a server.dll command does not run without a server - and they only hand the
+// command to server.dll, which holds the run and says everything.
+//-----------------------------------------------------------------------------
+#include "gh_chapters.h"
+
+static void GhChapterCommand( const CCommand &args )
+{
+	CreateInterfaceFn factory = Sys_GetFactory( "server.dll" );
+	IGhChapterRun *run = factory ? (IGhChapterRun *)factory( GH_CHAPTER_RUN_INTERFACE, NULL ) : NULL;
+	if ( run )
+		run->Command( args.Arg( 0 ), args.ArgC() > 1 ? args.Arg( 1 ) : NULL );
+	else
+		Warning( "[Chapter run] This server.dll has no chapter runs.\n" );
+}
+
+static ConCommand gh_chapter( "gh_chapter", GhChapterCommand,
+	"Starts a chapter run (an individual level): gh_chapter <1-14>. Loads the chapter's first map as New Game does; "
+	"the run starts and ends by itself. Does nothing while a run is going. Without a number: the 14 levels and their commands.",
+	FCVAR_DONTRECORD );
+#define GH_CHAPTER_COMMAND( n, slug, text ) \
+	static ConCommand gh_chapter_##slug( "gh_chapter_" #slug, GhChapterCommand, \
+		"Starts a chapter run of level " #n ", " text ". Same as gh_chapter " #n ".", FCVAR_DONTRECORD );
+GH_CHAPTER_COMMAND( 1, point_insertion, "Point Insertion (d1_trainstation_01 .. d1_trainstation_04)" )
+GH_CHAPTER_COMMAND( 2, red_letter_day, "A Red Letter Day (d1_trainstation_05 .. d1_trainstation_06)" )
+GH_CHAPTER_COMMAND( 3, route_kanal, "Route Kanal (d1_canals_01 .. d1_canals_05)" )
+GH_CHAPTER_COMMAND( 4, water_hazard, "Water Hazard (d1_canals_06 .. d1_canals_13)" )
+GH_CHAPTER_COMMAND( 5, black_mesa_east, "Black Mesa East (d1_eli_01 .. d1_eli_02)" )
+GH_CHAPTER_COMMAND( 6, ravenholm, "We Don't Go To Ravenholm... (d1_town_01 .. d1_town_05)" )
+GH_CHAPTER_COMMAND( 7, highway_17, "Highway 17 (d2_coast_01 .. d2_coast_07)" )
+GH_CHAPTER_COMMAND( 8, sandtraps, "Sandtraps (d2_coast_09 .. d2_prison_01)" )
+GH_CHAPTER_COMMAND( 9, nova_prospekt, "Nova Prospekt (d2_prison_02 .. d2_prison_05)" )
+GH_CHAPTER_COMMAND( 10, entanglement, "Entanglement (d2_prison_06 .. d3_c17_01)" )
+GH_CHAPTER_COMMAND( 11, anticitizen_one, "Anticitizen One (d3_c17_02 .. d3_c17_08)" )
+GH_CHAPTER_COMMAND( 12, follow_freeman, "Follow Freeman! (d3_c17_09 .. d3_c17_13)" )
+GH_CHAPTER_COMMAND( 13, our_benefactors, "Our Benefactors (d3_citadel_01 .. d3_citadel_05)" )
+GH_CHAPTER_COMMAND( 14, dark_energy, "Dark Energy (d3_breen_01)" )
+#undef GH_CHAPTER_COMMAND

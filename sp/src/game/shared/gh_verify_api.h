@@ -16,8 +16,9 @@
 // 004: IGhVerify::SealGhrdMac (the native demo recorder moved into client.dll).
 // 005: IGhVerifyHost::LiveSplitSplitCount / GetLiveSplitSplit / GetPlayerMotion (the run package's LiveSplit
 // splits and the player's motion at transitions, 2026-11-28).
+// 006: IGhVerifyHost::ChapterRun (chapter runs: which level the open run is, 2026-11-28).
 
-#define GH_VERIFY_INTERFACE "GhVerify005"
+#define GH_VERIFY_INTERFACE "GhVerify006"
 #define GH_VERIFY_DLL_NAME "ghosting_verify.dll"
 #define GH_VERIFY_FACTORY_NAME "GhVerify_Create"
 // The module exports:
@@ -167,6 +168,9 @@ public:
 	// The local player's absolute origin and velocity (3 floats each) now; 0 and zeros without a player,
 	// and always in client.dll.
 	virtual int GetPlayerMotion(float* origin, float* velocity) = 0;
+	// The chapter (individual level) run in progress: its level 1-14 (gh_chapters.h), 0 = the run is not one,
+	// and always in client.dll. Read at the run's start (IGhVerify::OnRunStart).
+	virtual int ChapterRun() = 0;
 };
 
 // Implemented by the module. Every hook has a no-op default; the comment says

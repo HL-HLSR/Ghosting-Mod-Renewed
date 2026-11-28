@@ -7580,6 +7580,7 @@ void CBasePlayer::HideViewModels( void )
 
 void GhFinishRun(CBasePlayer* pLocalPlayer); // below; also gh_run_triggers.h
 bool GhRunTriggers_Hl2FinishWatched();         // gameinterface.cpp
+int GhChapterRun_Level();                      // gameinterface.cpp (gh_chapter_run.h): the chapter run in progress, 0 = none
 
 class CStripWeapons : public CPointEntity
 {
@@ -7679,8 +7680,10 @@ void GhFinishRun(CBasePlayer* pLocalPlayer)
 		if (!GhLsMirror_GetSeconds(flLiveSplitSeconds))
 			flLiveSplitSeconds = -1.0f;
 
-		GhostOnlineEngine::getEngine()->sendCheckpoint(
-			2, (float)(GhRunTimeMs(nFinalTicks, gpGlobals->interval_per_tick) / 1000.0), flLiveSplitSeconds);
+		// A chapter run's finish (gh_chapter_run.h) is no race finish: the host hears nothing of it.
+		if (!GhChapterRun_Level())
+			GhostOnlineEngine::getEngine()->sendCheckpoint(
+				2, (float)(GhRunTimeMs(nFinalTicks, gpGlobals->interval_per_tick) / 1000.0), flLiveSplitSeconds);
 	}
 	else if (GhostRecord::myFile && GhostRecord::shouldRecord)
 	{
