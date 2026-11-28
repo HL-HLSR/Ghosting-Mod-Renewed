@@ -390,10 +390,15 @@ void RemoveGhostBindHook()
 // command to server.dll, which holds the run and says everything.
 //-----------------------------------------------------------------------------
 #include "gh_chapters.h"
+#include "gh_posix_module.h"
 
 static void GhChapterCommand( const CCommand &args )
 {
+#ifdef WIN32
 	CreateInterfaceFn factory = Sys_GetFactory( "server.dll" );
+#else
+	CreateInterfaceFn factory = GhPosixGetLoadedFactory( "server.so" );
+#endif
 	IGhChapterRun *run = factory ? (IGhChapterRun *)factory( GH_CHAPTER_RUN_INTERFACE, NULL ) : NULL;
 	if ( run )
 		run->Command( args.Arg( 0 ), args.ArgC() > 1 ? args.Arg( 1 ) : NULL );

@@ -33,6 +33,7 @@
 #include <unistd.h>
 #include <dlfcn.h>
 #include <link.h>
+#include "gh_posix_module.h"
 #endif
 #pragma warning(pop)
 
@@ -854,7 +855,11 @@ void GhostRecord::writeBlock(GhostTailBlockType type, const unsigned char* data,
 static bool GhReadEngineBinds(CUtlVector<GhostBindEntry>& binds) {
 	binds.RemoveAll();
 
+#ifdef WIN32
 	CreateInterfaceFn engineFactory = Sys_GetFactory("engine");
+#else
+	CreateInterfaceFn engineFactory = GhPosixGetLoadedFactory("engine.so");	// Sys_GetFactory finds no loaded module there
+#endif
 	if (!engineFactory) {
 #if defined (_DEBUG)
 		Msg("  Could not get engine factory (dedicated server?), skipping bind enumeration.\n");
@@ -873,7 +878,11 @@ static bool GhReadEngineBinds(CUtlVector<GhostBindEntry>& binds) {
 	IInputSystem *input = (IInputSystem *)engineFactory(INPUTSYSTEM_INTERFACE_VERSION, NULL);
 	if (!input) {
 		// Try inputsystem.dll directly
+#ifdef WIN32
 		CreateInterfaceFn inputFactory = Sys_GetFactory("inputsystem");
+#else
+		CreateInterfaceFn inputFactory = GhPosixGetLoadedFactory("inputsystem.so");
+#endif
 		if (inputFactory)
 			input = (IInputSystem *)inputFactory(INPUTSYSTEM_INTERFACE_VERSION, NULL);
 	}
@@ -1737,14 +1746,22 @@ static void GhReleaseRestartGuard()
 // module reads only those.
 bool GhChapterRun_ChangeLevel(const CCommand& command);	// gameinterface.cpp
 static CUtlVector<HookedCommandInfo> s_ChapterHooks;
+#ifdef WIN32
 static void __fastcall ChapterDispatchHook(void* thisPtr, void* edx, const CCommand& command)
+#else
+static void ChapterDispatchHook(void* thisPtr, const CCommand& command)
+#endif
 {
 	for (int i = 0; i < s_ChapterHooks.Count(); i++) {
 		if (s_ChapterHooks[i].pCmd != (ConCommand*)thisPtr)
 			continue;
 		if (!s_ChapterHooks[i].bRemoved && GhChapterRun_ChangeLevel(command))
 			return;	// held back: it is issued again once the run file is closed
+#ifdef WIN32
 		s_ChapterHooks[i].pOriginal(thisPtr, edx, command);
+#else
+		s_ChapterHooks[i].pOriginal(thisPtr, command);
+#endif
 		return;
 	}
 }

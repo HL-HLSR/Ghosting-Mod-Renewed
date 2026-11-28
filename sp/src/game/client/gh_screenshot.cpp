@@ -35,11 +35,15 @@
 
 // Same pragma dance as gh_image.cpp: windows.h and the Source headers
 // disagree about a handful of macros.
+#ifdef WIN32
 #pragma warning(push)
 #pragma warning(disable: 4005)
 #include <windows.h>
 #include <mmsystem.h>	// PlaySoundA; winmm.lib is linked by client_base.vpc
 #pragma warning(pop)
+#else
+#include <time.h>
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -55,6 +59,7 @@ static bool GhScreenshot_Exists(void*, const char* relPath)
 
 static void GhScreenshot_PlayClick()
 {
+#ifdef WIN32	// shortcut: no click outside Windows (PlaySound), add an SDL/engine sound when one is wanted
 	static ConVarRef s_volume("volume");
 	if (CommandLine()->FindParm("-nosound") || (s_volume.IsValid() && s_volume.GetFloat() <= 0.0f))
 		return;
@@ -63,6 +68,7 @@ static void GhScreenshot_PlayClick()
 	static bool s_built = GhScreenshot_BuildClick(s_wav, (int)sizeof(s_wav));
 	if (s_built)
 		PlaySoundA((LPCSTR)s_wav, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+#endif
 }
 
 // The playback picture in flight: startmovie, and once its first frame is on disk, endmovie; that frame is
@@ -190,8 +196,17 @@ CON_COMMAND(gh_screenshot,"Save a screenshot to the mod's screenshots folder, na
 	char map[GH_SCREENSHOT_MAP_MAX + 1];
 	GhScreenshot_MapPart(engine->GetLevelName(), engine->IsInGame() && !engine->IsLevelMainMenuBackground(),
 		map, (int)sizeof(map));
+#ifdef WIN32
 	SYSTEMTIME st;
 	GetLocalTime(&st);
+#else
+	struct { int wYear, wMonth, wDay, wHour, wMinute, wSecond; } st;
+	const time_t now = time(NULL);
+	struct tm local;
+	localtime_r(&now, &local);
+	st.wYear = local.tm_year + 1900; st.wMonth = local.tm_mon + 1; st.wDay = local.tm_mday;
+	st.wHour = local.tm_hour; st.wMinute = local.tm_min; st.wSecond = local.tm_sec;
+#endif
 	char base[GH_SCREENSHOT_NAME_MAX], name[GH_SCREENSHOT_NAME_MAX], rel[GH_SCREENSHOT_PATH_MAX];
 	int index = 0;
 	if (!GhScreenshot_BaseName(map, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, base, (int)sizeof(base))
@@ -267,7 +282,9 @@ public:
 	// The click plays from client.dll memory: stop it before the DLL goes.
 	virtual void Shutdown()
 	{
+#ifdef WIN32
 		PlaySoundA(NULL, NULL, 0);
+#endif
 	}
 
 	virtual void LevelInitPostEntity()

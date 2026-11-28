@@ -37,6 +37,7 @@
 #include "gh_time_format.h"
 #include "gh_livesplit_detect.h"
 #include "cdll_int.h"
+#include "gh_posix_module.h"
 
 void GhFinishRun(CBasePlayer* pLocalPlayer); // player.cpp
 
@@ -71,7 +72,11 @@ static void Screen(const char* text) {
 }
 
 static bool PlayingDemo() {
+#ifdef WIN32
 	CreateInterfaceFn factory = Sys_GetFactory("engine");
+#else
+	CreateInterfaceFn factory = GhPosixGetLoadedFactory("engine.so");
+#endif
 	IVEngineClient* client = factory ? (IVEngineClient*)factory(VENGINE_CLIENT_INTERFACE_VERSION, NULL) : NULL;
 	return client && client->IsPlayingDemo();
 }

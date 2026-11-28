@@ -52,6 +52,8 @@ if [ "${BUILD_EPISODIC:-0}" = "1" ]; then
     mkdir -p "$OUT_DIR/episodic/bin" "$OUT_DIR/.hl2_backup"
     cp -f "$OUT_DIR/bin/client.so" "$OUT_DIR/.hl2_backup/client.so"
     cp -f "$OUT_DIR/bin/server.so" "$OUT_DIR/.hl2_backup/server.so"
+    # The .dbg files too: the episodic build overwrites them, and a HL2 .so then has another build's symbols.
+    cp -f "$OUT_DIR/bin/client.so.dbg" "$OUT_DIR/bin/server.so.dbg" "$OUT_DIR/.hl2_backup/"
     rm -f "$OUT_DIR/bin/client.so" "$OUT_DIR/bin/client_srv.so" \
           "$OUT_DIR/bin/server.so" "$OUT_DIR/bin/server_srv.so"
     (
@@ -62,17 +64,21 @@ if [ "${BUILD_EPISODIC:-0}" = "1" ]; then
         CC="$COMMON_CC" CXX=g++ \
         GCC_ExtraCompilerFlags="$COMMON_EXTRA_CFLAGS" \
         GCC_ExtraLinkerFlags="$OUT_DIR/math_finite_compat.o"
-    cp -f "$OUT_DIR/bin/client.so" "$OUT_DIR/episodic/bin/client.so"
+    cp -f "$OUT_DIR/bin/client.so" "$OUT_DIR/bin/client.so.dbg" "$OUT_DIR/episodic/bin/"
     make -C "$SP_SRC/game/server" -j"$JOBS" -f server_linux32_episodic.mak \
         CC="$COMMON_CC" CXX=g++ \
         GCC_ExtraCompilerFlags="$COMMON_EXTRA_CFLAGS" \
         GCC_ExtraLinkerFlags="$OUT_DIR/math_finite_compat.o"
-    cp -f "$OUT_DIR/bin/server.so" "$OUT_DIR/episodic/bin/server.so"
+    cp -f "$OUT_DIR/bin/server.so" "$OUT_DIR/bin/server.so.dbg" "$OUT_DIR/episodic/bin/"
     # Restore stripped HL2 outputs into $OUT_DIR/bin so default outputs stay HL2.
     cp -f "$OUT_DIR/.hl2_backup/client.so" "$OUT_DIR/bin/client.so"
     cp -f "$OUT_DIR/.hl2_backup/client.so" "$OUT_DIR/bin/client_srv.so"
     cp -f "$OUT_DIR/.hl2_backup/server.so" "$OUT_DIR/bin/server.so"
     cp -f "$OUT_DIR/.hl2_backup/server.so" "$OUT_DIR/bin/server_srv.so"
+    for m in client server; do
+        cp -f "$OUT_DIR/.hl2_backup/$m.so.dbg" "$OUT_DIR/bin/$m.so.dbg"
+        cp -f "$OUT_DIR/.hl2_backup/$m.so.dbg" "$OUT_DIR/bin/${m}_srv.so.dbg"
+    done
     rm -rf "$OUT_DIR/.hl2_backup"
 fi
 
