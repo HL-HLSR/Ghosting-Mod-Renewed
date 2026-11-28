@@ -166,6 +166,7 @@ static CInterlockedInt s_nPipeDenied;	// the last open: the pipe refused the gam
 
 static bool GhLsBlock_ReadRun(unsigned& runId, bool& running, double& seconds);	// by the block, below
 static bool GhLsBlock_ReadPos(unsigned& runId, int& ticks, char* map, int mapSize);	// by the block, below
+extern "C" __declspec(dllexport) __declspec(align(8)) volatile GhLiveSplitBlock GhostingLiveSplit;	// the block, below
 
 // The run package's LiveSplit splits (owner 2026-11-28: "лайвсплит время глав засунуть в .enc"): every split
 // index change the worker saw since the run started (GhLsBlock_RunStart clears them), under s_Mutex. The worker
@@ -215,15 +216,17 @@ static bool GhLsQueryOn(GhLsPipe& pipe, char* out, int outSize, int timeoutMs) {
 
 // A split index change (the worker, on the open, in-step connection): LiveSplit's name and time of the split just
 // done, our run clock and map from the LiveSplit block, into s_aSplits. False when LiveSplit stopped answering
-// (the caller resyncs); what was read is kept either way.
-static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex) {
+// (the caller resyncs); what was read is kept either way. nRunBefore: the block's run number read before the
+// index was asked - an index of the run before GhLsBlock_RunStart is dropped, never stamped with the new run.
+// The worker and the finish (GhLsMirror_QueryFinal) both append; the same index twice in a row is one split.
+static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex, unsigned nRunBefore, int timeoutMs) {
 	GhVerifyLsSplit e;
 	memset(&e, 0, sizeof(e));
 	e.index = nIndex;
 	e.lsSeconds = -1.0f;
-	bool bOk = GhLsPipe_Query(pipe, "getprevioussplitname\r\n", e.name, sizeof(e.name), 500) != GH_LSQ_DEAD;
+	bool bOk = GhLsPipe_Query(pipe, "getprevioussplitname\r\n", e.name, sizeof(e.name), timeoutMs) != GH_LSQ_DEAD;
 	if (bOk) {
-		bOk = GhLsPipe_Query(pipe, "getlastsplittime\r\n", e.lsTime, sizeof(e.lsTime), 500) != GH_LSQ_DEAD;
+		bOk = GhLsPipe_Query(pipe, "getlastsplittime\r\n", e.lsTime, sizeof(e.lsTime), timeoutMs) != GH_LSQ_DEAD;
 		if (bOk && GhLsIsMisalignedClock(e.lsTime))
 			bOk = false;		// owed to an earlier command: resync, keep no time
 		if (!bOk)
@@ -234,8 +237,10 @@ static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex) {
 	}
 	if (!GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map)))
 		GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map));	// the main thread was writing: once more
-	AUTO_LOCK(s_Mutex);
-	if (s_nSplits < (int)ARRAYSIZE(s_aSplits))
+	AUTO_LOCK(s_Mutex);	// GhLsBlock_RunStart bumps runId before it clears under this lock
+	const bool bStale = GhostingLiveSplit.runId != nRunBefore;
+	const bool bTwice = s_nSplits > 0 && s_aSplits[s_nSplits - 1].index == e.index && s_aSplits[s_nSplits - 1].runId == e.runId;
+	if (!bStale && !bTwice && s_nSplits < (int)ARRAYSIZE(s_aSplits))
 		s_aSplits[s_nSplits++] = e;
 	return bOk;
 }
@@ -355,6 +360,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				char goldReply[64];
 				char idxReply[64];
 				int rcGold = GH_LSQ_DEAD, rcIdx = GH_LSQ_DEAD;
+				const unsigned nRunBefore = GhostingLiveSplit.runId;	// before the index is asked (GhLsRecordSplit)
 				if (!bResync) {
 					rcGold = GhLsPipe_Query(pipe, "getdelta Best Segments\r\n", goldReply, sizeof(goldReply), 500);
 					if (rcGold != GH_LSQ_DEAD)
@@ -390,7 +396,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					s_flGoldBase = flGold;
 					s_bHaveGoldBase = bHaveGold;
 					}
-					if (bSplitChanged && !GhLsRecordSplit(pipe, nIndex))
+					if (bSplitChanged && !GhLsRecordSplit(pipe, nIndex, nRunBefore, 500))
 						bResync = true;
 				}
 
@@ -590,13 +596,32 @@ bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) 
 		// It answers empty (or with a dash) while a run is still going, so the
 		// fallback keeps the old behaviour for a run that ends without LiveSplit
 		// having stopped.
-		bool bGot = false;
-		const int rcFinal = GhLsPipe_Query(pipe, "getfinaltime\r\n", reply, sizeof(reply), 150);
-		if (rcFinal == GH_LSQ_OK && GhLsMirror_ParseSeconds(reply) >= 0.0f)
+		bool bGot = false, bFinal = false;
+		const unsigned nRunBefore = GhostingLiveSplit.runId;
+		// SourceSplit makes LiveSplit's last split a moment AFTER this frame (it reads the block's "finished"
+		// from outside): getfinaltime is asked again for at most 150 ms in all until LiveSplit has ended.
+		const double dGiveUp = Plat_FloatTime() + 0.15;
+		int rcFinal;
+		for (;;) {
+			rcFinal = GhLsPipe_Query(pipe, "getfinaltime\r\n", reply, sizeof(reply), 150);
+			bFinal = rcFinal == GH_LSQ_OK && GhLsMirror_ParseSeconds(reply) >= 0.0f;
+			if (bFinal || rcFinal == GH_LSQ_DEAD || Plat_FloatTime() >= dGiveUp)
+				break;
+			ThreadSleep(10);
+		}
+		if (bFinal)
 			bGot = true;
 		// Not after a timeout: getfinaltime's late reply would be read as this one's.
 		else if (rcFinal != GH_LSQ_DEAD)
 			bGot = GhLsQueryOn(pipe, reply, sizeof(reply), 150);
+
+		// The final split itself, when the worker's poll has not seen it yet (it would be missing from the run
+		// package: the module takes the list right after this).
+		if (bFinal) {
+			char idxReply[64];
+			if (GhLsPipe_Query(pipe, "getsplitindex\r\n", idxReply, sizeof(idxReply), 150) == GH_LSQ_OK && GhLsIsIndexReply(idxReply))
+				GhLsRecordSplit(pipe, atoi(idxReply), nRunBefore, 150);
+		}
 
 		if (bGot) {
 			float flSeconds = GhLsMirror_ParseSeconds(reply);
@@ -856,7 +881,6 @@ static void GhLsSetTime(int ticks, float interval) {
 }
 
 void GhLsBlock_RunStart(const char* map, float interval) {
-	GhLsMirror_ClearSplits();	// the run package's splits are this run's
 	s_nLsVisited = 0;
 	GhLsVisit(map);
 	GhLsWriteBegin();
@@ -866,6 +890,9 @@ void GhLsBlock_RunStart(const char* map, float interval) {
 	GhLsSetMap(map);
 	GhostingLiveSplit.state = GH_LS_RUNNING;
 	GhLsWriteEnd();
+	// The run package's splits are this run's. After the new run number: a split the worker read before it
+	// is either appended before this clear or dropped as stale (GhLsRecordSplit, same lock).
+	GhLsMirror_ClearSplits();
 }
 
 void GhLsBlock_Tick(int ticks, float interval, const char* map) {

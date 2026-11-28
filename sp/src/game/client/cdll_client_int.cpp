@@ -1370,6 +1370,8 @@ static void GhFrameRateFloor()
 	static double s_last = 0.0;
 	static ConVarRef s_hostFramerate( "host_framerate" );
 	double now = Plat_FloatTime();
+	if ( now < s_last )
+		s_last = now;	// the clock went backwards: never a spin longer than one floor
 	if ( s_last > 0.0 && now - s_last < kMinFrame && !engine->IsPlayingDemo() &&
 		!( s_hostFramerate.IsValid() && s_hostFramerate.GetFloat() != 0.0f ) )
 	{
