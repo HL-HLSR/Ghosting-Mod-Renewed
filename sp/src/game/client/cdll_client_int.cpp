@@ -1357,8 +1357,36 @@ void CHLClient::HudProcessInput( bool bActive )
 // Purpose: Called when shared data gets changed, allows dll to modify data
 // Input  : bActive - 
 //-----------------------------------------------------------------------------
+// The frame-rate floor (owner 2026-11-28): the engine never counts a frame as shorter than 1 ms, so above
+// 1000 fps game time ran faster than real time (2000 fps = 2x). Each host frame is held to at least 1/999 s
+// of real time here, once per frame (the engine calls HudUpdate once per frame, in game and in the menu).
+// Always on: it closes an exploit. fps_max is never written: fps_max 0 / 9999999 end at about 999 real fps,
+// and at fps_max 999 or below a frame is already longer, so nothing waits. Not while a demo plays (timedemo
+// and -ghrender set their own pace) or host_framerate is set. A QueryPerformanceCounter spin (Plat_FloatTime),
+// never Sleep(1): the Windows timer is far too coarse for a 1 ms wait.
+static void GhFrameRateFloor()
+{
+	static const double kMinFrame = 1.0 / 999.0;
+	static double s_last = 0.0;
+	static ConVarRef s_hostFramerate( "host_framerate" );
+	double now = Plat_FloatTime();
+	if ( s_last > 0.0 && now - s_last < kMinFrame && !engine->IsPlayingDemo() &&
+		!( s_hostFramerate.IsValid() && s_hostFramerate.GetFloat() != 0.0f ) )
+	{
+		for ( int spins = 0; now - s_last < kMinFrame; now = Plat_FloatTime() )
+		{
+			if ( ++spins % 64 == 0 )
+				ThreadSleep( 0 );	// Sleep(0): give the core away now and then, never a timer-tick sleep
+			else
+				ThreadPause();
+		}
+	}
+	s_last = now;
+}
+
 void CHLClient::HudUpdate( bool bActive )
 {
+	GhFrameRateFloor();
 	if ( s_GhWaitFirstFrame && engine->IsInGame() ) { s_GhWaitFirstFrame = false; GhLoadMilestone( "client first in-game frame" ); }
 	GhLoadFrameHitch();
 	{
