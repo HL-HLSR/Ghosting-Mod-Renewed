@@ -13,6 +13,7 @@
 #include "gh_synclog.h"
 #include "gh_input_validation.h"	// GhInput::SaneNumber
 #include "gh_livesplit_detect.h"	// GhLsd_Attached: the mirror is on by itself while LiveSplit is attached
+#include "gh_verify_api.h"			// GhVerifyLsSplit: the run package's LiveSplit splits
 #include "tier0/threadtools.h"
 
 #pragma warning(push)
@@ -164,6 +165,13 @@ static ThreadHandle_t s_LsMirrorThread = NULL;
 static CInterlockedInt s_nPipeDenied;	// the last open: the pipe refused the game (LiveSplit as administrator)
 
 static bool GhLsBlock_ReadRun(unsigned& runId, bool& running, double& seconds);	// by the block, below
+static bool GhLsBlock_ReadPos(unsigned& runId, int& ticks, char* map, int mapSize);	// by the block, below
+
+// The run package's LiveSplit splits (owner 2026-11-28: "лайвсплит время глав засунуть в .enc"): every split
+// index change the worker saw since the run started (GhLsBlock_RunStart clears them), under s_Mutex. The worker
+// only reads; the verification module copies them at the run's end (IGhVerifyHost::GetLiveSplitSplit).
+static GhVerifyLsSplit s_aSplits[512];
+static int s_nSplits = 0;
 
 // LiveSplit opens this pipe by itself at start; nothing to set up.
 static const char kGhLsPipeName[] = "\\\\.\\pipe\\LiveSplit";
@@ -205,6 +213,32 @@ static bool GhLsQueryOn(GhLsPipe& pipe, char* out, int outSize, int timeoutMs) {
 	return GhLsQueryCmdOn(pipe, "getcurrenttime\r\n", out, outSize, timeoutMs);
 }
 
+// A split index change (the worker, on the open, in-step connection): LiveSplit's name and time of the split just
+// done, our run clock and map from the LiveSplit block, into s_aSplits. False when LiveSplit stopped answering
+// (the caller resyncs); what was read is kept either way.
+static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex) {
+	GhVerifyLsSplit e;
+	memset(&e, 0, sizeof(e));
+	e.index = nIndex;
+	e.lsSeconds = -1.0f;
+	bool bOk = GhLsPipe_Query(pipe, "getprevioussplitname\r\n", e.name, sizeof(e.name), 500) != GH_LSQ_DEAD;
+	if (bOk) {
+		bOk = GhLsPipe_Query(pipe, "getlastsplittime\r\n", e.lsTime, sizeof(e.lsTime), 500) != GH_LSQ_DEAD;
+		if (bOk && GhLsIsMisalignedClock(e.lsTime))
+			bOk = false;		// owed to an earlier command: resync, keep no time
+		if (!bOk)
+			e.lsTime[0] = 0;
+		e.lsSeconds = GhLsMirror_ParseSeconds(e.lsTime);
+	} else {
+		e.name[0] = 0;
+	}
+	if (!GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map)))
+		GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map));	// the main thread was writing: once more
+	AUTO_LOCK(s_Mutex);
+	if (s_nSplits < (int)ARRAYSIZE(s_aSplits))
+		s_aSplits[s_nSplits++] = e;
+	return bOk;
+}
 //-----------------------------------------------------------------------------
 // Poller thread
 //-----------------------------------------------------------------------------
@@ -341,7 +375,11 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					const bool bHaveGold = (goldReply[0] && Q_strcmp(goldReply, "-") != 0);
 					const float flGold = bHaveGold ? GhLsMirror_ParseSignedSeconds(goldReply) : 0.0f;
 
+					bool bSplitChanged = false;
+					{
 					AUTO_LOCK(s_Mutex);
+					// A change from a known index (not the first sample after a connect) is a split, an undo or a reset.
+					bSplitChanged = s_nLastSplitIndex != -9999 && nIndex != s_nLastSplitIndex;
 					if (nIndex != s_nLastSplitIndex) {
 						// A split just happened. Going backwards is an undo or a
 						// reset, and neither of those is a gold.
@@ -351,6 +389,9 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					}
 					s_flGoldBase = flGold;
 					s_bHaveGoldBase = bHaveGold;
+					}
+					if (bSplitChanged && !GhLsRecordSplit(pipe, nIndex))
+						bResync = true;
 				}
 
 				// Once a run: attached and answering, our run past 5 s, yet LiveSplit's timer stands (the HUD
@@ -463,6 +504,23 @@ bool GhLsMirror_PipeDenied() {
 	return s_nPipeDenied != 0;
 }
 
+int GhLsMirror_SplitCount() {
+	AUTO_LOCK(s_Mutex);
+	return s_nSplits;
+}
+
+bool GhLsMirror_GetSplit(int index, GhVerifyLsSplit* out) {
+	AUTO_LOCK(s_Mutex);
+	if (!out || index < 0 || index >= s_nSplits)
+		return false;
+	*out = s_aSplits[index];
+	return true;
+}
+
+static void GhLsMirror_ClearSplits() {
+	AUTO_LOCK(s_Mutex);
+	s_nSplits = 0;
+}
 bool GhLsMirror_GetDelta(char* pszOut, int nOutSize) {
 	if (!pszOut || nOutSize <= 0)
 		return false;
@@ -722,6 +780,9 @@ static CGhLsMirrorSystem s_GhLsMirrorSystem;
 bool GhLsMirror_IsEnabled() { return false; }
 bool GhLsMirror_PipeDenied() { return false; }
 bool GhLsMirror_GetDelta(char*, int) { return false; }
+int GhLsMirror_SplitCount() { return 0; }
+bool GhLsMirror_GetSplit(int, GhVerifyLsSplit*) { return false; }
+static void GhLsMirror_ClearSplits() {}
 bool GhLsMirror_LastSplitWasGold() { return false; }
 bool GhLsMirror_GetSeconds(float& flOutSeconds) { return false; }
 bool GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
@@ -760,6 +821,19 @@ static bool GhLsBlock_ReadRun(unsigned& runId, bool& running, double& seconds) {
 	return GhostingLiveSplit.seq == seq;
 }
 
+// The block's run number, ticks and map, for the worker's split record: a seqlock read, false while the main thread writes.
+static bool GhLsBlock_ReadPos(unsigned& runId, int& ticks, char* map, int mapSize) {
+	const uint32_t seq = GhostingLiveSplit.seq;
+	if (seq & 1)
+		return false;
+	runId = GhostingLiveSplit.runId;
+	ticks = GhostingLiveSplit.ticks;
+	int i = 0;
+	for (; i < mapSize - 1 && i < 63 && GhostingLiveSplit.map[i]; ++i)
+		map[i] = GhostingLiveSplit.map[i];
+	map[i] = 0;
+	return GhostingLiveSplit.seq == seq;
+}
 static void GhLsSetMap(const char* map) {
 	int i = 0;
 	for (; map && map[i] && i < 63; ++i) GhostingLiveSplit.map[i] = map[i];
@@ -782,6 +856,7 @@ static void GhLsSetTime(int ticks, float interval) {
 }
 
 void GhLsBlock_RunStart(const char* map, float interval) {
+	GhLsMirror_ClearSplits();	// the run package's splits are this run's
 	s_nLsVisited = 0;
 	GhLsVisit(map);
 	GhLsWriteBegin();

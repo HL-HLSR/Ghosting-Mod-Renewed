@@ -13,6 +13,7 @@
 #include "GhostEngine.h"
 #include "timer.h"
 #include "gh_lsmirror.h"
+#include "player.h"
 #else
 #include "iclientmode.h"
 #include "hud.h"
@@ -142,6 +143,15 @@ public:
 	}
 	virtual int DemoRunActive() { return 0; }
 	virtual int GetHudState(GhVerifyHudState* out) { if (out) memset(out, 0, sizeof(*out)); return 0; }
+	virtual int LiveSplitSplitCount() { return GhLsMirror_SplitCount(); }
+	virtual int GetLiveSplitSplit(int index, GhVerifyLsSplit* out) { return out && GhLsMirror_GetSplit(index, out) ? 1 : 0; }
+	virtual int GetPlayerMotion(float* origin, float* velocity) {
+		if (!origin || !velocity) return 0;
+		CBasePlayer* player = UTIL_GetLocalPlayer();
+		const Vector o = player ? player->GetAbsOrigin() : vec3_origin, v = player ? player->GetAbsVelocity() : vec3_origin;
+		for (int i = 0; i < 3; ++i) { origin[i] = o[i]; velocity[i] = v[i]; }
+		return player ? 1 : 0;
+	}
 #else
 	virtual int IsRecording() { return 0; }
 	virtual int IsDemoRecording() { return 0; }
@@ -189,6 +199,12 @@ public:
 		out->resets = g_nGhHudResetCount;
 		out->realtime = gpGlobals ? gpGlobals->realtime : 0.0f;
 		return 1;
+	}
+	virtual int LiveSplitSplitCount() { return 0; }
+	virtual int GetLiveSplitSplit(int, GhVerifyLsSplit* out) { if (out) memset(out, 0, sizeof(*out)); return 0; }
+	virtual int GetPlayerMotion(float* origin, float* velocity) {
+		for (int i = 0; i < 3; ++i) { if (origin) origin[i] = 0.0f; if (velocity) velocity[i] = 0.0f; }
+		return 0;
 	}
 #endif
 };

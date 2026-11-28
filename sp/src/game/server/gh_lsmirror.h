@@ -65,6 +65,12 @@ bool GhLsMirror_GetDelta(char* pszOut, int nOutSize);
 // derivation where the query is made.
 bool GhLsMirror_LastSplitWasGold();
 
+// The run package's LiveSplit splits (gh_verify_api.h GhVerifyLsSplit): every split index change the mirror
+// worker saw since the run started, at most 512, oldest first. Main thread; never waits on LiveSplit.
+struct GhVerifyLsSplit;
+int GhLsMirror_SplitCount();
+bool GhLsMirror_GetSplit(int index, GhVerifyLsSplit* out);
+
 // The LiveSplit block (shared/gh_livesplit_block.h): exported as GhostingLiveSplit for the HLSR auto
 // splitter. Main thread only; every write goes through the block's seqlock.
 void GhLsBlock_RunStart(const char* map, float interval);		// runId+1, running, split 0, time 0

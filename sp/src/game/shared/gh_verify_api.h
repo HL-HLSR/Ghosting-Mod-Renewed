@@ -14,8 +14,10 @@
 // game DLL from different sides of that change refuse each other instead of calling
 // past the end of a vtable.
 // 004: IGhVerify::SealGhrdMac (the native demo recorder moved into client.dll).
+// 005: IGhVerifyHost::LiveSplitSplitCount / GetLiveSplitSplit / GetPlayerMotion (the run package's LiveSplit
+// splits and the player's motion at transitions, 2026-11-28).
 
-#define GH_VERIFY_INTERFACE "GhVerify004"
+#define GH_VERIFY_INTERFACE "GhVerify005"
 #define GH_VERIFY_DLL_NAME "ghosting_verify.dll"
 #define GH_VERIFY_FACTORY_NAME "GhVerify_Create"
 // The module exports:
@@ -66,6 +68,18 @@ struct GhVerifyDemoSession {
 	unsigned char runId[16];
 	unsigned records;
 	unsigned char lastMac[16];
+};
+
+// One LiveSplit split the server's mirror worker saw (gh_lsmirror.h; IGhVerifyHost::GetLiveSplitSplit).
+// LiveSplit is the player's program: what it answers is information, never proof.
+struct GhVerifyLsSplit {
+	int index;				// LiveSplit's split index after the change (getsplitindex; -1 = reset)
+	char name[64];			// the split just done (getprevioussplitname), "" when none
+	char lsTime[32];		// LiveSplit's time of that split (getlastsplittime), verbatim
+	float lsSeconds;		// lsTime parsed; -1 when it is not a time
+	int runTicks;			// the run clock then (the LiveSplit block's ticks, BlaTimer)
+	char map[32];			// the map then (the LiveSplit block)
+	unsigned runId;			// the LiveSplit block's run number then
 };
 
 // The client HUD as client.dll sees it (IGhVerifyHost::GetHudState).
@@ -145,6 +159,13 @@ public:
 	virtual int DemoRunActive() = 0;
 	// The client HUD now; 0 (and *out zeroed) in server.dll.
 	virtual int GetHudState(GhVerifyHudState* out) = 0;
+	// LiveSplit splits the mirror worker saw since the run started (at most 512; 0 in client.dll) and one of
+	// them (0 past the end). Main thread; never waits on LiveSplit.
+	virtual int LiveSplitSplitCount() = 0;
+	virtual int GetLiveSplitSplit(int index, GhVerifyLsSplit* out) = 0;
+	// The local player's absolute origin and velocity (3 floats each) now; 0 and zeros without a player,
+	// and always in client.dll.
+	virtual int GetPlayerMotion(float* origin, float* velocity) = 0;
 };
 
 // Implemented by the module. Every hook has a no-op default; the comment says
