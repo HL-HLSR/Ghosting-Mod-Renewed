@@ -9,6 +9,9 @@
 //     directly (GhDemoDispatch), not through the command buffer, so a native
 //     demo never records them: a viewer of the run's demo must not take a
 //     screenshot named after the runner's map and clock.
+//   - While a demo plays the engine's "jpeg" writes no file (lab 2026-11-28: from the console,
+//     from client code, with every mod option and patch off), but its movie writer works, so
+//     gh_screenshot then takes one startmovie frame as screenshots/<name>.tga instead.
 //   - The click is a WAV made in memory (gh_screenshot_name.h) and played by
 //     Win32 PlaySound: no sound file ships. Silent under -nosound and at
 //     volume 0.
@@ -59,7 +62,53 @@ static void GhScreenshot_PlayClick()
 		PlaySoundA((LPCSTR)s_wav, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
-CON_COMMAND(gh_screenshot, "Save a .jpg screenshot to the mod's screenshots folder, named after the map and the local date and time.")
+// The playback picture in flight: startmovie runs for a frame or two, then endmovie; its first frame is
+// renamed to the screenshot's name and any later frame removed (CGhScreenshotSystem::Update).
+static char s_szMovieName[GH_SCREENSHOT_NAME_MAX];
+static int s_nMovieFrames = -1;	// -1: none in flight
+
+static bool GhScreenshot_StartPlaybackShot(const char* name)
+{
+	if (s_nMovieFrames >= 0 || CommandLine()->FindParm("-ghrender"))
+	{
+		Warning("gh_screenshot: %s\n", s_nMovieFrames >= 0 ? "the previous picture is still being written"
+			: "-ghrender already writes every frame");
+		return false;
+	}
+	char cmd[GH_SCREENSHOT_PATH_MAX + 32];
+	Q_snprintf(cmd, sizeof(cmd), "startmovie %s/%s_ tga", GH_SCREENSHOT_DIR, name);
+	if (!GhDemoDispatch(cmd))
+	{
+		Warning("gh_screenshot: the engine's startmovie command is not available\n");
+		return false;
+	}
+	Q_strncpy(s_szMovieName, name, sizeof(s_szMovieName));
+	s_nMovieFrames = 0;
+	return true;
+}
+
+static void GhScreenshot_PlaybackShotFrame()
+{
+	if (s_nMovieFrames < 0)
+		return;
+	++s_nMovieFrames;
+	if (s_nMovieFrames == 1)
+		GhDemoDispatch("endmovie");	// the movie wrote this frame; at most one more follows
+	if (s_nMovieFrames < 3)
+		return;
+	char first[GH_SCREENSHOT_PATH_MAX], kept[GH_SCREENSHOT_PATH_MAX], extra[GH_SCREENSHOT_PATH_MAX];
+	if (GhScreenshot_TgaPath(s_szMovieName, 0, first, (int)sizeof(first)) && GhScreenshot_TgaPath(s_szMovieName, -1, kept, (int)sizeof(kept)))
+	{
+		if (!g_pFullFileSystem->FileExists(first, GH_SCREENSHOT_PATH_ID) || !g_pFullFileSystem->RenameFile(first, kept, GH_SCREENSHOT_PATH_ID))
+			Warning("gh_screenshot: the demo picture %s was not written\n", first);
+		for (int k = 1; k < 8 && GhScreenshot_TgaPath(s_szMovieName, k, extra, (int)sizeof(extra)); ++k)
+			if (g_pFullFileSystem->FileExists(extra, GH_SCREENSHOT_PATH_ID))
+				g_pFullFileSystem->RemoveFile(extra, GH_SCREENSHOT_PATH_ID);
+	}
+	s_nMovieFrames = -1;
+}
+
+CON_COMMAND(gh_screenshot,"Save a .jpg screenshot to the mod's screenshots folder, named after the map and the local date and time.")
 {
 	// The last name handed to the engine: "jpeg" writes it a frame or two later, so a second
 	// press in the same second must not find that name still free.
@@ -86,6 +135,18 @@ CON_COMMAND(gh_screenshot, "Save a .jpg screenshot to the mod's screenshots fold
 	s_lastIndex = index;
 
 	g_pFullFileSystem->CreateDirHierarchy(GH_SCREENSHOT_DIR, GH_SCREENSHOT_PATH_ID);
+	if (engine->IsPlayingDemo())
+	{
+		// The engine's jpeg/screenshot write nothing while a demo plays (lab 2026-11-28); its movie
+		// writer does: one frame of "startmovie ... tga", kept as screenshots/<name>.tga.
+		if (!GhScreenshot_StartPlaybackShot(name))
+			return;
+		GhScreenshot_PlayClick();
+		char tga[GH_SCREENSHOT_PATH_MAX];
+		GhScreenshot_TgaPath(name, -1, tga, (int)sizeof(tga));
+		Msg("Screenshot: %s (a demo plays: the engine writes no .jpg then)\n", tga);
+		return;
+	}
 	char cmd[GH_SCREENSHOT_NAME_MAX + 16];
 	Q_snprintf(cmd, sizeof(cmd), "jpeg \"%s\"", name);
 	if (!GhDemoDispatch(cmd))
@@ -128,6 +189,7 @@ public:
 
 	virtual void Update(float)
 	{
+		GhScreenshot_PlaybackShotFrame();
 		if (m_nFrames > GH_SCREENSHOT_BIND_FRAME)
 			return;
 		if (++m_nFrames > GH_SCREENSHOT_BIND_FRAME)

@@ -87,6 +87,20 @@ inline bool GhScreenshot_RelPath(const char* name, char* out, int outSize) {
 		&& GhScreenshot_Append(out, outSize, &used, name) && GhScreenshot_Append(out, outSize, &used, ".jpg");
 }
 
+// While a demo plays the engine's "jpeg" writes nothing, but "startmovie <dir>/<name>_ tga" does:
+// frame >= 0 gives that movie's frame screenshots/<name>_NNNN.tga, frame < 0 the kept screenshots/<name>.tga.
+inline bool GhScreenshot_TgaPath(const char* name, int frame, char* out, int outSize) {
+	if (!out || outSize <= 0) return false;
+	out[0] = 0;
+	int used = 0;
+	const bool ok = name && GhScreenshot_Append(out, outSize, &used, GH_SCREENSHOT_DIR "/")
+		&& GhScreenshot_Append(out, outSize, &used, name)
+		&& (frame < 0 || (GhScreenshot_Append(out, outSize, &used, "_") && GhScreenshot_AppendNum(out, outSize, &used, frame, 4)))
+		&& GhScreenshot_Append(out, outSize, &used, ".tga");
+	if (!ok) out[0] = 0;
+	return ok;
+}
+
 typedef bool (*GhScreenshotExistsFn)(void* ctx, const char* relPath);
 
 // The first free name from index firstIndex on: index 1 is base itself, index k >= 2 is base_k; free means
