@@ -16,7 +16,7 @@ Scheme
 	Colors
 	{
 	}
-	
+
 	///////////////////// BASE SETTINGS ////////////////////////
 	//
 	// default settings for all panels
@@ -24,11 +24,14 @@ Scheme
 	BaseSettings
 	{
 		"FgColor"			"255 220 0 100"
+		"FgColor_vrmode"	"255 220 0 200"
 		"BgColor"			"0 0 0 76"
 
 		"Panel.FgColor"			"255 220 0 100"
 		"Panel.BgColor"			"0 0 0 76"
-		
+		"HintMessageFg"			"255 220 0 255"
+		"HintMessageBg"			"0 0 0 76"
+
 		"BrightFg"		"255 220 0 255"
 
 		"DamagedBg"			"180 0 0 200"
@@ -41,7 +44,7 @@ Scheme
 		"SelectionEmptyBoxBg" 	"0 0 0 80"
 		"SelectionBoxBg" 		"0 0 0 80"
 		"SelectionSelectedBoxBg" "0 0 0 80"
-		
+
 		"ZoomReticleColor"	"255 220 0 255"
 
 		// HL1-style HUD colors
@@ -49,25 +52,27 @@ Scheme
 		"Normal"			"255 208 64 255"
 		"Caution"			"255 48 0 255"
 
-		// Top-left corner of the "Half-Life 2" on the main screen
-		"Main.Title1.X"				"76"
-		"Main.Title1.Y"				"145"
-		"Main.Title1.Y_hidef"		"130"
-		"Main.Title1.Color"	"255 255 255 255"
+		// Stock GameUI title hidden: CGhMainMenuPanel renders "GHOSTING MOD / RENEWED"
+		"Main.Title1.X"				"-2000"
+		"Main.Title1.Y"				"-2000"
+		"Main.Title1.Color"	"0 0 0 0"
 
-		// Top-left corner of secondary title e.g. "DEMO" on the main screen
-		"Main.Title2.X"				"76"
-		"Main.Title2.Y"				"190"
-		"Main.Title2.Y_hidef"		"174"
-		"Main.Title2.Color"	"255 255 255 200"
+		// Stock secondary title hidden
+		"Main.Title2.X"				"-2000"
+		"Main.Title2.Y"				"-2000"
+		"Main.Title2.Color"	"0 0 0 0"
 
 		// Top-left corner of the menu on the main screen
-		"Main.Menu.X"			"53"
-		"Main.Menu.X_hidef"		"76"
+		"Main.Menu.X"			"76"
 		"Main.Menu.Y"			"240"
 
 		// Blank space to leave beneath the menu on the main screen
 		"Main.BottomBorder"	"32"
+
+		// Deck colors
+		"SteamDeckLoadingBar"			"250 128 20 255"
+		"SteamDeckSpinner"				"201 100 0 255"
+		"SteamDeckLoadingText"			"181 179 175 255"
 	}
 
 	//////////////////////// BITMAP FONT FILES /////////////////////////////
@@ -79,7 +84,7 @@ Scheme
 		"Buttons"		"materials/vgui/fonts/buttons_32.vbf"
 	}
 
-	
+
 	//////////////////////// FONTS /////////////////////////////
 	//
 	// describes all the fonts
@@ -112,166 +117,349 @@ Scheme
 		// if a font fails to load then the subsequent fonts will replace
 		Default
 		{
-			"1"	[$X360]
+			"1"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN Semibold"
 				"tall"		"12"
+				"weight"	"600"
+				"antialias" "1"
+				"yres"	"1 599"
+			}
+			"2"
+			{
+				"name"		"GorDIN Semibold"
+				"tall"		"14"
+				"weight"	"600"
+				"antialias" "1"
+				"yres"	"600 767"
+			}
+			"3"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"19"
 				"weight"	"700"
 				"antialias" "1"
+				"yres"	"768 1023"
 			}
-			"1"	[$WIN32]
+			"4"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN Bold"
+				"tall"		"21"
+				"weight"	"700"
+				"antialias" "1"
+				"yres"	"1024 1199"
+			}
+			"5" // Proportional - Josh
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"10"
+				"weight"	"700"
+				"antialias" "1"
+				"additive"	"1"
+			}
+		}
+		"HudLabelBold"
+		{
+			"1"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"10"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"1 599"
+			}
+			"2"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"14"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"600 767"
+			}
+			"3"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"17"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"768 1023"
+			}
+			"4"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"21"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"1024 1199"
+			}
+			"5"
+			{
+				"name"		"GorDIN Bold"
 				"tall"		"9"
+				"weight"	"700"
+				"antialias"	"1"
+			}
+		}
+		"HudKeystrokesTiny"
+		{
+			"1"
+			{
+				"name"		"GorDIN Semibold"
+				"tall"		"8"
+				"weight"	"600"
+				"antialias"	"1"
+				"yres"		"1 599"
+			}
+			"2"
+			{
+				"name"		"GorDIN Semibold"
+				"tall"		"10"
+				"weight"	"600"
+				"antialias"	"1"
+				"yres"		"600 767"
+			}
+			"3"
+			{
+				"name"		"GorDIN Semibold"
+				"tall"		"12"
+				"weight"	"600"
+				"antialias"	"1"
+				"yres"		"768 1023"
+			}
+			"4"
+			{
+				"name"		"GorDIN Semibold"
+				"tall"		"15"
+				"weight"	"600"
+				"antialias"	"1"
+				"yres"		"1024 1199"
+			}
+			"5"
+			{
+				"name"		"GorDIN Semibold"
+				"tall"		"7"
+				"weight"	"600"
+				"antialias"	"1"
+			}
+		}
+		"GhostTimerFont"
+		{
+			"1"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"15"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"1 599"
+			}
+			"2"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"20"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"600 767"
+			}
+			"3"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"23"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"768 1023"
+			}
+			"4"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"32"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"1024 1199"
+			}
+			"5"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"14"
+				"weight"	"700"
+				"antialias"	"1"
+			}
+		}
+		"GhostHudFont"
+		{
+			"1"
+			{
+				"name"		"GorDIN Semibold"
+				"tall"		"12"
+				"weight"	"600"
+				"antialias"	"1"
+				"yres"		"1 599"
+			}
+			"2"
+			{
+				"name"		"GorDIN Semibold"
+				"tall"		"14"
+				"weight"	"600"
+				"antialias"	"1"
+				"yres"		"600 767"
+			}
+			"3"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"15"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"768 1023"
+			}
+			"4"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"18"
+				"weight"	"700"
+				"antialias"	"1"
+				"yres"		"1024 1199"
+			}
+			"5"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"7"
+				"weight"	"700"
+				"antialias"	"1"
+			}
+		}
+		"DefaultBold"
+		{
+			"1"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"12"
 				"weight"	"700"
 				"antialias" "1"
 				"yres"	"1 599"
 			}
 			"2"
 			{
-				"name"		"Verdana"
-				"tall"		"12"
+				"name"		"GorDIN Bold"
+				"tall"		"14"
 				"weight"	"700"
 				"antialias" "1"
 				"yres"	"600 767"
 			}
 			"3"
 			{
-				"name"		"Verdana"
-				"tall"		"14"
-				"weight"	"900"
+				"name"		"GorDIN Bold"
+				"tall"		"19"
+				"weight"	"700"
 				"antialias" "1"
 				"yres"	"768 1023"
 			}
 			"4"
 			{
-				"name"		"Verdana"
-				"tall"		"20"
-				"weight"	"900"
+				"name"		"GorDIN Bold"
+				"tall"		"21"
+				"weight"	"700"
 				"antialias" "1"
 				"yres"	"1024 1199"
 			}
 			"5"
 			{
-				"name"		"Verdana"
-				"tall"		"24"
-				"weight"	"900"
+				"name"		"GorDIN Bold"
+				"tall"		"10"
+				"weight"	"700"
 				"antialias" "1"
-				"yres"	"1200 10000"
-				"additive"	"1"
+			}
+		}
+		"DefaultLarge"
+		{
+			"1"
+			{
+				"name"		"GorDIN Bold"
+				"tall"		"13"
+				"weight"	"700"
+				"antialias" "1"
 			}
 		}
 		"DefaultSmall"
 		{
 			"1"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN"
 				"tall"		"12"
-				"weight"	"0"
-				"range"		"0x0000 0x017F"
+				"weight"	"400"
 				"yres"	"480 599"
+				"antialias" "1"
 			}
 			"2"
 			{
-				"name"		"Verdana"
-				"tall"		"13"
-				"weight"	"0"
-				"range"		"0x0000 0x017F"
+				"name"		"GorDIN"
+				"tall"		"14"
+				"weight"	"400"
 				"yres"	"600 767"
+				"antialias" "1"
 			}
 			"3"
 			{
-				"name"		"Verdana"
-				"tall"		"14"
-				"weight"	"0"
-				"range"		"0x0000 0x017F"
+				"name"		"GorDIN"
+				"tall"		"18"
+				"weight"	"400"
 				"yres"	"768 1023"
 				"antialias"	"1"
 			}
 			"4"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN"
 				"tall"		"20"
-				"weight"	"0"
-				"range"		"0x0000 0x017F"
+				"weight"	"400"
 				"yres"	"1024 1199"
 				"antialias"	"1"
 			}
-			"5"
+			"5" // Proportional - Josh
 			{
-				"name"		"Verdana"
-				"tall"		"24"
-				"weight"	"0"
-				"range"		"0x0000 0x017F"
-				"yres"	"1200 6000"
-				"antialias"	"1"
-			}
-			"6"
-			{
-				"name"		"Arial"
+				"name"		"GorDIN"
 				"tall"		"12"
-				"range" 		"0x0000 0x00FF"
-				"weight"		"0"
+				"weight"	"0"
+				"antialias"	"1"
 			}
 		}
 		"DefaultVerySmall"
 		{
 			"1"
 			{
-				"name"		"Verdana"
-				"tall"		"12"
-				"weight"	"0"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"name"		"GorDIN"
+				"tall"		"14"
+				"weight"	"400"
 				"yres"	"480 599"
+				"antialias" "1"
 			}
 			"2"
 			{
-				"name"		"Verdana"
-				"tall"		"13"
-				"weight"	"0"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"name"		"GorDIN"
+				"tall"		"15"
+				"weight"	"400"
 				"yres"	"600 767"
+				"antialias" "1"
 			}
 			"3"
 			{
-				"name"		"Verdana"
-				"tall"		"14"
-				"weight"	"0"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"name"		"GorDIN"
+				"tall"		"16"
+				"weight"	"400"
 				"yres"	"768 1023"
 				"antialias"	"1"
 			}
 			"4"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN"
 				"tall"		"20"
-				"weight"	"0"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"weight"	"400"
 				"yres"	"1024 1199"
 				"antialias"	"1"
 			}
-			"5"
+			"5"  // Proportional - Josh
 			{
-				"name"		"Verdana"
-				"tall"		"24"
-				"weight"	"0"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
-				"yres"	"1200 6000"
-				"antialias"	"1"
-			}
-			"6"
-			{
-				"name"		"Verdana"
+				"name"		"GorDIN"
 				"tall"		"12"
-				"range" 		"0x0000 0x00FF"
-				"weight"		"0"
-			}
-			"7"
-			{
-				"name"		"Arial"
-				"tall"		"11"
-				"range" 		"0x0000 0x00FF"
-				"weight"		"0"
+				"weight"	"0"
+				"antialias"	"1"
 			}
 		}
 		WeaponIcons
@@ -314,6 +502,42 @@ Scheme
 				"custom"	"1"
 			}
 		}
+		WeaponIconsSmall_ABitSmaller
+		{
+			"1"
+			{
+				"name"		"HalfLife2"
+				"tall"		"27"
+				"weight"	"0"
+				"antialias" "1"
+				"additive"	"1"
+				"custom"	"1"
+			}
+		}
+		WeaponIconsSmallSecondary
+		{
+			"1"
+			{
+				"name"		"HalfLife2"
+				"tall"		"25"
+				"weight"	"0"
+				"antialias" "1"
+				"additive"	"1"
+				"custom"	"1"
+			}
+		}
+		FlashlightDeck
+		{
+			"1"
+			{
+				"name"		"HalfLife2"
+				"tall"		"46"
+				"weight"	"0"
+				"antialias" "1"
+				"additive"	"1"
+				"custom"	"1"
+			}
+		}
 		Crosshairs
 		{
 			"1"
@@ -325,7 +549,36 @@ Scheme
 				"antialias" "0"
 				"additive"	"1"
 				"custom"	"1"
-				"yres"		"1 10000"
+				"yres"		"1 1599"
+			}
+			"2"
+			{
+				"name"		"HalfLife2"
+				"tall"		"80"
+				"weight"	"0"
+				"antialias" "1"
+				"additive"	"1"
+				"custom"	"1"
+				"yres"		"1600 3199"
+			}
+			"3"
+			{
+				"name"		"HalfLife2"
+				"tall"		"120"
+				"weight"	"0"
+				"antialias" "1"
+				"additive"	"1"
+				"custom"	"1"
+				"yres"		"3200 4799"
+			}
+			"4"
+			{
+				"name"		"HalfLife2"
+				"tall"		"17"
+				"weight"	"0"
+				"antialias" "1"
+				"additive"	"1"
+				"custom"	"1"
 			}
 		}
 		QuickInfo
@@ -355,8 +608,7 @@ Scheme
 			"1"
 			{
 				"name"		"HalfLife2"
-				"tall"		"32"	[$WIN32]
-				"tall"		"38"	[$X360]
+				"tall"		"32"
 				"weight"	"0"
 				"antialias" "1"
 				"additive"	"1"
@@ -380,8 +632,7 @@ Scheme
 			"1"
 			{
 				"name"		"HalfLife2"
-				"tall"		"32"	[$WIN32]
-				"tall"		"38"	[$X360]
+				"tall"		"32"
 				"weight"	"0"
 				"blur"		"4"
 				"scanlines" "2"
@@ -396,8 +647,7 @@ Scheme
 			{
 				"name"		"HalfLife2" [!$OSX]
 				"name"		"Helvetica Bold" [$OSX]
-				"tall"		"16"	[$WIN32]
-				"tall"		"22"	[$X360]
+				"tall"		"16"
 				"weight"	"1000"
 				"additive"	"1"
 				"antialias" "1"
@@ -408,7 +658,7 @@ Scheme
 		{
 			"1"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN Bold"
 				"tall"		"11"
 				"weight"	"700"
 				"antialias" "1"
@@ -417,19 +667,11 @@ Scheme
 		}
 		HudHintTextLarge
 		{
-			"1"	[$X360]
-			{
-				"bitmap"	"1"
-				"name"		"Buttons"
-				"scalex"	"1.0"
-				"scaley"	"1.0"
-			}
 			"1"	[$WIN32]
 			{
-				"name"		"Verdana" [!$OSX]
-				"name"		"Helvetica Bold" [$OSX]
-				"tall"		"14"
-				"weight"	"1000"
+				"name"		"GorDIN Bold"
+				"tall"		"15"
+				"weight"	"700"
 				"antialias" "1"
 				"additive"	"1"
 			}
@@ -438,18 +680,9 @@ Scheme
 		{
 			"1"	[$WIN32]
 			{
-				"name"		"Verdana" [!$OSX]
-				"name"		"Helvetica" [$OSX]
-				"tall"		"11"
+				"name"		"GorDIN"
+				"tall"		"13"
 				"weight"	"0"
-				"antialias" "1"
-				"additive"	"1"
-			}
-			"1"	[$X360]
-			{
-				"name"		"Verdana"
-				"tall"		"12"
-				"weight"	"700"
 				"antialias" "1"
 				"additive"	"1"
 			}
@@ -458,43 +691,47 @@ Scheme
 		{
 			"1"
 			{
-				"name"		"Verdana"
-				"tall"		"8"
-				"weight"	"700"
+				"name"		"GorDIN Semibold"
+				"tall"		"12"
+				"weight"	"600"
 				"antialias" "1"
 				"yres"	"1 599"
+				"additive"	"1"
 			}
 			"2"
 			{
-				"name"		"Verdana"
-				"tall"		"10"
-				"weight"	"700"
+				"name"		"GorDIN Semibold"
+				"tall"		"12"
+				"weight"	"600"
 				"antialias" "1"
 				"yres"	"600 767"
+				"additive"	"1"
 			}
 			"3"
 			{
-				"name"		"Verdana"
-				"tall"		"12"
-				"weight"	"900"
+				"name"		"GorDIN Semibold"
+				"tall"		"14"
+				"weight"	"600"
 				"antialias" "1"
 				"yres"	"768 1023"
+				"additive"	"1"
 			}
 			"4"
 			{
-				"name"		"Verdana"
-				"tall"		"16"
-				"weight"	"900"
+				"name"		"GorDIN Semibold"
+				"tall"		"17"
+				"weight"	"600"
 				"antialias" "1"
 				"yres"	"1024 1199"
+				"additive"	"1"
 			}
 			"5"
 			{
-				"name"		"Verdana"
-				"tall"		"17"
-				"weight"	"1000"
+				"name"		"GorDIN Bold"
+				"tall"		"7"
+				"weight"	"700"
 				"antialias" "1"
-				"yres"	"1200 10000"
+				"additive"	"1"
 			}
 		}
 		GameUIButtons
@@ -540,59 +777,52 @@ Scheme
 		{
 			"1"
 			{
-				"name"		"Tahoma" [!$OSX]
-				"name"		"Verdana" [$OSX]
-				"tall"		"26" [!$OSX]
-				"tall"		"24" [$OSX]
-				"weight"	"500"
+				"name"		"GorDIN Semibold"
+				"tall"		"12"
+				"weight"	"600" // todo(misyl): do we want this at 500 or 600?
+				"antialias"	"1"
 			}
 		}
 		"CloseCaption_Italic"
 		{
 			"1"
 			{
-				"name"		"Tahoma" [!$OSX]
-				"name"		"Verdana Italic" [$OSX]
-				"tall"		"26" [!$OSX]
-				"tall"		"24" [$OSX]
-				"weight"	"500"
-				"italic"	"1"
+				"name"		"GorDIN Semibold"
+				"tall"		"12"
+				"weight"	"600"
+				"italic"	"1" [!$LINUX]
+				"antialias"	"1"
 			}
 		}
 		"CloseCaption_Bold"
 		{
 			"1"
 			{
-				"name"		"Tahoma" [!$OSX]
-				"name"		"Verdana Bold" [$OSX]
-				"tall"		"26" [!$OSX]
-				"tall"		"24" [$OSX]
-				"weight"	"900"
+				"name"		"GorDIN Bold"
+				"tall"		"12"
+				"weight"	"700"
+				"antialias"	"1"
 			}
 		}
 		"CloseCaption_BoldItalic"
 		{
 			"1"
 			{
-				"name"		"Tahoma" [!$OSX]
-				"name"		"Verdana Bold Italic" [$OSX]
-				"tall"		"26" [!$OSX]
-				"tall"		"24" [$OSX]
-				"weight"	"900"
-				"italic"	"1"
+				"name"		"GorDIN Bold"
+				"tall"		"12"
+				"weight"	"700"
+				"italic"	"1" [!$LINUX]
+				"antialias"	"1"
 			}
 		}
 		"CloseCaption_Small"
 		{
 			"1"
 			{
-				"name"		"Tahoma" [!$OSX]
-				"name"		"Verdana" [$OSX]
-				"tall"		"16" [!$OSX]
-				"tall"		"14" [$OSX]
-				"tall_hidef"	"24"
-				"weight"	"900"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"name"		"GorDIN Semibold"
+				"tall"		"12"
+				"weight"	"600"
+				"antialias"	"1"
 			}
 		}
 		// this is the symbol font
@@ -610,10 +840,9 @@ Scheme
 		{
 			"1"
 			{
-				"name"		"Trebuchet MS"
+				"name"		"GorDIN Bold"
 				"tall"		"24"
-				"weight"	"900"
-				"range"		"0x0000 0x007F"	//	Basic Latin
+				"weight"	"700"
 				"antialias" "1"
 				"additive"	"1"
 			}
@@ -622,9 +851,10 @@ Scheme
 		{
 			"1"
 			{
-				"name"		"Trebuchet MS"
+				"name"		"GorDIN Bold"
 				"tall"		"18"
-				"weight"	"900"
+				"weight"	"700"
+				"antialias" "1"
 			}
 		}
 		ClientTitleFont
@@ -632,8 +862,7 @@ Scheme
 			"1"
 			{
 				"name"  "HL2EP2"
-				"tall"			"34"
-				"tall_hidef"	"48"
+				"tall"			"32"
 				"weight" "0"
 				"additive" "0"
 				"antialias" "1"
@@ -645,7 +874,19 @@ Scheme
 			"1"
 			{
 				"name"		"HalfLife2"
-				"tall"		"128"
+				"tall"		"34"
+				"weight"	"0"
+				"antialias" "1"
+				"additive"	"1"
+				"custom"	"1"
+			}
+		}
+		CreditsIcons
+		{
+			"1"
+			{
+				"name"		"HalfLife2"
+				"tall"		"34"
 				"weight"	"0"
 				"antialias" "1"
 				"additive"	"1"
@@ -661,9 +902,30 @@ Scheme
 				"weight"	"900"
 				"antialias" "1"
 				"additive"	"1"
+				"yres"	"480 899"
+			}
+			"2"
+			{
+				"name"		"Trebuchet MS"
+				"tall"		"12"
+				"weight"	"900"
+				"antialias" "1"
+				"additive"	"1"
 			}
 		}
 		CreditsOutroLogos
+		{
+			"1"
+			{
+				"name"		"HalfLife2"
+				"tall"		"34"
+				"weight"	"0"
+				"antialias" "1"
+				"additive"	"1"
+				"custom"	"1"
+			}
+		}
+		CreditsOutroValve
 		{
 			"1"
 			{
@@ -681,7 +943,7 @@ Scheme
 			{
 				"name"		"Verdana" [!$OSX]
 				"name"		"Courier Bold" [$OSX]
-				"tall"		"9"
+				"tall"		"16"
 				"weight"	"900"
 				"antialias" "1"
 			}
@@ -691,10 +953,9 @@ Scheme
 			// note that this scales with the screen resolution
 			"1"
 			{
-				"name"		"Trebuchet MS" [!$OSX]
-				"name"		"Helvetica" [$OSX]
+				"name"		"GorDIN Bold"
 				"tall"		"18"
-				"weight"	"900"
+				"weight"	"700"
 				"antialias" "1"
 				"additive"	"1"
 			}
@@ -715,9 +976,9 @@ Scheme
 		{
 			"1"
 			{
-				"name"		"Trebuchet MS"
+				"name"		"GorDIN Bold"
 				"tall"		"14"
-				"weight"	"900"
+				"weight"	"700"
 				"antialias" "1"
 			}
 		}
@@ -725,75 +986,74 @@ Scheme
 		{
 			"1"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN Bold"
 				"tall"		"12"
-				"weight"	"900"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"weight"	"700"
 				"yres"	"480 599"
+				"antialias" "1"
 			}
 			"2"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN Bold"
 				"tall"		"13"	[$WIN32]
 				"tall"		"20"	[$X360]
-				"weight"	"900"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"weight"	"700"
 				"yres"	"600 767"
+				"antialias" "1"
 			}
 			"3"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN Bold"
 				"tall"		"14"
-				"weight"	"900"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"weight"	"700"
 				"yres"	"768 1023"
 				"antialias"	"1"
 			}
 			"4"
 			{
-				"name"		"Verdana"
+				"name"		"GorDIN Bold"
 				"tall"		"20"
-				"weight"	"900"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
+				"weight"	"700"
 				"yres"	"1024 1199"
 				"antialias"	"1"
 			}
-			"5"
+			"6" // Proportional
 			{
-				"name"		"Verdana"
-				"tall"		"24"
-				"weight"	"900"
-				"range"		"0x0000 0x017F" //	Basic Latin, Latin-1 Supplement, Latin Extended-A
-				"yres"	"1200 6000"
-				"antialias"	"1"
+				"name"		"GorDIN Bold"
+				"tall"		"10"
+				"weight"	"700"
+				"antialias" "1"
 			}
-			"6"
-			{
-				"name"		"Verdana"
-				"tall"		"12"
-				"range" 		"0x0000 0x00FF"
-				"weight"		"900"
-			}
+
+		}
+		"SteamDeckLoadingText"
+		{
 			"7"
 			{
-				"name"		"Arial"
-				"tall"		"12"
-				"range" 		"0x0000 0x00FF"
-				"weight"		"800"
+				"name"		"GorDIN Bold"
+				"tall"		"24"
+				"weight"	"700"
+				"antialias" "1"
 			}
-			
 		}
 	}
 
-	
+
 	//////////////////////// CUSTOM FONT FILES /////////////////////////////
 	//
 	// specifies all the custom (non-system) font files that need to be loaded to service the above described fonts
 	CustomFontFiles
 	{
-		"1"		"resource/HALFLIFE2.ttf"
-		"2"		"resource/HL2crosshairs.ttf"
-		"3"	"resource/HL2EP2.ttf"		
+		"1"		"resource/halflife2.ttf"
+		"2"		"resource/hl2crosshairs.ttf"
+		"3"		"resource/HL2EP2.ttf"
+		"16"	"resource/hl2ep2.ttf"
+
+		"11"	"resource/gordin-regular.ttf"
+		"12"	"resource/gordin-bold.ttf"
+		"13"	"resource/gordin-semibold.ttf"
+		"14"	"resource/gordin-black.ttf"
+		"15"	"resource/gordin-light.ttf"
 	}
 
 }

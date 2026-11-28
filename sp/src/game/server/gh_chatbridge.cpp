@@ -19,12 +19,29 @@
 #include <ws2tcpip.h>	// getaddrinfo
 #include <windows.h>
 #pragma comment(lib, "ws2_32.lib")
+typedef SOCKET GhChatSocket;
+#define GH_CHAT_INVALID_SOCKET INVALID_SOCKET
+static inline void GhChatCloseSock(GhChatSocket s) { closesocket(s); }
+static inline int GhChatSendFlags() { return 0; }
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <netinet/in.h>
+#include <netdb.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <dlfcn.h>
+typedef int GhChatSocket;
+#define GH_CHAT_INVALID_SOCKET (-1)
+static inline void GhChatCloseSock(GhChatSocket s) { close(s); }
+static inline int GhChatSendFlags() { return MSG_NOSIGNAL; }
 #endif
 #pragma warning(pop)
 
 #include "tier0/memdbgon.h"
 
-#ifdef WIN32
+#if defined(WIN32) || defined(POSIX)
 
 #define GH_CHAT_MAX_QUEUE     64	// dropped oldest-first; a busy chat must not grow unbounded
 #define GH_CHAT_MAX_NICK      32
@@ -150,7 +167,7 @@ static bool GhChat_ParseYouTube(const char* pszUrl, char* pOut, int nOutSize)
 //-----------------------------------------------------------------------------
 // Socket helpers
 //-----------------------------------------------------------------------------
-static SOCKET GhChat_Connect(const char* pszHost, const char* pszPort, int timeoutMs, int nMyGen)
+static GhChatSocket GhChat_Connect(const char* pszHost, const char* pszPort, int timeoutMs, int nMyGen)
 {
 	addrinfo hints;
 	memset(&hints, 0, sizeof(hints));
@@ -159,25 +176,30 @@ static SOCKET GhChat_Connect(const char* pszHost, const char* pszPort, int timeo
 
 	addrinfo* pRes = NULL;
 	if (getaddrinfo(pszHost, pszPort, &hints, &pRes) != 0 || !pRes)
-		return INVALID_SOCKET;
+		return GH_CHAT_INVALID_SOCKET;
 
 	// The lookup itself cannot be interrupted. A stop that arrived meanwhile is
 	// honoured the moment it returns.
 	if (!GhChat_Alive(nMyGen))
 	{
 		freeaddrinfo(pRes);
-		return INVALID_SOCKET;
+		return GH_CHAT_INVALID_SOCKET;
 	}
 
-	SOCKET sock = socket(pRes->ai_family, pRes->ai_socktype, pRes->ai_protocol);
-	if (sock == INVALID_SOCKET)
+	GhChatSocket sock = socket(pRes->ai_family, pRes->ai_socktype, pRes->ai_protocol);
+	if (sock == GH_CHAT_INVALID_SOCKET)
 	{
 		freeaddrinfo(pRes);
-		return INVALID_SOCKET;
+		return GH_CHAT_INVALID_SOCKET;
 	}
 
+#ifdef WIN32
 	u_long nb = 1;
 	ioctlsocket(sock, FIONBIO, &nb);
+#else
+	int fl = fcntl(sock, F_GETFL, 0);
+	fcntl(sock, F_SETFL, fl | O_NONBLOCK);
+#endif
 	connect(sock, pRes->ai_addr, (int)pRes->ai_addrlen);
 	freeaddrinfo(pRes);
 
@@ -190,34 +212,48 @@ static SOCKET GhChat_Connect(const char* pszHost, const char* pszPort, int timeo
 	{
 		if (!GhChat_Alive(nMyGen))
 		{
-			closesocket(sock);
-			return INVALID_SOCKET;
+			GhChatCloseSock(sock);
+			return GH_CHAT_INVALID_SOCKET;
 		}
 
 		const int nSlice = (nLeft < 100) ? nLeft : 100;
 		fd_set wfds; FD_ZERO(&wfds); FD_SET(sock, &wfds);
 		fd_set efds; FD_ZERO(&efds); FD_SET(sock, &efds);
 		timeval tv; tv.tv_sec = 0; tv.tv_usec = nSlice * 1000;
-		const int r = select(0, NULL, &wfds, &efds, &tv);
+		const int r = select((int)sock + 1, NULL, &wfds, &efds, &tv);
 		if (r > 0 && FD_ISSET(sock, &wfds) && !FD_ISSET(sock, &efds))
+		{
+#ifndef WIN32
+			int soErr = 0; socklen_t soLen = sizeof(soErr);
+			if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &soErr, &soLen) != 0 || soErr != 0)
+			{
+				GhChatCloseSock(sock);
+				return GH_CHAT_INVALID_SOCKET;
+			}
+#endif
 			break;			// connected
+		}
 
 		nLeft -= nSlice;
 		if (r != 0 || nLeft <= 0)
 		{
-			closesocket(sock);
-			return INVALID_SOCKET;
+			GhChatCloseSock(sock);
+			return GH_CHAT_INVALID_SOCKET;
 		}
 	}
 
+#ifdef WIN32
 	nb = 0;
 	ioctlsocket(sock, FIONBIO, &nb);	// blocking from here; reads are select-gated
+#else
+	fcntl(sock, F_SETFL, fl & ~O_NONBLOCK);
+#endif
 	return sock;
 }
 
-static bool GhChat_SendLine(SOCKET sock, const char* pszLine)
+static bool GhChat_SendLine(GhChatSocket sock, const char* pszLine)
 {
-	return send(sock, pszLine, Q_strlen(pszLine), 0) > 0;
+	return send(sock, pszLine, Q_strlen(pszLine), GhChatSendFlags()) > 0;
 }
 
 static void GhChat_Push(const char* pszNick, const char* pszText, int nBadge, bool bFirst, int nMyGen)
@@ -502,7 +538,7 @@ static bool GhChat_IsFirstMsg(const char* pszTags)
 }
 
 // pszWant is "#<channel>" - the only target this reader accepts a line for.
-static void GhChat_HandleLine(SOCKET sock, char* pszLine, const char* pszWant, int nMyGen)
+static void GhChat_HandleLine(GhChatSocket sock, char* pszLine, const char* pszWant, int nMyGen)
 {
 	if (!Q_strncmp(pszLine, "PING", 4))
 	{
@@ -647,14 +683,20 @@ static void GhChat_HandleLine(SOCKET sock, char* pszLine, const char* pszWant, i
 struct GhChatWorkerArgs_t
 {
 	int		nGen;		// the generation this reader belongs to
+#ifdef WIN32
 	HMODULE	hSelf;		// a reference on server.dll, released as the thread exits
+#else
+	void*	hSelf;
+#endif
 };
 
 static void GhChat_WorkerRun(int nMyGen)
 {
+#ifdef WIN32
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
 		return;
+#endif
 
 	// Copied once. The NEXT reader's start rewrites s_szChannel, and a reader
 	// that is still winding down must keep talking about its own channel.
@@ -666,7 +708,7 @@ static void GhChat_WorkerRun(int nMyGen)
 	char szWant[72];
 	Q_snprintf(szWant, sizeof(szWant), "#%s", szChan);
 
-	SOCKET sock = INVALID_SOCKET;
+	GhChatSocket sock = GH_CHAT_INVALID_SOCKET;
 	double dNextAttempt = 0.0;
 	// IRCv3 allows 8191 bytes of tags plus 512 for the rest of the line, and
 	// Twitch uses the room: a reply carries the parent message's body in a tag.
@@ -676,12 +718,12 @@ static void GhChat_WorkerRun(int nMyGen)
 
 	while (GhChat_Alive(nMyGen))
 	{
-		if (sock == INVALID_SOCKET)
+		if (sock == GH_CHAT_INVALID_SOCKET)
 		{
 			if (Plat_FloatTime() < dNextAttempt) { ThreadSleep(100); continue; }
 
 			sock = GhChat_Connect("irc.chat.twitch.tv", "6667", 4000, nMyGen);
-			if (sock == INVALID_SOCKET)
+			if (sock == GH_CHAT_INVALID_SOCKET)
 			{
 				dNextAttempt = Plat_FloatTime() + 5.0;
 				continue;
@@ -692,18 +734,12 @@ static void GhChat_WorkerRun(int nMyGen)
 			// enough not to collide with another anonymous reader.
 			char szLogin[256];
 			Q_snprintf(szLogin, sizeof(szLogin),
-				// Two capabilities, and BOTH are needed. "tags" attaches the IRCv3
-				// tag blob to messages, but ROOMSTATE - the only line carrying the
-				// channel's numeric id, and so the only way in to 7TV - is a
-				// Twitch-specific command and arrives only with "commands". With
-				// tags alone the join succeeds and chat flows, while ROOMSTATE
-				// simply never comes. Verified against the live server.
 				"CAP REQ :twitch.tv/tags twitch.tv/commands\r\nNICK justinfan%d\r\nJOIN #%s\r\n",
 				(int)(Plat_FloatTime() * 1000.0) % 100000, szChan);
 			if (!GhChat_SendLine(sock, szLogin))
 			{
-				closesocket(sock);
-				sock = INVALID_SOCKET;
+				GhChatCloseSock(sock);
+				sock = GH_CHAT_INVALID_SOCKET;
 				dNextAttempt = Plat_FloatTime() + 5.0;
 				continue;
 			}
@@ -716,14 +752,14 @@ static void GhChat_WorkerRun(int nMyGen)
 
 		fd_set rfds; FD_ZERO(&rfds); FD_SET(sock, &rfds);
 		timeval tv; tv.tv_sec = 0; tv.tv_usec = 200000;
-		int sel = select(0, &rfds, NULL, NULL, &tv);
+		int sel = select((int)sock + 1, &rfds, NULL, NULL, &tv);
 		if (sel == 0)
 			continue;			// idle chat, not an error
 
 		if (sel != 1)
 		{
-			closesocket(sock);
-			sock = INVALID_SOCKET;
+			GhChatCloseSock(sock);
+			sock = GH_CHAT_INVALID_SOCKET;
 			if (GhChat_Alive(nMyGen))
 				s_bConnected = 0;
 			dNextAttempt = Plat_FloatTime() + 5.0;
@@ -733,8 +769,8 @@ static void GhChat_WorkerRun(int nMyGen)
 		int n = recv(sock, szBuf + nUsed, sizeof(szBuf) - nUsed - 1, 0);
 		if (n <= 0)
 		{
-			closesocket(sock);
-			sock = INVALID_SOCKET;
+			GhChatCloseSock(sock);
+			sock = GH_CHAT_INVALID_SOCKET;
 			if (GhChat_Alive(nMyGen))
 				s_bConnected = 0;
 			dNextAttempt = Plat_FloatTime() + 5.0;
@@ -774,10 +810,6 @@ static void GhChat_WorkerRun(int nMyGen)
 		nUsed = Q_strlen(pStart);
 		if (nUsed >= (int)sizeof(szBuf) - 1)
 		{
-			// A line longer than IRC allows: dropped, and the REST of it with it,
-			// up to its '\n'. Resetting alone handed that rest to the parser as a
-			// fresh line, and the cut lands at a fixed offset - so any chatter
-			// could pad a message to plant a ROOMSTATE or a PRIVMSG of their own.
 			nUsed = 0;
 			bDiscard = true;
 		}
@@ -785,11 +817,13 @@ static void GhChat_WorkerRun(int nMyGen)
 			memmove(szBuf, pStart, nUsed + 1);
 	}
 
-	if (sock != INVALID_SOCKET)
-		closesocket(sock);
+	if (sock != GH_CHAT_INVALID_SOCKET)
+		GhChatCloseSock(sock);
 	// s_bConnected is left alone: the stop that ended this loop has cleared it,
 	// and a newer reader may already have set it again.
+#ifdef WIN32
 	WSACleanup();
+#endif
 }
 
 static unsigned GhChat_Worker(void* pParam)
@@ -799,12 +833,10 @@ static unsigned GhChat_Worker(void* pParam)
 
 	GhChat_WorkerRun(args.nGen);
 
-	// Leaves through kernel32 rather than returning: a reader that outlived its
-	// join (stuck in a DNS lookup at quit) would otherwise return into a
-	// server.dll the engine had already unloaded. Its reference kept the code
-	// mapped until here.
+#ifdef WIN32
 	if (args.hSelf)
 		FreeLibraryAndExitThread(args.hSelf, 0);
+#endif
 	return 0;
 }
 
@@ -849,11 +881,15 @@ static bool GhChat_StartTwitch(const char* pszChannel)
 		Q_strncpy(s_szChannel, pszChannel, sizeof(s_szChannel));
 	}
 
-	// A reference on this DLL for as long as the reader runs; the reader drops
-	// it as it exits. Taken from the address of a static, so it is always
-	// server.dll whatever the file is called.
+#ifdef WIN32
 	HMODULE hSelf = NULL;
 	GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)&s_szChannel, &hSelf);
+#else
+	void* hSelf = NULL;
+	Dl_info selfInfo;
+	if (dladdr((const void*)&s_szChannel, &selfInfo) && selfInfo.dli_fname)
+		hSelf = dlopen(selfInfo.dli_fname, RTLD_LAZY | RTLD_NODELETE);
+#endif
 
 	GhChatWorkerArgs_t* pArgs = new GhChatWorkerArgs_t;
 	pArgs->nGen = s_nGen;
@@ -862,8 +898,10 @@ static bool GhChat_StartTwitch(const char* pszChannel)
 	if (!s_hThread)
 	{
 		delete pArgs;
+#ifdef WIN32
 		if (hSelf)
 			FreeLibrary(hSelf);
+#endif
 		{
 			AUTO_LOCK(s_Mutex);
 			s_szChannel[0] = 0;
@@ -871,7 +909,9 @@ static bool GhChat_StartTwitch(const char* pszChannel)
 		Warning("gh_chat: could not start the reader thread.\n");
 		return false;
 	}
+#ifdef WIN32
 	ThreadSetPriority(s_hThread, THREAD_PRIORITY_BELOW_NORMAL);
+#endif
 
 	Msg("gh_chat: twitch channel \"%s\" - connecting...\n", s_szChannel);
 	return true;

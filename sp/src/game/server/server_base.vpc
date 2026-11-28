@@ -7,7 +7,8 @@
 $Macro OUTBINNAME	"server"
 // См. тот же макрос в client_base.vpc: путь публикации живёт в .vpc, потому что
 // пересоздание проектов стирает правки в .vcxproj.
-$Macro OUTBINDIR	"$SRCDIR\..\..\..\ghosting 2013\ghostingmod\bin"
+$Macro OUTBINDIR	"$SRCDIR\..\..\..\ghosting 2013\ghostingmod\bin"	[$WIN32]
+$Macro OUTBINDIR	"$SRCDIR\..\..\linux\out\bin"						[$POSIX]
 $Macro DEVKITBINDIR	"$GAMENAME\bin"							[$X360]
 // It's important to include $GAMENAME in the generated_proto directory
 // to avoid race conditions when multiple games are in one solution.

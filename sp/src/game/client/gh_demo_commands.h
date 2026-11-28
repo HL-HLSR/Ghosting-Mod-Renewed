@@ -9,6 +9,10 @@
 #undef PostMessage
 #undef CreateEvent
 #undef GetClassName
+#else
+#include <dlfcn.h>
+#include <link.h>
+#include <stdio.h>
 #endif
 
 // Native demo commands, executed now on the main thread.
@@ -41,22 +45,45 @@ inline bool InModule(const void* address, const char* module) {
 	const unsigned char* start = (const unsigned char*)base;
 	return (const unsigned char*)address >= start && (const unsigned char*)address < start + nt->OptionalHeader.SizeOfImage;
 #else
-	return false;
+	if (!address || !module) return false;
+	struct Ctx { const void* addr; const char* mod; bool hit; } ctx = { address, module, false };
+	struct Helper {
+		static int Cb(struct dl_phdr_info* info, size_t, void* data) {
+			Ctx* c = static_cast<Ctx*>(data);
+			if (!info->dlpi_name || !info->dlpi_name[0]) return 0;
+			const char* base = strrchr(info->dlpi_name, '/');
+			base = base ? base + 1 : info->dlpi_name;
+			if (strcmp(base, c->mod) != 0) return 0;
+			uintptr_t a = (uintptr_t)c->addr;
+			for (int i = 0; i < info->dlpi_phnum; ++i) {
+				if (info->dlpi_phdr[i].p_type != PT_LOAD) continue;
+				uintptr_t lo = (uintptr_t)info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
+				uintptr_t hi = lo + info->dlpi_phdr[i].p_memsz;
+				if (a >= lo && a < hi) { c->hit = true; return 1; }
+			}
+			return 0;
+		}
+	};
+	dl_iterate_phdr(Helper::Cb, &ctx);
+	return ctx.hit;
 #endif
 }
 
 // First `cmp dword ptr [abs32], 1` in the first 48 bytes of a callback.
 inline int* CmdSourceOperand(ConCommand* command) {
-#ifdef WIN32
 	const unsigned char* code = Callback(command);
-	if (!code || !InModule(code, "engine.dll")) return NULL;
+#ifdef WIN32
+	const char* engMod = "engine.dll";
+#else
+	const char* engMod = "engine.so";
+#endif
+	if (!code || !InModule(code, engMod)) return NULL;
 	for (int i = 0; i + 7 <= 48; ++i) {
 		if (code[i] == 0x83 && code[i + 1] == 0x3D && code[i + 6] == 0x01) {
 			int* address = *(int* const*)(code + i + 2);
-			return InModule(address, "engine.dll") ? address : NULL;
+			return InModule(address, engMod) ? address : NULL;
 		}
 	}
-#endif
 	return NULL;
 }
 
@@ -68,9 +95,29 @@ inline int* CmdSource() {
 	int* stop = CmdSourceOperand(g_pCVar->FindCommand("stop"));
 	int* play = CmdSourceOperand(g_pCVar->FindCommand("playdemo"));
 	if (stop && stop == play) {
+#ifdef WIN32
 		MEMORY_BASIC_INFORMATION info;
 		if (VirtualQuery(stop, &info, sizeof(info)) && (info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)))
 			source = stop;
+#else
+		// Check /proc/self/maps that the address is in a writable mapping
+		FILE* f = fopen("/proc/self/maps", "r");
+		if (f) {
+			char line[512];
+			uintptr_t addr = (uintptr_t)stop;
+			while (fgets(line, sizeof(line), f)) {
+				unsigned long lo = 0, hi = 0;
+				char perms[8] = "";
+				if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) == 3) {
+					if (addr >= (uintptr_t)lo && addr + sizeof(int) <= (uintptr_t)hi && perms[0] == 'r' && perms[1] == 'w') {
+						source = stop;
+						break;
+					}
+				}
+			}
+			fclose(f);
+		}
+#endif
 	}
 	if (!source) DevWarning("[GH demos] cmd_source not located; demo commands use the command buffer.\n");
 	return source;

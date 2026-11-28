@@ -8,12 +8,12 @@
 class GhostOnlineRun {
 public:
 
-	static struct GhostColor_t {
+	struct GhostColor_t {
 		unsigned char red;
 		unsigned char green;
 		unsigned char blue;
 	};
-	static struct TrailColor_t {
+	struct TrailColor_t {
 		unsigned char red;
 		unsigned char green;
 		unsigned char blue;

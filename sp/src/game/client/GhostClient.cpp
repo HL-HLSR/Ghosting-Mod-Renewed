@@ -157,7 +157,17 @@ private:
 
 static CGhostIngameNotifier g_GhostIngameNotifier;
 
+#ifdef WIN32
 typedef void (__fastcall *DispatchFn)(void* pCmd, void* edx, const CCommand& command);
+// ConCommandBase: 10 virtuals (indices 0-9)
+// ConCommand adds: AutoCompleteSuggest(10), CanAutoComplete(11), Dispatch(12)
+static const int kDispatchIndex = 12;
+#else
+typedef void (*DispatchFn)(void* pCmd, const CCommand& command);
+// Itanium C++ ABI has D1+D0 destructor slots (11 virtuals in ConCommandBase, 0-10)
+// ConCommand adds: AutoCompleteSuggest(11), CanAutoComplete(12), Dispatch(13)
+static const int kDispatchIndex = 13;
+#endif
 
 static void** s_pQuitHookedVtable = NULL;
 // The vtable each command had before we redirected it, and the command itself.
@@ -177,10 +187,6 @@ static void** s_pExitOrigVtable = NULL;
 static ConCommand* s_pHookedExit = NULL;
 static DispatchFn s_OriginalExitDispatch = NULL;
 
-// ConCommandBase: 10 virtuals (indices 0-9)
-// ConCommand adds: AutoCompleteSuggest(10), CanAutoComplete(11), Dispatch(12)
-static const int kDispatchIndex = 12;
-
 struct GhDemoCommandHook {
 	const char* name; ConCommand* command; void** originalTable; void** hookedTable; DispatchFn dispatch;
 	// Left in place at teardown under another layer's hook: pass-through only.
@@ -192,14 +198,22 @@ static GhDemoCommandHook s_DemoHooks[] = {
     { "gameui_activate" }, { "toggleconsole" }, { "showconsole" },
     { "map_background" }, { "startupmenu" }
 };
+#ifdef WIN32
 static void __fastcall DemoCommandDispatchHook(void* thisPtr, void* edx, const CCommand& command) {
+#else
+static void DemoCommandDispatchHook(void* thisPtr, const CCommand& command) {
+#endif
 	for (int i = 0; i < ARRAYSIZE(s_DemoHooks); ++i) {
 		GhDemoCommandHook& hook = s_DemoHooks[i];
 		if (hook.command == thisPtr) {
             if(!hook.orphan&&GhDemoRecordedCommand(command))return; // the playing demo's own disconnect: never run
             if(!hook.orphan&&GhDemoExternalCommand(command))return;
             if(!hook.orphan)GhOptimizeBridge_HostEvent(SGT_PHASE_CLIENT_COMMAND,NULL,false,0,const_cast<CCommand*>(&command));
+#ifdef WIN32
 			hook.dispatch(thisPtr, edx, command); return;
+#else
+			hook.dispatch(thisPtr, command); return;
+#endif
 		}
 	}
 }
@@ -208,7 +222,11 @@ static void __fastcall DemoCommandDispatchHook(void* thisPtr, void* edx, const C
 // immediately. A prompt only opens an engine dialog, so it has no quit effects.
 // Native recording needs live frames to finish; shutdown cannot promise its
 // final runtime records once the engine has already closed the segment.
+#ifdef WIN32
 static void QuitDispatch(DispatchFn original, void* thisPtr, void* edx, const CCommand& command)
+#else
+static void QuitDispatch(DispatchFn original, void* thisPtr, const CCommand& command)
+#endif
 {
     // A quit the playing demo recorded (its runner closed the game mid-run) never closes the viewer's game.
     if (GhDemoRecordedCommand(command))
@@ -219,9 +237,14 @@ static void QuitDispatch(DispatchFn original, void* thisPtr, void* edx, const CC
         GhOptimizeBridge_HostEvent(SGT_PHASE_CLIENT_COMMAND,NULL,false,0,const_cast<CCommand*>(&command));
         GhDemoCancelPlayback();
     }
+#ifdef WIN32
     original(thisPtr, edx, command);
+#else
+    original(thisPtr, command);
+#endif
 }
 
+#ifdef WIN32
 static void __fastcall QuitDispatchHook(void* thisPtr, void* edx, const CCommand& command)
 {
 	QuitDispatch(s_OriginalQuitDispatch, thisPtr, edx, command);
@@ -231,6 +254,17 @@ static void __fastcall ExitDispatchHook(void* thisPtr, void* edx, const CCommand
 {
 	QuitDispatch(s_OriginalExitDispatch, thisPtr, edx, command);
 }
+#else
+static void QuitDispatchHook(void* thisPtr, const CCommand& command)
+{
+	QuitDispatch(s_OriginalQuitDispatch, thisPtr, command);
+}
+
+static void ExitDispatchHook(void* thisPtr, const CCommand& command)
+{
+	QuitDispatch(s_OriginalExitDispatch, thisPtr, command);
+}
+#endif
 
 static bool InstallConCommandHook(ConCommand* pCmd, void**& pHookedVtable, void**& pOrigVtableOut,
 	DispatchFn& pOriginal, void* pHookFn)
@@ -242,18 +276,36 @@ static bool InstallConCommandHook(ConCommand* pCmd, void**& pHookedVtable, void*
 	void** pOrigVtable = *ppVtable;
 	pOrigVtableOut = pOrigVtable;
 
+#ifdef WIN32
 	size_t vtableSize = (kDispatchIndex + 1) * sizeof(void*);
-
 	pHookedVtable = (void**)malloc(vtableSize);
 	if (!pHookedVtable)
 		return false;
-
 	memcpy(pHookedVtable, pOrigVtable, vtableSize);
+#else
+	// Preserve Itanium ABI prefix slots [-2] (offset-to-top) and [-1] (typeinfo)
+	size_t vtableSize = (kDispatchIndex + 3) * sizeof(void*);
+	void** raw = (void**)malloc(vtableSize);
+	if (!raw)
+		return false;
+	memcpy(raw, pOrigVtable - 2, vtableSize);
+	pHookedVtable = raw + 2;
+#endif
 	pOriginal = (DispatchFn)pOrigVtable[kDispatchIndex];
 	pHookedVtable[kDispatchIndex] = pHookFn;
 
 	*ppVtable = pHookedVtable;
 	return true;
+}
+
+static void FreeHookedVtable(void** pHookedVtable)
+{
+	if (!pHookedVtable) return;
+#ifdef WIN32
+	free(pHookedVtable);
+#else
+	free(pHookedVtable - 2);
+#endif
 }
 
 void InstallGhostBindHook()
@@ -307,7 +359,7 @@ void RemoveGhostBindHook()
 			continue;
 		}
 		if (hook.command && hook.hookedTable) *(void***)hook.command = hook.originalTable;
-		free(hook.hookedTable); hook.command = NULL; hook.originalTable = hook.hookedTable = NULL;
+		FreeHookedVtable(hook.hookedTable); hook.command = NULL; hook.originalTable = hook.hookedTable = NULL;
 	}
 	if (s_pHookedQuit && s_pQuitOrigVtable)
 	{
@@ -324,9 +376,9 @@ void RemoveGhostBindHook()
 
 	// Only now: freeing these while a command still pointed at one would be the
 	// very bug this exists to prevent.
-	free(s_pQuitHookedVtable);
+	FreeHookedVtable(s_pQuitHookedVtable);
 	s_pQuitHookedVtable = NULL;
-	free(s_pExitHookedVtable);
+	FreeHookedVtable(s_pExitHookedVtable);
 	s_pExitHookedVtable = NULL;
 	s_OriginalExitDispatch = NULL;
 }

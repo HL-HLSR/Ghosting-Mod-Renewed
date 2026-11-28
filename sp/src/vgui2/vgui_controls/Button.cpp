@@ -688,19 +688,34 @@ void Button::SetReleasedSound(const char *sound)
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: Map a MouseCode (ButtonCode_t, where MOUSE_LEFT == 107) into a
+//			well-defined 32-bit mask bit. Plain `1 << (code + 1)` shifts by 108,
+//			which is UB in C++: GCC folds `1 << 108` to 0 when inlining
+//			Button::Init(), breaking mouse clicks on every vgui::Button on Linux.
+//			Masking by 31 preserves the exact x86 bit layout (bits 12..18 for
+//			MOUSE_LEFT..MOUSE_WHEEL_DOWN, bit 0 for BUTTON_CODE_INVALID) with
+//			zero UB on both MSVC and GCC.
+//-----------------------------------------------------------------------------
+static inline unsigned int ButtonMouseClickBit( MouseCode code )
+{
+	return 1u << ( (unsigned int)( code + 1 ) & 31u );
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Set button to be mouse clickable or not.
 //-----------------------------------------------------------------------------
 void Button::SetMouseClickEnabled(MouseCode code,bool state)
 {
+	const unsigned int bit = ButtonMouseClickBit( code );
 	if(state)
 	{
 		//set bit to 1
-		_mouseClickMask|=1<<((int)(code+1));
+		_mouseClickMask |= bit;
 	}
 	else
 	{
 		//set bit to 0
-		_mouseClickMask&=~(1<<((int)(code+1)));
+		_mouseClickMask &= ~bit;
 	}	
 }
 
@@ -709,7 +724,7 @@ void Button::SetMouseClickEnabled(MouseCode code,bool state)
 //-----------------------------------------------------------------------------
 bool Button::IsMouseClickEnabled(MouseCode code)
 {
-	if(_mouseClickMask&(1<<((int)(code+1))))
+	if(_mouseClickMask & ButtonMouseClickBit( code ))
 	{
 		return true;
 	}

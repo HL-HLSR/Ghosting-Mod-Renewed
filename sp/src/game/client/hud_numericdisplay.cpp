@@ -140,7 +140,7 @@ void CHudNumericDisplay::PaintNumbers(HFont font, int xpos, int ypos, int value)
 	// font it replaces, so the small digits stay small.
 	font = GH_GetHudFont(font);
 	surface()->DrawSetTextFont(font);
-	wchar_t unicode[6];
+	wchar_t unicode[16];
 	if ( !m_bIsTime )
 	{
 		V_snwprintf(unicode, ARRAYSIZE(unicode), L"%d", value);
@@ -176,6 +176,30 @@ void CHudNumericDisplay::PaintNumbers(HFont font, int xpos, int ypos, int value)
 
 	surface()->DrawSetTextPos(xpos, ypos);
 	surface()->DrawUnicodeString( unicode );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: returns the panel width needed to keep large values (e.g. 4-5 digit
+//			UPS or 1000+ health/suit, or enlarged gh_hud_fontscale) comfortably
+//			inside the plate with symmetric right padding.
+//-----------------------------------------------------------------------------
+int CHudNumericDisplay::ComputeRequiredWide( int nBaseWide )
+{
+	if ( !m_bDisplayValue || m_bIsTime )
+		return nBaseWide;
+
+	HFont font = GH_GetHudFont( m_hNumberFont );
+	if ( !font )
+		return nBaseWide;
+
+	wchar_t unicode[16];
+	V_snwprintf( unicode, ARRAYSIZE( unicode ), L"%d", m_iValue );
+
+	int tw = 0, th = 0;
+	surface()->GetTextSize( font, unicode, tw, th );
+	const int rightPad = Max( (int)text_xpos, 4 );
+	const int need = (int)digit_xpos + tw + rightPad;
+	return ( need > nBaseWide + 2 ) ? need : nBaseWide;
 }
 
 //-----------------------------------------------------------------------------

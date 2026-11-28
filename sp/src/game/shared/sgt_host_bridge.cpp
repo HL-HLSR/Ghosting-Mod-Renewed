@@ -17,8 +17,50 @@
 #pragma warning(pop)
 #include "sgt_autoload_policy.h"
 #include <wchar.h>
+#else
+#include "sgt_autoload_policy.h"
+#include <dlfcn.h>
+#include <link.h>
+#include <sys/stat.h>
+#include <time.h>
 #endif
 #include "tier0/memdbgon.h"
+
+#ifndef WIN32
+namespace {
+struct PosixModuleFind {
+    const char* name;
+    char path[1024];
+    bool found;
+};
+int PosixFindPhdrCb(struct dl_phdr_info* info, size_t, void* data) {
+    PosixModuleFind* ctx = static_cast<PosixModuleFind*>(data);
+    if (!info->dlpi_name || !info->dlpi_name[0]) return 0;
+    const char* base = strrchr(info->dlpi_name, '/');
+    base = base ? base + 1 : info->dlpi_name;
+    if (strcmp(base, ctx->name) == 0) {
+        Q_strncpy(ctx->path, info->dlpi_name, sizeof(ctx->path));
+        ctx->found = true;
+        return 1;
+    }
+    return 0;
+}
+void* PosixFindLoadedModule(const char* baseName) {
+    PosixModuleFind ctx;
+    ctx.name = baseName;
+    ctx.path[0] = 0;
+    ctx.found = false;
+    dl_iterate_phdr(PosixFindPhdrCb, &ctx);
+    if (!ctx.found) return NULL;
+    return dlopen(ctx.path, RTLD_LAZY | RTLD_NOLOAD);
+}
+uint64_t PosixMonotonicMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+}
+#endif
 
 namespace {
 #ifdef CLIENT_DLL
@@ -227,6 +269,125 @@ void AutoloadFrame() {
     if (!GhOptimizeBridge_Attached())
         Warning("gh_optimize: Source Ghosting Tool is not attached - load optimizations are OFF\n");
 }
+#else // !WIN32 (POSIX Linux client autoload)
+const uint64_t kAutoloadWindowMs = 15000;
+sgt::autoload::Policy s_autoloadPolicy(kAutoloadWindowMs);
+bool s_autoloadPathChecked=false,s_autoloadFile=false,s_autoloadNotice=false,s_autoloadExternal=false;
+uint64_t s_autoloadStartMs = 0;
+bool s_autoloadWindowChecked = false;
+char s_siblingPath[1024] = "";
+char s_autoloadCommand[4096] = "";
+
+bool PrepareAutoloadCommand(bool enabled) {
+    s_autoloadCommand[0] = 0;
+    const size_t len = strlen(s_siblingPath);
+    if (!len || s_siblingPath[0] != '/') {
+        if (enabled) Warning("sourceoptimizetool auto: invalid sibling path %s\n", s_siblingPath);
+        return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        const unsigned char b = (unsigned char)s_siblingPath[i];
+        if (!b || b < 32 || b == 127 || b == '"' || b == ';') {
+            if (enabled) Warning("sourceoptimizetool auto: unsafe character in path %s\n", s_siblingPath);
+            return false;
+        }
+    }
+    if (len > SGT_VERDICT_MAX_LOAD_PATH_BYTES) {
+        if (enabled) Warning("sourceoptimizetool auto: path %s exceeds %d bytes\n", s_siblingPath, SGT_VERDICT_MAX_LOAD_PATH_BYTES);
+        return false;
+    }
+    Q_snprintf(s_autoloadCommand, sizeof(s_autoloadCommand), "plugin_load \"%s\"\n", s_siblingPath);
+    return !enabled || GhVerify()->SgtBeforeLoad(s_siblingPath) != 0;
+}
+
+bool s_archivedAutoloadRead=false;
+void ReadArchivedAutoload() {
+    if(s_archivedAutoloadRead||!s_filesystem||!g_pCVar)return;
+    s_archivedAutoloadRead=true;
+    IFileSystem* fs=static_cast<IFileSystem*>(s_filesystem);
+    FileHandle_t file=fs->Open("cfg/config.cfg","rb","MOD");if(file==FILESYSTEM_INVALID_HANDLE)return;
+    const unsigned bytes=fs->Size(file);
+    if(!bytes||bytes>256u*1024u){fs->Close(file);return;}
+    char* data=new char[bytes];const int got=fs->Read(data,bytes,file);fs->Close(file);int value=1;
+    if(got==(int)bytes&&GhArchived::Integer(data,bytes,"gh_optimize_autoload",value)){
+        s_archivedAutoload=value;
+        if(!g_pCVar->GetCommandLineValue("gh_optimize_autoload"))s_autoload.SetValue(value);
+    }
+    delete[] data;
+}
+
+void TryAutoload() {
+    ReadArchivedAutoload();
+    if(s_autoloadExternal||s_autoloadPolicy.GetState()>=sgt::autoload::kComplete)return;
+    if(s_autoloadPolicy.GetState()==sgt::autoload::kInitial&&!s_provider){
+        void* ext1 = PosixFindLoadedModule("sourceoptimizetool.so");
+        void* ext2 = ext1 ? NULL : PosixFindLoadedModule("sourceghostingtool.so");
+        if(ext1) dlclose(ext1);
+        if(ext2) dlclose(ext2);
+        if(ext1||ext2){
+            s_autoloadExternal=true;
+            Msg("sourceoptimizetool auto: existing module bootstrap owns startup; automatic duplicate suppressed\n");
+            return;
+        }
+    }
+    const char*startupAutoload=g_pCVar?g_pCVar->GetCommandLineValue("gh_optimize_autoload"):NULL;
+    const bool enabled=startupAutoload?atoi(startupAutoload)!=0:s_autoload.GetBool();
+    if(!s_autoloadPathChecked){
+        s_autoloadPathChecked=true;
+        Dl_info info;
+        if(dladdr((const void*)&TryAutoload,&info)&&info.dli_fname&&info.dli_fname[0]){
+            Q_strncpy(s_siblingPath,info.dli_fname,sizeof(s_siblingPath));
+            char* last=strrchr(s_siblingPath,'/');
+            static const char kSo[]="sourceoptimizetool.so";
+            if(last&&size_t(last+1-s_siblingPath)+sizeof(kSo)<=sizeof(s_siblingPath)){
+                Q_strncpy(last+1,kSo,sizeof(s_siblingPath)-size_t(last+1-s_siblingPath));
+                struct stat st;
+                s_autoloadFile=(stat(s_siblingPath,&st)==0&&!S_ISDIR(st.st_mode))&&PrepareAutoloadCommand(enabled);
+            }
+        }
+    }
+    sgt::autoload::Inputs input;
+    input.enabled=enabled;input.filePresent=s_autoloadFile;input.clientReady=s_ready;
+    input.providerAttached=false;
+    if(s_provider&&s_registered&&s_requests){
+        SGT_FeatureState state={};state.size=sizeof(state);state.version=SGT_API_VERSION;
+        input.providerAttached=s_provider->GetFeature(SGT_SETTING_LOAD,&state)==SGT_OK;
+    }
+    input.knownForeignCanonical=g_pCVar&&g_pCVar->FindCommandBase("gh_optimize_load")&&!s_provider;
+    input.timeMs=PosixMonotonicMs();input.sameOwnerThread=false;
+    IVEngineClient*client=static_cast<IVEngineClient*>(s_engineClient);
+    input.gameActive=client&&(client->IsConnected()||client->IsInGame());
+    void* server=PosixFindLoadedModule("server.so");
+    CreateInterfaceFn factory=server?reinterpret_cast<CreateInterfaceFn>(dlsym(server,"CreateInterface")):NULL;
+    const AutoloadReady*ready=factory?static_cast<const AutoloadReady*>(factory("GHOptimizeAutoloadReady001",NULL)):NULL;
+    if(ready&&ready->size>=sizeof(*ready)&&ready->version==1&&ready->role==SGT_HOST_SERVER){
+        input.serverReady=ready->ready!=0;input.sameOwnerThread=ready->ownerThread==s_thread&&s_thread==(unsigned)ThreadGetCurrentId();
+    }
+    if(server) dlclose(server);
+    const sgt::autoload::Action action=s_autoloadPolicy.Step(input);
+    if(action==sgt::autoload::kQueuePluginLoad&&client){
+        Msg("sourceoptimizetool auto: queue sibling addon on main thread%s\n",input.gameActive?" (late; native startup guards still apply)":"");
+        client->ClientCmd_Unrestricted(s_autoloadCommand);
+    }else if(action==sgt::autoload::kExecAutoloadConfig&&client){
+        client->ClientCmd_Unrestricted("exec sourceoptimizetool_autoload.cfg");
+        Msg("sourceoptimizetool auto: provider attached; queued dedicated config once\n");
+    }else if(!s_autoloadNotice&&(s_autoloadPolicy.GetState()==sgt::autoload::kTimedOut||s_autoloadPolicy.GetState()==sgt::autoload::kForeignCanonical)){
+        s_autoloadNotice=true;Msg("sourceoptimizetool auto: startup unavailable (state %u); no repeated load attempts\n",unsigned(s_autoloadPolicy.GetState()));
+    }
+}
+
+void AutoloadFrame() {
+    if (s_autoloadWindowChecked) return;
+    const sgt::autoload::State state = s_autoloadPolicy.GetState();
+    const bool queued = state == sgt::autoload::kQueuedAwaitingAttach || state == sgt::autoload::kQueuedLateAwaitingAttach;
+    if (state < sgt::autoload::kComplete &&
+        (queued || !s_autoloadStartMs || PosixMonotonicMs() - s_autoloadStartMs < kAutoloadWindowMs))
+        return;
+    s_autoloadWindowChecked = true;
+    GhVerify()->SgtReleaseFile();
+    if (!GhOptimizeBridge_Attached())
+        Warning("gh_optimize: Source Ghosting Tool is not attached - load optimizations are OFF\n");
+}
 #endif
 
 #endif
@@ -240,6 +401,15 @@ void BindTraceApi(){
     CreateInterfaceFn factory=addon?reinterpret_cast<CreateInterfaceFn>(GetProcAddress(addon,"CreateInterface")):NULL;
     const SGT_TraceAPI*api=factory?static_cast<const SGT_TraceAPI*>(factory(SGT_TRACE_INTERFACE,NULL)):NULL;
     if(api&&api->size>=sizeof(*api)&&api->version==SGT_TRACE_API_VERSION&&api->IsEnabled&&api->Begin&&api->End&&api->Mark&&api->Frame)s_traceApi=api;
+#else
+    Dl_info info;
+    if(s_provider&&s_provider->GetOwnerThreadId&&dladdr((const void*)s_provider->GetOwnerThreadId,&info)&&info.dli_fname){
+        void* addon=dlopen(info.dli_fname,RTLD_LAZY|RTLD_NOLOAD);
+        CreateInterfaceFn factory=addon?reinterpret_cast<CreateInterfaceFn>(dlsym(addon,"CreateInterface")):NULL;
+        const SGT_TraceAPI*api=factory?static_cast<const SGT_TraceAPI*>(factory(SGT_TRACE_INTERFACE,NULL)):NULL;
+        if(api&&api->size>=sizeof(*api)&&api->version==SGT_TRACE_API_VERSION&&api->IsEnabled&&api->Begin&&api->End&&api->Mark&&api->Frame)s_traceApi=api;
+        if(addon) dlclose(addon);
+    }
 #endif
 }
 #ifndef CLIENT_DLL
@@ -295,7 +465,7 @@ void SGT_CALL FeatureState(void*, const SGT_FeatureState* state) {
         s_materialApplied = (state->flags & SGT_FEATURE_APPLIED) != 0;
         if (s_materialPublisher) s_materialPublisher(s_materialApplied);
     }
-#if defined(CLIENT_DLL) && defined(WIN32)
+#ifdef CLIENT_DLL
     TryAutoload(); // queues config only after the provider reports READY
 #endif
 }
@@ -337,7 +507,7 @@ int32_t SGT_CALL AttachProvider(const SGT_API* api) {
     if (!s_ready || !g_pCVar) return SGT_ERROR_STATE;
     if (!OwnerThread() || api->GetOwnerThreadId() != s_thread) return SGT_ERROR_THREAD;
     if (s_provider) return s_provider == api && s_registered ? SGT_OK : SGT_ERROR_OWNERSHIP;
-#if defined(CLIENT_DLL) && defined(WIN32)
+#ifdef CLIENT_DLL
     // The verification module may refuse a provider (gh_verify_api.h); SGT_OK without it.
     const int32_t trusted = GhVerify()->SgtAttach(api);
     if (trusted != SGT_OK) return trusted;
@@ -350,6 +520,17 @@ int32_t SGT_CALL AttachProvider(const SGT_API* api) {
     if (client) {
         CreateInterfaceFn factory = (CreateInterfaceFn)GetProcAddress(client, "CreateInterface");
         s_clientBridge = factory ? (const SGT_HostBridge*)factory(SGT_HOST_BRIDGE_INTERFACE, NULL) : NULL;
+        if (!s_clientBridge || s_clientBridge->size < sizeof(*s_clientBridge) || s_clientBridge->version != SGT_API_VERSION ||
+            !s_clientBridge->AttachProvider || !s_clientBridge->DetachProvider) return SGT_ERROR_VERSION;
+        const int32_t attached = s_clientBridge->AttachProvider(api);
+        if (attached != SGT_OK) { s_clientBridge = NULL; return attached; }
+    }
+#else
+    void* client = PosixFindLoadedModule("client.so");
+    if (client) {
+        CreateInterfaceFn factory = (CreateInterfaceFn)dlsym(client, "CreateInterface");
+        s_clientBridge = factory ? (const SGT_HostBridge*)factory(SGT_HOST_BRIDGE_INTERFACE, NULL) : NULL;
+        dlclose(client);
         if (!s_clientBridge || s_clientBridge->size < sizeof(*s_clientBridge) || s_clientBridge->version != SGT_API_VERSION ||
             !s_clientBridge->AttachProvider || !s_clientBridge->DetachProvider) return SGT_ERROR_VERSION;
         const int32_t attached = s_clientBridge->AttachProvider(api);
@@ -422,14 +603,25 @@ void GhOptimizeBridge_Initialize(void* engineClient, void* engineServer, void* f
     s_engineClient = engineClient; s_engineServer = engineServer; s_filesystem = fileSystem; s_materials = materialSystem;
     s_ready = true;
     s_autoloadReady.ownerThread=s_thread;s_autoloadReady.ready=1;
-#if defined(CLIENT_DLL) && defined(WIN32)
+#if defined(CLIENT_DLL)
     s_autoloadReady.TryBootstrap=TryAutoload;
+#ifdef WIN32
     s_autoloadStartMs=GetTickCount64();
+#else
+    s_autoloadStartMs=PosixMonotonicMs();
+#endif
     TryAutoload(); // queuing is safe here; execution waits for DLL Init to unwind
 #elif defined(WIN32)
     HMODULE client=GetModuleHandleW(L"client.dll");
     CreateInterfaceFn factory=client?reinterpret_cast<CreateInterfaceFn>(GetProcAddress(client,"CreateInterface")):NULL;
     const AutoloadReady*other=factory?static_cast<const AutoloadReady*>(factory("GHOptimizeAutoloadReady001",NULL)):NULL;
+    if(other&&other->size>=sizeof(*other)&&other->version==1&&other->role==SGT_HOST_CLIENT&&other->ready&&
+        other->ownerThread==s_thread&&other->TryBootstrap)other->TryBootstrap();
+#else
+    void* client=PosixFindLoadedModule("client.so");
+    CreateInterfaceFn factory=client?reinterpret_cast<CreateInterfaceFn>(dlsym(client,"CreateInterface")):NULL;
+    const AutoloadReady*other=factory?static_cast<const AutoloadReady*>(factory("GHOptimizeAutoloadReady001",NULL)):NULL;
+    if(client) dlclose(client);
     if(other&&other->size>=sizeof(*other)&&other->version==1&&other->role==SGT_HOST_CLIENT&&other->ready&&
         other->ownerThread==s_thread&&other->TryBootstrap)other->TryBootstrap();
 #endif
@@ -445,6 +637,11 @@ void* GhOptimizeBridge_ProviderModule() {
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
             reinterpret_cast<LPCWSTR>(s_provider->GetFeature), &module))
         return module;
+#else
+    Dl_info info;
+    if (s_provider && OwnerThread() && s_provider->GetFeature &&
+        dladdr((const void*)s_provider->GetFeature, &info) && info.dli_fbase)
+        return info.dli_fbase;
 #endif
     return NULL;
 }
@@ -475,7 +672,7 @@ void GhOptimizeBridge_Shutdown() {
     s_metadataAttached = false;
     s_metadataReady = false;
 #endif
-#if defined(CLIENT_DLL) && defined(WIN32)
+#if defined(CLIENT_DLL)
     GhVerify()->SgtReleaseFile();
 #endif
 }
@@ -483,7 +680,7 @@ void GhOptimizeBridge_Shutdown() {
 bool GhOptimizeBridge_Attached() { return s_provider && s_registered && s_requests && OwnerThread(); }
 const void* GhOptimizeBridge_ProviderApi() { return s_provider; }
 const char* GhOptimizeBridge_SiblingPath() {
-#if defined(CLIENT_DLL) && defined(WIN32)
+#if defined(CLIENT_DLL)
     return s_siblingPath;
 #else
     return "";
@@ -504,7 +701,7 @@ bool GhOptimizeBridge_MaterialsApplied() {
 }
 void GhOptimizeBridge_HostEvent(unsigned phase, const char* map, bool dedicated, int maxClients, void* context) {
 	if (!OwnerThread()) return;
-#if defined(CLIENT_DLL) && defined(WIN32)
+#if defined(CLIENT_DLL)
     if(phase==SGT_PHASE_CLIENT_FRAME_START){TryAutoload();AutoloadFrame();}
 #endif
     if (phase == SGT_PHASE_LEVEL_INIT) { ++s_generation; Q_strncpy(s_map, map ? map : "", sizeof(s_map)); s_dedicated = dedicated; s_maxClients = maxClients; }

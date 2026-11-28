@@ -1,4 +1,10 @@
 #include "cbase.h"
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
 #include <string.h>
 #include <string>
 #include "GhostOnlineEngine.h"
@@ -15,9 +21,16 @@
 // ScriptedSnark: Gocnak, why :sob:
 #pragma warning( disable : 4005 )
 
-#include "SFML\include\SFML\Network.hpp"
+#include "SFML/include/SFML/Network.hpp"
+#ifdef WIN32
 #include <WS2tcpip.h>
 #include <wincrypt.h>	// CryptGenRandom for the session nonce C (protocol v2)
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#include <time.h>
+#include <pthread.h>
+#endif
 
 #include "tier0/memdbgon.h"
 
@@ -92,26 +105,46 @@ static GhOnlineToken GhOnline_DrawNonce() {
 	GhOnlineToken t;
 	memset(&t, 0, sizeof(t));
 	bool bOk = false;
+#ifdef WIN32
 	HCRYPTPROV hProv = 0;
 	if (CryptAcquireContextA(&hProv, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
 		for (int i = 0; i < 4 && !bOk; ++i)
 			bOk = CryptGenRandom(hProv, sizeof(t.b), t.b) && !GhOnlineWire_IsZero(t);
 		CryptReleaseContext(hProv, 0);
 	}
+#else
+	int fd = open("/dev/urandom", O_RDONLY);
+	if (fd >= 0) {
+		for (int i = 0; i < 4 && !bOk; ++i) {
+			ssize_t got = read(fd, t.b, sizeof(t.b));
+			bOk = (got == (ssize_t)sizeof(t.b)) && !GhOnlineWire_IsZero(t);
+		}
+		close(fd);
+	}
+#endif
 	if (bOk) return t;
 
 	Warning("gh_online: the system random generator failed; this session's protocol v2 nonce is weaker than it should be.\n");
+#ifdef WIN32
 	LARGE_INTEGER qpc;
 	QueryPerformanceCounter(&qpc);
 	// (GetTickCount is fenced off by the SDK's protected_things.h, hence the thread id.)
-	unsigned __int64 x = (unsigned __int64)qpc.QuadPart
-		^ ((unsigned __int64)GetCurrentThreadId() << 32)
-		^ ((unsigned __int64)GetCurrentProcessId() << 16)
-		^ (unsigned __int64)(size_t)&t;
+	uint64 x = (uint64)qpc.QuadPart
+		^ ((uint64)GetCurrentThreadId() << 32)
+		^ ((uint64)GetCurrentProcessId() << 16)
+		^ (uint64)(size_t)&t;
+#else
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	uint64 x = ((uint64)ts.tv_sec * 1000000000ULL + (uint64)ts.tv_nsec)
+		^ ((uint64)(uintptr_t)pthread_self() << 32)
+		^ ((uint64)getpid() << 16)
+		^ (uint64)(size_t)&t;
+#endif
 	do {
 		// splitmix64: every bit of the input reaches every bit of the output
 		x += 0x9E3779B97F4A7C15ULL;
-		unsigned __int64 z = x;
+		uint64 z = x;
 		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
 		z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
 		z ^= z >> 31;
@@ -142,6 +175,7 @@ static bool GhOnline_LaunchedFromHlsr() {
 	char szPipe[260] = { 0 };
 	char szToken[80] = { 0 };
 	bool bYes = false;
+#ifdef WIN32
 	DWORD n = GetEnvironmentVariableA("HLSR_PRESENCE_PIPE", szPipe, sizeof(szPipe));
 	if (n > 0 && n < sizeof(szPipe)) {
 		n = GetEnvironmentVariableA("HLSR_PRESENCE_TOKEN", szToken, sizeof(szToken));
@@ -149,6 +183,20 @@ static bool GhOnline_LaunchedFromHlsr() {
 	}
 	SecureZeroMemory(szPipe, sizeof(szPipe));
 	SecureZeroMemory(szToken, sizeof(szToken));
+#else
+	const char* envPipe = getenv("HLSR_PRESENCE_PIPE");
+	const char* envPort = getenv("HLSR_PRESENCE_PORT");
+	if ((envPipe && envPipe[0] && strlen(envPipe) < sizeof(szPipe)) ||
+		(envPort && envPort[0] && atoi(envPort) > 0)) {
+		const char* envToken = getenv("HLSR_PRESENCE_TOKEN");
+		if (envToken && strlen(envToken) < sizeof(szToken)) {
+			Q_strncpy(szToken, envToken, sizeof(szToken));
+			bYes = GhOnlineWire_IsLauncherToken(szToken, (int)strlen(szToken));
+		}
+	}
+	volatile char* vp = szPipe; for (size_t i = 0; i < sizeof(szPipe); ++i) vp[i] = 0;
+	volatile char* vt = szToken; for (size_t i = 0; i < sizeof(szToken); ++i) vt[i] = 0;
+#endif
 	s_nLaunched = bYes ? 1 : 0;
 	return bYes;
 }

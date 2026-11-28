@@ -18,3 +18,6 @@
 // Called from VGui_Shutdown is not needed: the dialog is destroyed by a game
 // system's Shutdown, before VGui_Shutdown flushes deletions (cdll_client_int.cpp).
 void GhServerList_Open();
+
+// True while server.dll reports an active ghost-server connection.
+bool GhServerList_IsOnlineConnected();

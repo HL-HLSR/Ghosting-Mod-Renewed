@@ -42,9 +42,11 @@ CFLAGS = $(ARCH_FLAGS) $(CPPFLAGS) $(WARN_FLAGS) -fvisibility=$(SymbolVisibility
 # In -std=gnu++0x mode we get lots of errors about "error: narrowing conversion". -fpermissive
 # turns these into warnings in gcc, and -Wno-c++11-narrowing suppresses them entirely in clang 3.1+.
 ifeq ($(CXX),clang++)
-	CXXFLAGS = $(CFLAGS) -std=gnu++0x -Wno-c++11-narrowing -Wno-dangling-else
+	CXXFLAGS = $(CFLAGS) -std=gnu++0x -Wno-c++11-narrowing -Wno-dangling-else -fno-delete-null-pointer-checks
 else
-	CXXFLAGS = $(CFLAGS) -std=gnu++0x -fpermissive
+	# -fno-lifetime-dse is mandatory on GCC 6+ for Source Engine: C_BaseEntity::operator new
+	# zeroes allocated storage before the constructor runs; without it GCC eliminates memset().
+	CXXFLAGS = $(CFLAGS) -std=gnu++0x -fpermissive -fno-lifetime-dse -fno-delete-null-pointer-checks
 endif
 DEFINES += -DVPROF_LEVEL=1 -DGNUC -DNO_HOOK_MALLOC -DNO_MALLOC_OVERRIDE
 LDFLAGS = $(CFLAGS) $(GCC_ExtraLinkerFlags) $(OptimizerLevel)
@@ -326,7 +328,7 @@ else
 		$(QUIET_PREFIX) \
 		echo "---- $(lastword $(subst /, ,$<)) ----";\
 		mkdir -p $(OBJ_DIR) && \
-		$(CXX) $(CXXFLAGS) $(GENDEP_CXXFLAGS) -o $@ -c $<
+		$(if $(filter %.c,$<),$(CC) $(CFLAGS),$(CXX) $(CXXFLAGS)) $(GENDEP_CXXFLAGS) -o $@ -c $<
 endif
 
 ifneq "$(origin VALVE_NO_AUTO_P4)" "undefined"

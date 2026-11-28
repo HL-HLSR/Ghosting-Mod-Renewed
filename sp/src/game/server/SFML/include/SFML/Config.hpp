@@ -25,6 +25,13 @@
 #ifndef SFML_CONFIG_HPP
 #define SFML_CONFIG_HPP
 
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
+
 
 ////////////////////////////////////////////////////////////
 // Define the SFML version

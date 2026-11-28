@@ -10,7 +10,8 @@ $Macro OUTBINNAME	"client"
 // creategameprojects.bat перезаписывает проекты целиком, и ручная правка пути
 // после первого же пересоздания молча исчезала - сборка продолжала идти, DLL
 // продолжала появляться, но не там, где её запускает игра.
-$Macro OUTBINDIR	"$SRCDIR\..\..\..\ghosting 2013\ghostingmod\bin"
+$Macro OUTBINDIR	"$SRCDIR\..\..\..\ghosting 2013\ghostingmod\bin"	[$WIN32]
+$Macro OUTBINDIR	"$SRCDIR\..\..\linux\out\bin"						[$POSIX]
 $Macro DEVKITBINDIR	"$GAMENAME\bin"							[$X360]
 // It's important to include $GAMENAME in the generated_proto directory
 // to avoid race conditions when multiple games are in one solution.
@@ -381,6 +382,11 @@ $Project
 		$File	"gh_serverlist_net.cpp"
 		$File	"gh_serverlist_net.h"
 		$File	"gh_serverlist_proto.h"
+		// gh: Half-Life 2 20th Anniversary Desktop VGUI main menu & HLSR episode switching.
+		$File	"gh_episodes.cpp"
+		$File	"gh_episodes.h"
+		$File	"gh_mainmenu.cpp"
+		$File	"gh_mainmenu.h"
 		$File	"gh_emotes.cpp"
 		$File	"gh_emotes.h"
 		$File	"gh_hud_layout.h"

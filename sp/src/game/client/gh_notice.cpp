@@ -38,6 +38,7 @@
 //=========================================================================//
 #include "cbase.h"
 
+#ifdef WIN32
 // windows.h and the vgui headers disagree about a handful of macros: the
 // Win32 names are only used through their W/A forms below.
 #pragma warning(push)
@@ -49,6 +50,11 @@
 #undef CreateFont
 #undef GetClassName
 #undef CreateEvent
+#else
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include "ienginevgui.h"
 #include "filesystem.h"
@@ -65,6 +71,7 @@
 #include <vgui_controls/CheckButton.h>
 #include "gh_notice_logic.h"
 #include "gh_notice_text.h"
+#include "gh_mainmenu.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -91,9 +98,24 @@ static vgui::HFont GhNotice_Font(int tall)
 	{
 		s_bTried[tall] = true;
 		vgui::HFont font = vgui::surface()->CreateFont();
-		if (font && (vgui::surface()->SetFontGlyphSet(font, "Tahoma", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)
-			|| vgui::surface()->SetFontGlyphSet(font, "Arial", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)))
-			s_Fonts[tall] = font;
+		if (font)
+		{
+#ifdef WIN32
+			if (vgui::surface()->SetFontGlyphSet(font, "GorDIN", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)
+				|| vgui::surface()->SetFontGlyphSet(font, "Tahoma", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)
+				|| vgui::surface()->SetFontGlyphSet(font, "Arial", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS))
+				s_Fonts[tall] = font;
+#else
+			// Prefer the 20th Anniversary GorDIN custom font (native Cyrillic + Latin),
+			// falling back to a clean regular Linux sans-serif rather than Tahoma.
+			if (vgui::surface()->SetFontGlyphSet(font, "GorDIN", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)
+				|| vgui::surface()->SetFontGlyphSet(font, "DejaVu Sans", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)
+				|| vgui::surface()->SetFontGlyphSet(font, "Liberation Sans", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)
+				|| vgui::surface()->SetFontGlyphSet(font, "Noto Sans", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)
+				|| vgui::surface()->SetFontGlyphSet(font, "Arial", tall, 400, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS))
+				s_Fonts[tall] = font;
+#endif
+		}
 	}
 	return s_Fonts[tall];
 }
@@ -119,6 +141,7 @@ static int GhNotice_Leading(int fontTall)
 //-----------------------------------------------------------------------------
 static void GhNotice_OpenUrl(int url)
 {
+#ifdef WIN32
 	wchar_t wszWindows[MAX_PATH];
 	const UINT n = GetSystemWindowsDirectoryW(wszWindows, MAX_PATH);
 	if (!n || n >= MAX_PATH)
@@ -152,6 +175,35 @@ static void GhNotice_OpenUrl(int url)
 		DevMsg("[GH notice] link opened: %s\n", GhNotice_Url(url));
 	}
 #endif
+#else
+	const char* pszUrl = GhNotice_Url(url);
+	if (!pszUrl || !pszUrl[0])
+		return;
+#ifdef GH_NOTICE_LAB_HOOKS
+	DevMsg("[GH notice lab] link: would start xdg-open with %s\n", pszUrl);
+	return;
+#else
+	pid_t pid = fork();
+	if (pid == 0)
+	{
+		pid_t grand = fork();
+		if (grand == 0)
+		{
+			setsid();
+			unsetenv("LD_LIBRARY_PATH");
+			execlp("xdg-open", "xdg-open", pszUrl, (char*)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+	{
+		int status = 0;
+		waitpid(pid, &status, 0);
+		DevMsg("[GH notice] link opened: %s\n", pszUrl);
+	}
+#endif
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -162,6 +214,7 @@ static bool GhNotice_LaunchedByHlsrEnv()
 {
 	char szPipe[256];
 	char szToken[80];
+#ifdef WIN32
 	const DWORD nPipe = GetEnvironmentVariableA("HLSR_PRESENCE_PIPE", szPipe, sizeof(szPipe));
 	const DWORD nToken = GetEnvironmentVariableA("HLSR_PRESENCE_TOKEN", szToken, sizeof(szToken));
 	const bool bResult = GhNotice_LaunchedByHlsr(nPipe > 0 && nPipe < sizeof(szPipe) ? szPipe : NULL,
@@ -169,6 +222,17 @@ static bool GhNotice_LaunchedByHlsrEnv()
 	SecureZeroMemory(szPipe, sizeof(szPipe));
 	SecureZeroMemory(szToken, sizeof(szToken));
 	return bResult;
+#else
+	const char* envPipe = getenv("HLSR_PRESENCE_PIPE");
+	const char* envToken = getenv("HLSR_PRESENCE_TOKEN");
+	szPipe[0] = 0; szToken[0] = 0;
+	if (envPipe) Q_strncpy(szPipe, envPipe, sizeof(szPipe));
+	if (envToken) Q_strncpy(szToken, envToken, sizeof(szToken));
+	const bool bResult = GhNotice_LaunchedByHlsr(szPipe[0] ? szPipe : NULL, szToken[0] ? szToken : NULL);
+	volatile char* vp = szPipe; for (size_t i = 0; i < sizeof(szPipe); ++i) vp[i] = 0;
+	volatile char* vt = szToken; for (size_t i = 0; i < sizeof(szToken); ++i) vt[i] = 0;
+	return bResult;
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -484,7 +548,7 @@ protected:
 			const wchar_t* label = i == 0 ? GH_NOTICE_SWITCH_RU_LABEL : GH_NOTICE_SWITCH_EN_LABEL;
 			const int x = i == 0 ? 0 : LabelWide(GH_NOTICE_SWITCH_RU_LABEL) + m_nGap;
 			const bool bActive = GhNotice_SwitchIsRussian(item) == m_bRussian;
-			const Color c = bActive ? Color(255, 255, 255, 255) : item == m_eHover ? Color(205, 205, 205, 255) : Color(125, 125, 125, 255);
+			const Color c = bActive ? Color(255, 255, 255, 255) : item == m_eHover ? Color(225, 225, 225, 255) : Color(185, 185, 185, 255);
 			vgui::surface()->DrawSetTextColor(c);
 			vgui::surface()->DrawSetTextPos(x, y);
 			vgui::surface()->DrawPrintText(label, 2);
@@ -868,6 +932,8 @@ private:
 	static bool MenuReady()
 	{
 		if (!enginevgui->IsGameUIVisible() || engine->IsDrawingLoadingImage() || engine->IsPlayingDemo())
+			return false;
+		if (!GhMainMenu_IsSettled())
 			return false;
 		if (engine->IsConnected() && !(engine->IsInGame() && engine->IsLevelMainMenuBackground()))
 			return false;

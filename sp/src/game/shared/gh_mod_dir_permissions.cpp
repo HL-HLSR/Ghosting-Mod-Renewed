@@ -8,6 +8,7 @@
 // client.dll and server.dll: whichever loads first patches; both load before the server game starts.
 // The new names live in process heap blocks that are never freed, so the table outlives both DLLs.
 // Plain Win32 (no cbase.h, no precompiled header).
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <string.h>
@@ -99,3 +100,6 @@ struct Patch {
 // 1 patched here, 2 already patched by the other game DLL, -1 no 32-bit engine.dll with .data and .rdata,
 // -2 table not found (or not exactly one), -3 no memory.
 int GhModDirPermissionsState() { return s_state; }
+#else
+int GhModDirPermissionsState() { return 0; }
+#endif

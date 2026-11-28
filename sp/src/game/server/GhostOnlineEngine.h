@@ -3,7 +3,7 @@
 #include "GhostOnlineRun.h"
 #include "GhostUtils.h"
 #include "tier0/threadtools.h"
-#include "SFML\include\SFML\Network.hpp"
+#include "SFML/include/SFML/Network.hpp"
 #include "gh_online_wire.h"
 #pragma once
 

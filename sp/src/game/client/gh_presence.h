@@ -28,4 +28,17 @@
 // flTicks is the run length in engine ticks, exactly as the server counted it.
 void GhPresence_SetTimerState(bool bRunning, bool bCompleted, float flTicks);
 
+// Episode status pushed by HLSR after handshake: returns true if HLSR reported
+// authoritative episode availability over the presence pipe.
+bool GhPresence_GetLauncherEpisodes(bool& bOutEp1, bool& bOutEp2);
+
+// True if the connected HLSR launcher advertised in-menu episode.switch support.
+bool GhPresence_CanSwitchEpisode();
+
+// Ask HLSR to switch to target ("hl2", "ep1", or "ep2") after the process exits.
+bool GhPresence_RequestEpisodeSwitch(const char* pszTarget);
+
+// Consumes HLSR's {"type":"episode.switching"} acknowledgement once arrived.
+bool GhPresence_ConsumeEpisodeSwitchingAck();
+
 #endif // GH_PRESENCE_H

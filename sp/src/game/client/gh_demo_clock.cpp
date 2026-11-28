@@ -1,3 +1,4 @@
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -212,3 +213,14 @@ void Uninstall() {
     std::lock_guard<GhMutex> drain(state.mutex);
 }
 }}
+#else
+#include <stddef.h>
+#include "gh_demo_clock.h"
+
+namespace sgt { namespace demo_clock {
+int Arm() { return 0; }
+void Disarm() {}
+const char* ReadError() { return NULL; }
+void Uninstall() {}
+}}
+#endif

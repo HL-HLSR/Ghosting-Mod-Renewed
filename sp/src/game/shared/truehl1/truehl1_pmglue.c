@@ -33,6 +33,9 @@
  */
 #include <stdarg.h>
 #include <stddef.h>
+#ifndef _WIN32
+#define _vsnprintf vsnprintf
+#endif
 #include <stdio.h>
 #include <string.h>
 

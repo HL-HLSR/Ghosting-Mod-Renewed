@@ -83,6 +83,7 @@
  **********************************************************************/
 
 #include "cbase.h"
+#ifdef _WIN32
 #pragma warning( disable : 4005 )
 #include "StackWalker.h"
 #include <stdio.h>
@@ -1472,3 +1473,4 @@ void StackWalker::OnOutput(LPCSTR buffer)
 {
 	OutputDebugStringA(buffer);
 }
+#endif // _WIN32

@@ -27,9 +27,9 @@
 ////////////////////////////////////////////////////////////
 #include "cbase.h"
 #pragma warning( disable : 4005 )
-#include "include\SFML\Packet.hpp"
+#include "include/SFML/Packet.hpp"
 #include "NetworkSocketImpl.hpp"
-#include "include\SFML\String.hpp"
+#include "include/SFML/String.hpp"
 #include <cstring>
 #include <cwchar>
 

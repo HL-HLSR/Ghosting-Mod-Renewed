@@ -13,10 +13,23 @@
 #include <deque>
 #include <string>
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <ctype.h>
 #include <new>
 #include <memory>
+
+#ifndef _WIN32
+template<size_t N>
+static int sprintf_s(char (&buf)[N], const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int r = vsnprintf(buf, N, fmt, ap);
+    va_end(ap);
+    if (N > 0) buf[N - 1] = 0;
+    return r;
+}
+#endif
 
 namespace {
 template<size_t N> void Copy(char (&out)[N], const char* in) {

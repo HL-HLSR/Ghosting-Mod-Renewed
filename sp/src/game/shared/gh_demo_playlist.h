@@ -1,5 +1,11 @@
 #pragma once
 #include "gh_demo_recording.h"
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
 #include <vector>
 #include <stdint.h>
 

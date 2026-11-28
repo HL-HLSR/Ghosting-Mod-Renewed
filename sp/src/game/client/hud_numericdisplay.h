@@ -44,6 +44,7 @@ protected:
 	virtual void PaintLabel();
 
 	virtual void PaintNumbers(vgui::HFont font, int xpos, int ypos, int value);
+	int ComputeRequiredWide( int nBaseWide );
 
 protected:
 

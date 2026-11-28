@@ -74,12 +74,38 @@ public:
 	void MsgFunc_GhostPlaySound(bf_read &msg);
 	void MsgFunc_GhostSpectate(bf_read &msg);
 
+	virtual void ApplySchemeSettings(IScheme *pScheme);
+	virtual void OnThink();
 	virtual void Paint();
 
 	// True while any tracked player carries a race status/runner flag.
 	bool RaceActive();
 
 private:
+	struct RowPrep {
+		int ghostIdx;
+		wchar_t name[64];
+		bool sameMap;
+		wchar_t arrow;
+		wchar_t mid[48];	// distance ("42m") when on the same map, else the map name
+		wchar_t status[64];	// fits "SPECTATING <name>"
+	};
+	struct LayoutMetrics {
+		int nRows;
+		int fontTall;
+		int rowStep;
+		int padY;
+		int col1;
+		int col2;
+		int col3;
+		int arrowW;
+		int smallGap;
+		int wantWide;
+		int wantTall;
+		bool bRace;
+	};
+	bool ComputeLayout(RowPrep *rows, int maxRows, LayoutMetrics &out);
+
 	int initialTall;
 	struct GhostData {
 		size_t runPtr;
@@ -104,7 +130,7 @@ protected:
 		"HudNumbersGlow");
 	CPanelAnimationVar(HFont, m_hSmallNumberFont, "SmallNumberFont", 
 		"HudNumbersSmall");
-	CPanelAnimationVar(HFont, m_hTextFont, "TextFont", "Default");
+	CPanelAnimationVar(HFont, m_hTextFont, "TextFont", "GhostHudFont");
 
 	CPanelAnimationVar(Color, m_GhostNameColor, "GhostNameColor", "FgColor");
 	CPanelAnimationVar(Color, m_GhostDirColor, "GhostDirColor", "255 255 255 150");
@@ -147,6 +173,15 @@ void GhostHud::Init()
 	HOOK_HUD_MESSAGE(GhostHud, GhostPlaySound);
 	HOOK_HUD_MESSAGE(GhostHud, GhostSpectate);
 	initialTall = 48;
+}
+
+void GhostHud::ApplySchemeSettings(IScheme *pScheme)
+{
+	BaseClass::ApplySchemeSettings(pScheme);
+	if (!m_hTextFont || surface()->GetFontTall(m_hTextFont) <= 0)
+		m_hTextFont = pScheme->GetFont("GhostHudFont", true);
+	if (!m_hTextFont || surface()->GetFontTall(m_hTextFont) <= 0)
+		m_hTextFont = pScheme->GetFont("Default", true);
 }
 
 // Race: the host tells us to load the shared start save so everyone begins from
@@ -345,7 +380,8 @@ void EllipsString(T(&newString)[nSize], char *pszString, int nMaxLen, bool bBack
 
 	if (nMaxLen > nStrLen)
 	{
-		memcpy_s(newString, nSize, pszString, nStrLen);
+		size_t copyLen = (size_t)nStrLen < nSize ? (size_t)nStrLen : nSize;
+		memcpy(newString, pszString, copyLen);
 		return;
 	}
 
@@ -368,7 +404,8 @@ void EllipsString(T(&newString)[nSize], char *pszString, int nMaxLen, bool bBack
 			else
 				pszNewString[i] = NULL;
 
-			memcpy_s(newString, nSize, pszNewString, sizeof(newString));
+	size_t copyLen = sizeof(pszNewString) < nSize ? sizeof(pszNewString) : nSize;
+	memcpy(newString, pszNewString, copyLen);
 }
 
 // Nicks arrive as UTF-8 while the cut counts BYTES (so do the buffers on the
@@ -408,32 +445,59 @@ static void TrimToCharBoundary(char* pszText)
 	// else the last character is complete - keep it
 }
 
+// Truncate a UTF-8 string to at most nMaxChars Unicode codepoints and append
+// "..." if it was shortened. Counting codepoints instead of raw bytes keeps
+// Cyrillic and Latin nicknames at the same visual budget (12 bytes used to
+// cut Cyrillic names to only 6 letters).
+static void TruncateUtf8ByChars(char* pszText, int nMaxChars, int nBufSize)
+{
+	int nChars = 0;
+	int nCutByte = -1;
+	for (int i = 0; pszText[i] != '\0'; i++)
+	{
+		if (((unsigned char)pszText[i] & 0xC0) != 0x80)
+		{
+			if (nChars == nMaxChars)
+			{
+				nCutByte = i;
+				break;
+			}
+			nChars++;
+		}
+	}
+	if (nCutByte >= 0)
+	{
+		pszText[nCutByte] = '\0';
+		TrimToCharBoundary(pszText);
+		Q_strncat(pszText, "...", nBufSize, COPY_ALL_CHARACTERS);
+	}
+}
+
 template<class T, size_t nSize>
 void GetCurrentMap(T(&mapName)[nSize])
 {
-	memset(mapName, NULL, nSize);
-	memcpy(mapName, engine->GetLevelName() + 5, nSize);
+	memset(mapName, 0, nSize);
+	const char *pszLevel = engine->GetLevelName();
+	if (!pszLevel || Q_strlen(pszLevel) <= 9)
+		return;
+	Q_strncpy(mapName, pszLevel + 5, nSize);
 
 	int nStrLen = strlen(mapName);
-
-	memset(mapName + nStrLen - 4, NULL, 4);
+	if (nStrLen > 4)
+		mapName[nStrLen - 4] = '\0';
 }
 
-void GhostHud::Paint(void) {
-	surface()->DrawSetTextFont(m_hTextFont);
-	surface()->DrawSetTextColor(GetFgColor());
-	int size = ghosts.Count();
-	if (size <= 0)
-		return;
+bool GhostHud::ComputeLayout(RowPrep *rows, int maxRows, LayoutMetrics &out)
+{
+	const int size = ghosts.Count();
+	if (size <= 0 || !m_hTextFont)
+		return false;
 
-	if (!gh_hud_custom.GetBool())
-		SetTall(size >= 3 ? initialTall + (15 * (size - 2)) : initialTall);
-
-	bool bRace = RaceActive();
+	out.bRace = RaceActive();
 
 	// Draw order: during a race put runners first (top of the list), spectators after.
 	CUtlVector<int> order;
-	if (bRace) {
+	if (out.bRace) {
 		for (int i = 0; i < size; i++) if (ghosts[i].isRunner) order.AddToTail(i);
 		for (int i = 0; i < size; i++) if (!ghosts[i].isRunner) order.AddToTail(i);
 	} else {
@@ -441,26 +505,28 @@ void GhostHud::Paint(void) {
 	}
 
 	// Columns: [name] [arrow + distance | map] [race status]. We MEASURE the widest
-	// entry in each column and space the next column past it (with padding), so the
-	// text never overlaps regardless of nick length, font size or resolution. The
-	// panel background is widened to fit.
-	const int nMaxNameLength = 12, nMaxMapLength = 16;
-	const int fontTall = surface()->GetFontTall(m_hTextFont);
-	const int pad = fontTall;			// gap between columns
-	const int smallGap = fontTall / 3;	// gap between the arrow and the distance
-	int arrowW = surface()->GetCharacterWidth(m_hTextFont, (int)L'→');
+	// entry in each column and space both columns and rows from the active font's
+	// real pixel metrics, so nicknames never overlap or clip at any resolution.
+	const int nMaxNameChars = 18, nMaxMapLength = 16;
+	const int fontTall = MAX(1, surface()->GetFontTall(m_hTextFont));
+	const int rowGap = MAX(2, fontTall / 5);
+	const int rowStep = fontTall + rowGap;
+	const int padX = MAX((int)text_xpos, MAX(6, fontTall / 2));
+	const int padY = MAX((int)text_ypos, MAX(4, fontTall / 3));
+	const int colGap = MAX(fontTall, 12);
+	const int smallGap = MAX(3, fontTall / 3);
+
+	static const wchar_t s_Arrows[4] = { L'↑', L'↓', L'←', L'→' };
+	int arrowW = 0;
+	for (int a = 0; a < 4; a++)
+	{
+		int aw = surface()->GetCharacterWidth(m_hTextFont, (int)s_Arrows[a]);
+		if (aw > arrowW) arrowW = aw;
+	}
 	if (arrowW < 6) arrowW = fontTall;
 
-	struct RowPrep {
-		wchar_t name[48];
-		bool sameMap;
-		wchar_t arrow;
-		wchar_t mid[48];	// distance ("42m") when on the same map, else the map name
-		wchar_t status[48];		// fits "SPECTATING <name>"
-	};
-	static RowPrep rows[64];
 	int nRows = order.Count();
-	if (nRows > 64) nRows = 64;
+	if (nRows > maxRows) nRows = maxRows;
 
 	char szCurMap[128];
 	GetCurrentMap(szCurMap);
@@ -469,17 +535,14 @@ void GhostHud::Paint(void) {
 	for (int oi = 0; oi < nRows; oi++) {
 		int i = order[oi];
 		RowPrep& rp = rows[oi];
+		rp.ghostIdx = i;
 
-		// Cut at a character boundary BEFORE the dots go on. Trimming after
-		// EllipsString only ever saw the final '.', so a letter split at the
-		// byte limit stayed in the middle as a '?'; and 13/14-byte nicks got
-		// only one or two dots. Nicks that fit are left exactly as they are.
 		char el[256];
 		Q_strncpy(el, ghosts[i].name, sizeof(el));
 		// A -truehl1 runner's name ends in the [GoldSrc] tag, and the tag is what
 		// the list is there to show: cut with the rest, "ScriptedSnark [GoldSrc]"
-		// lost it entirely. It is set aside, the name is cut as usual and the tag
-		// goes back on whole: "ScriptedSnar... [GoldSrc]".
+		// lost it entirely. Set it aside, cap the name by UTF-8 characters, then
+		// re-attach the tag whole.
 		char szTag[16];
 		szTag[0] = '\0';
 		const int nTagLen = (int)sizeof(GH_GOLDSRC_TAG) - 1;
@@ -488,15 +551,11 @@ void GhostHud::Paint(void) {
 			Q_strncpy(szTag, el + nFullLen - nTagLen, sizeof(szTag));
 			el[nFullLen - nTagLen] = '\0';
 		}
-		if (Q_strlen(el) > nMaxNameLength) {
-			el[nMaxNameLength] = '\0';
-			TrimToCharBoundary(el);
-			Q_strncat(el, "...", sizeof(el), COPY_ALL_CHARACTERS);
-		}
+		TruncateUtf8ByChars(el, nMaxNameChars, sizeof(el));
 		Q_strncat(el, szTag, sizeof(el), COPY_ALL_CHARACTERS);
 		g_pVGuiLocalize->ConvertANSIToUnicode(el, rp.name, sizeof(rp.name));
 
-		rp.sameMap = (Q_strcmp(szCurMap, ghosts[i].map) == 0);
+		rp.sameMap = (szCurMap[0] != '\0' && Q_strcmp(szCurMap, ghosts[i].map) == 0);
 		rp.arrow = L'?';
 		rp.mid[0] = 0;
 		if (rp.sameMap) {
@@ -505,7 +564,7 @@ void GhostHud::Paint(void) {
 			else if ((flAdy >= 130 && flAdy <= 180) || (flAdy <= -130 && flAdy >= -180)) rp.arrow = L'↓';
 			else if (flAdy < 0)                                                    rp.arrow = L'←';
 			else if (flAdy > 0)                                                    rp.arrow = L'→';
-			swprintf(rp.mid, L"%im", (int)(ghosts[i].flDistance * 0.019f));
+			V_snwprintf(rp.mid, ARRAYSIZE(rp.mid), L"%im", (int)(ghosts[i].flDistance * 0.019f));
 		} else {
 			char mapEl[256];
 			EllipsString(mapEl, ghosts[i].map, nMaxMapLength, true);
@@ -515,7 +574,7 @@ void GhostHud::Paint(void) {
 		// Status column: race status, or "SPECTATING <name>" when this player is
 		// watching a ghost (spectate takes precedence - it's the current activity).
 		if (ghosts[i].spectating[0]) {
-			char spec[48];
+			char spec[64];
 			Q_snprintf(spec, sizeof(spec), "SPECTATING %s", ghosts[i].spectating);
 			g_pVGuiLocalize->ConvertANSIToUnicode(spec, rp.status, sizeof(rp.status));
 		} else {
@@ -533,49 +592,87 @@ void GhostHud::Paint(void) {
 		}
 	}
 
-	const int col1 = (int)text_xpos;			// name
-	const int col2 = col1 + nameMaxW + pad;		// arrow + distance / map
-	const int col3 = col2 + midMaxW + pad;		// race status
-	int wantWide = (statusMaxW > 0 ? col3 + statusMaxW : col2 + midMaxW) + pad;
-	if (!gh_hud_custom.GetBool() && GetWide() != wantWide)
-		SetWide(wantWide);
+	out.nRows = nRows;
+	out.fontTall = fontTall;
+	out.rowStep = rowStep;
+	out.padY = padY;
+	out.arrowW = arrowW;
+	out.smallGap = smallGap;
+	out.col1 = padX;
+	out.col2 = out.col1 + nameMaxW + colGap;
+	out.col3 = out.col2 + midMaxW + colGap;
+	out.wantWide = (statusMaxW > 0 ? out.col3 + statusMaxW : out.col2 + midMaxW) + padX;
+	const int contentTall = nRows * rowStep - rowGap;
+	out.wantTall = padY + contentTall + padY;
+	return true;
+}
 
-	float yPos = text_ypos;
-	for (int oi = 0; oi < nRows; oi++) {
-		int i = order[oi];
+void GhostHud::OnThink()
+{
+	BaseClass::OnThink();
+	if (gh_hud_custom.GetBool() || ghosts.Count() <= 0)
+		return;
+
+	static RowPrep rows[64];
+	LayoutMetrics m;
+	if (!ComputeLayout(rows, ARRAYSIZE(rows), m))
+		return;
+
+	if (GetWide() != m.wantWide || GetTall() != m.wantTall)
+		SetSize(m.wantWide, m.wantTall);
+}
+
+void GhostHud::Paint(void) {
+	if (ghosts.Count() <= 0 || !m_hTextFont)
+		return;
+
+	surface()->DrawSetTextFont(m_hTextFont);
+	surface()->DrawSetTextColor(GetFgColor());
+
+	static RowPrep rows[64];
+	LayoutMetrics m;
+	if (!ComputeLayout(rows, ARRAYSIZE(rows), m))
+		return;
+
+	if (!gh_hud_custom.GetBool() && (GetWide() != m.wantWide || GetTall() != m.wantTall))
+		SetSize(m.wantWide, m.wantTall);
+
+	int yPos = m.padY;
+	for (int oi = 0; oi < m.nRows; oi++) {
 		RowPrep& rp = rows[oi];
+		int i = rp.ghostIdx;
 
 		// Spectators are dimmed while a race is running; everyone else is opaque.
-		int alpha = (bRace && !ghosts[i].isRunner) ? 70 : 255;
+		int alpha = (m.bRace && !ghosts[i].isRunner) ? 70 : 255;
 		Color cName(m_GhostNameColor.r(), m_GhostNameColor.g(), m_GhostNameColor.b(), alpha);
 		Color cDir (m_GhostDirColor.r(),  m_GhostDirColor.g(),  m_GhostDirColor.b(),  (alpha * m_GhostDirColor.a()) / 255);
 		Color cDist(m_GhostDistColor.r(), m_GhostDistColor.g(), m_GhostDistColor.b(), (alpha * m_GhostDistColor.a()) / 255);
 		Color cMap (m_GhostMapColor.r(),  m_GhostMapColor.g(),  m_GhostMapColor.b(),  (alpha * m_GhostMapColor.a()) / 255);
 
 		surface()->DrawSetTextColor(cName);
-		surface()->DrawSetTextPos(col1, (int)yPos);
+		surface()->DrawSetTextPos(m.col1, yPos);
 		surface()->DrawPrintText(rp.name, wcslen(rp.name));
 
 		if (rp.sameMap) {
 			surface()->DrawSetTextColor(cDir);
-			surface()->DrawSetTextPos(col2, (int)yPos);
+			surface()->DrawSetTextPos(m.col2, yPos);
 			surface()->DrawUnicodeChar(rp.arrow);
 			surface()->DrawSetTextColor(cDist);
-			surface()->DrawSetTextPos(col2 + arrowW + smallGap, (int)yPos);
-			surface()->DrawUnicodeString(rp.mid);	// distance in meters
+			surface()->DrawSetTextPos(m.col2 + m.arrowW + m.smallGap, yPos);
+			surface()->DrawPrintText(rp.mid, wcslen(rp.mid));	// distance in meters
 		} else {
 			surface()->DrawSetTextColor(cMap);
-			surface()->DrawSetTextPos(col2, (int)yPos);
+			surface()->DrawSetTextPos(m.col2, yPos);
 			surface()->DrawPrintText(rp.mid, wcslen(rp.mid));	// map name
 		}
 
 		if (rp.status[0]) {
 			surface()->DrawSetTextColor(Color(255, 220, 70, alpha));
-			surface()->DrawSetTextPos(col3, (int)yPos);
+			surface()->DrawSetTextPos(m.col3, yPos);
 			surface()->DrawPrintText(rp.status, wcslen(rp.status));
 		}
 
-		yPos += 15.0f;
+		yPos += m.rowStep;
 	}
 }
 

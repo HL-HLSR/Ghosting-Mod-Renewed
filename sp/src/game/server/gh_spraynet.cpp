@@ -17,7 +17,7 @@
 #include "player.h"
 #include "gh_spray_blob.h"
 
-#include "SFML\include\SFML\Network.hpp"
+#include "SFML/include/SFML/Network.hpp"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

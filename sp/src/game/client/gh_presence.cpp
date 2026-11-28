@@ -30,19 +30,34 @@
 #include "tier1/utlstring.h"
 #include "tier0/threadtools.h"
 
+#ifdef WIN32
 #pragma warning(push)
 #pragma warning(disable: 4005)
-#ifdef WIN32
 #include <windows.h>
-#endif
 #pragma warning(pop)
+typedef HANDLE GhPipeHandle;
+#define GH_PIPE_INVALID INVALID_HANDLE_VALUE
+static inline void GhPipe_Close(GhPipeHandle h) { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+#else
+#include <stdlib.h>
+#include <unistd.h>
+#include <poll.h>
+#include <errno.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+typedef int GhPipeHandle;
+#define GH_PIPE_INVALID (-1)
+static inline void GhPipe_Close(GhPipeHandle h) { if (h >= 0) close(h); }
+#endif
 #include "gh_thread_shutdown.h"
 #include "gh_emote_name.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#ifdef WIN32
+#if defined(WIN32) || defined(POSIX)
 
 //-----------------------------------------------------------------------------
 // Shared snapshot: written by the game frame, read by the worker thread.
@@ -159,6 +174,12 @@ static volatile long s_nPipeFresh = 0;
 // set (Cyrillic, 7TV's other punctuation) go out only while this is at least
 // GH_EMOTE_NAMES_WIDE; see gh_emote_name.h.
 static volatile long s_nLauncherEmoteNames = 0;
+// Episode availability and switch capability pushed by HLSR right after hello.
+static volatile long s_nLauncherEpKnown = 0;
+static volatile long s_nLauncherEp1 = 0;
+static volatile long s_nLauncherEp2 = 0;
+static volatile long s_nLauncherEpCanSwitch = 0;
+static volatile long s_nLauncherEpSwitchAck = 0;
 
 static CInterlockedInt s_bThreadRun;
 static CInterlockedInt s_nThreadAlive;
@@ -249,6 +270,7 @@ static int GhPresence_FpsMax()
 //-----------------------------------------------------------------------------
 static bool GhPresence_ReadEnvironment()
 {
+#ifdef WIN32
 	DWORD n = GetEnvironmentVariableA("HLSR_PRESENCE_PIPE", s_szPipe, sizeof(s_szPipe));
 	if (n == 0 || n >= sizeof(s_szPipe))
 		return false;
@@ -256,6 +278,21 @@ static bool GhPresence_ReadEnvironment()
 	n = GetEnvironmentVariableA("HLSR_PRESENCE_TOKEN", s_szToken, sizeof(s_szToken));
 	if (n != 64)
 		return false;
+#else
+	const char* envPort = getenv("HLSR_PRESENCE_PORT");
+	const char* envPipe = getenv("HLSR_PRESENCE_PIPE");
+	if (envPort && envPort[0] && atoi(envPort) > 0 && atoi(envPort) <= 65535) {
+		Q_snprintf(s_szPipe, sizeof(s_szPipe), "tcp:%d", atoi(envPort));
+	} else if (envPipe && envPipe[0] && Q_strncmp(envPipe, "\\\\.\\pipe\\", 9) != 0 && strlen(envPipe) < sizeof(s_szPipe)) {
+		Q_strncpy(s_szPipe, envPipe, sizeof(s_szPipe));
+	} else {
+		return false;
+	}
+	const char* envTok = getenv("HLSR_PRESENCE_TOKEN");
+	if (!envTok || strlen(envTok) != 64)
+		return false;
+	Q_strncpy(s_szToken, envTok, sizeof(s_szToken));
+#endif
 	for (const char* p = s_szToken; *p; ++p) {
 		bool hex = (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f');
 		if (!hex)
@@ -267,7 +304,11 @@ static bool GhPresence_ReadEnvironment()
 	// Not GetTickCount(): tier0 redirects it through VCR mode, and the import
 	// does not exist in a release client build. Plat_FloatTime() is the clock
 	// the rest of this file already uses.
+#ifdef WIN32
 	unsigned int a = (unsigned int)GetCurrentProcessId();
+#else
+	unsigned int a = (unsigned int)getpid();
+#endif
 	unsigned int b = (unsigned int)(Plat_FloatTime() * 1000.0);
 	Q_snprintf(s_szSession, sizeof(s_szSession), "%08x%08x", a, b);
 	return true;
@@ -280,19 +321,66 @@ static bool GhPresence_ReadEnvironment()
 // dropped, so a check here failed that write every time and the launcher never
 // saw "exited". A write stuck at shutdown is still bounded: GhJoinWorker cancels
 // it with CancelSynchronousIo.
-static bool GhPresence_WriteAll(HANDLE hPipe, const char* pszData, int nLength)
+static bool GhPresence_WriteAll(GhPipeHandle hPipe, const char* pszData, int nLength)
 {
 	int nSent = 0;
 	while (nSent < nLength) {
+#ifdef WIN32
 		DWORD written = 0;
 		if (!WriteFile(hPipe, pszData + nSent, (DWORD)(nLength - nSent), &written, NULL))
 			return false;	// includes ERROR_OPERATION_ABORTED from CancelSynchronousIo
 		if (written == 0)
 			return false;
 		nSent += (int)written;
+#else
+		ssize_t written = send(hPipe, pszData + nSent, (size_t)(nLength - nSent), MSG_NOSIGNAL);
+		if (written <= 0) {
+			if (written < 0 && errno == EINTR) continue;
+			return false;
+		}
+		nSent += (int)written;
+#endif
 	}
 	return true;
 }
+
+#ifndef WIN32
+static GhPipeHandle GhPipe_OpenPosix(const char* target)
+{
+	if (!target || !target[0]) return GH_PIPE_INVALID;
+	if (!Q_strncmp(target, "tcp:", 4)) {
+		int port = atoi(target + 4);
+		if (port <= 0 || port > 65535) return GH_PIPE_INVALID;
+		int fd = socket(AF_INET, SOCK_STREAM, 0);
+		if (fd < 0) return GH_PIPE_INVALID;
+		sockaddr_in addr;
+		memset(&addr, 0, sizeof(addr));
+		addr.sin_family = AF_INET;
+		addr.sin_port = htons((uint16_t)port);
+		addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		if (connect(fd, (const sockaddr*)&addr, sizeof(addr)) != 0) {
+			close(fd);
+			return GH_PIPE_INVALID;
+		}
+		return fd;
+	}
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0) return GH_PIPE_INVALID;
+	sockaddr_un addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	if (strlen(target) >= sizeof(addr.sun_path)) {
+		close(fd);
+		return GH_PIPE_INVALID;
+	}
+	Q_strncpy(addr.sun_path, target, sizeof(addr.sun_path));
+	if (connect(fd, (const sockaddr*)&addr, sizeof(addr)) != 0) {
+		close(fd);
+		return GH_PIPE_INVALID;
+	}
+	return fd;
+}
+#endif
 
 // Non-blocking drain of whatever the launcher has sent. Returns true if a
 // discord line was parsed, and puts its value in bOutConnected.
@@ -325,16 +413,25 @@ static int GhChat_JsonNumber(const char* pszLine, const char* pszKey)
 // bSkipping: inside a line that overflowed the buffer. Its tail must be thrown
 // away up to the next '\n', not parsed as a line of its own. bOutAnyLine: set
 // when any complete line arrived - the launcher is answering on this pipe.
-static bool GhPresence_PollAck(HANDLE hPipe, char* pszBuffer, int nBufferSize, int& nUsed,
+static bool GhPresence_PollAck(GhPipeHandle hPipe, char* pszBuffer, int nBufferSize, int& nUsed,
 	bool& bSkipping, bool& bOutConnected, bool& bOutAnyLine)
 {
 	bool bGot = false;
 	for (;;) {
+#ifdef WIN32
 		DWORD avail = 0;
 		if (!PeekNamedPipe(hPipe, NULL, 0, NULL, &avail, NULL))
 			return bGot;
 		if (avail == 0)
 			return bGot;
+#else
+		struct pollfd pfd;
+		pfd.fd = hPipe;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		if (poll(&pfd, 1, 0) <= 0 || !(pfd.revents & POLLIN))
+			return bGot;
+#endif
 
 		int room = nBufferSize - 1 - nUsed;
 		if (room <= 0) {
@@ -355,11 +452,18 @@ static bool GhPresence_PollAck(HANDLE hPipe, char* pszBuffer, int nBufferSize, i
 			room = nBufferSize - 1;
 			bSkipping = true;
 		}
+#ifdef WIN32
 		DWORD want = (avail < (DWORD)room) ? avail : (DWORD)room;
 		DWORD read = 0;
 		if (!ReadFile(hPipe, pszBuffer + nUsed, want, &read, NULL) || read == 0)
 			return bGot;
 		nUsed += (int)read;
+#else
+		ssize_t got = recv(hPipe, pszBuffer + nUsed, (size_t)room, MSG_DONTWAIT);
+		if (got <= 0)
+			return bGot;
+		nUsed += (int)got;
+#endif
 		pszBuffer[nUsed] = 0;
 
 		if (bSkipping) {
@@ -399,6 +503,18 @@ static bool GhPresence_PollAck(HANDLE hPipe, char* pszBuffer, int nBufferSize, i
 				const int nBytes = GhChat_JsonNumber(pszLine, "emoteNameBytes");
 				ThreadInterlockedExchange(&s_nLauncherEmoteNames,
 					(nNames >= GH_EMOTE_NAMES_WIDE && nBytes >= GH_EMOTE_NAME_MAX_BYTES) ? nNames : 0);
+			}
+			else if (Q_strstr(pszLine, "\"type\":\"episodes\"")) {
+				const long ep1 = (Q_strstr(pszLine, "\"ep1\":true") != NULL) ? 1 : 0;
+				const long ep2 = (ep1 && Q_strstr(pszLine, "\"ep2\":true") != NULL) ? 1 : 0;
+				const long canSwitch = (Q_strstr(pszLine, "\"canSwitch\":true") != NULL) ? 1 : 0;
+				ThreadInterlockedExchange(&s_nLauncherEp1, ep1);
+				ThreadInterlockedExchange(&s_nLauncherEp2, ep2);
+				ThreadInterlockedExchange(&s_nLauncherEpCanSwitch, canSwitch);
+				ThreadInterlockedExchange(&s_nLauncherEpKnown, 1);
+			}
+			else if (Q_strstr(pszLine, "\"type\":\"episode.switching\"")) {
+				ThreadInterlockedExchange(&s_nLauncherEpSwitchAck, 1);
 			}
 			else if (Q_strstr(pszLine, "\"type\":\"emote.ready\"")) {
 				char szName[48];
@@ -519,7 +635,7 @@ static unsigned GhPresenceWorker(void*)
 {
 	s_nThreadAlive = 1;
 
-	HANDLE hPipe = INVALID_HANDLE_VALUE;
+	GhPipeHandle hPipe = GH_PIPE_INVALID;
 	double dNextAttempt = 0.0;
 	double dNextSend = 0.0;
 	unsigned int nSeq = 0;
@@ -560,10 +676,11 @@ static unsigned GhPresenceWorker(void*)
 	int iChatOldest = 0;
 
 	while (s_bThreadRun) {
-		if (hPipe == INVALID_HANDLE_VALUE) {
+		if (hPipe == GH_PIPE_INVALID) {
 			// No launcher, so nobody has said what it accepts. Whoever answers
 			// the next connect may be a different (older) launcher.
 			ThreadInterlockedExchange(&s_nLauncherEmoteNames, 0);
+			ThreadInterlockedExchange(&s_nLauncherEpCanSwitch, 0);
 			if (Plat_FloatTime() < dNextAttempt) { ThreadSleep(200); continue; }
 			dNextAttempt = Plat_FloatTime() + 5.0;
 
@@ -572,9 +689,13 @@ static unsigned GhPresenceWorker(void*)
 			// as us (the default for a pipe client is SecurityImpersonation).
 			// Nothing here needs more: the launcher is told who we are by the
 			// token in hello, not by impersonating this process.
+#ifdef WIN32
 			hPipe = CreateFileA(s_szPipe, GENERIC_READ | GENERIC_WRITE, 0, NULL,
 				OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
-			if (hPipe == INVALID_HANDLE_VALUE)
+#else
+			hPipe = GhPipe_OpenPosix(s_szPipe);
+#endif
+			if (hPipe == GH_PIPE_INVALID)
 				continue;
 
 			char szHello[256];
@@ -582,8 +703,8 @@ static unsigned GhPresenceWorker(void*)
 				"{\"v\":1,\"type\":\"hello\",\"token\":\"%s\",\"session\":\"%s\"}\n",
 				s_szToken, s_szSession);
 			if (!GhPresence_WriteAll(hPipe, szHello, Q_strlen(szHello))) {
-				CloseHandle(hPipe);
-				hPipe = INVALID_HANDLE_VALUE;
+				GhPipe_Close(hPipe);
+				hPipe = GH_PIPE_INVALID;
 				continue;
 			}
 			nIn = 0;
@@ -660,8 +781,8 @@ static unsigned GhPresenceWorker(void*)
 			if (!GhPresence_WriteAll(hPipe, szLine, Q_strlen(szLine))) {
 				if (bLinkAcked)
 					ThreadInterlockedExchange(&s_nLinkEvent, GH_LINK_EVENT_LOST);
-				CloseHandle(hPipe);
-				hPipe = INVALID_HANDLE_VALUE;
+				GhPipe_Close(hPipe);
+				hPipe = GH_PIPE_INVALID;
 				bAckConnected = false;
 				bLinkAcked = false;
 				continue;
@@ -705,8 +826,8 @@ static unsigned GhPresenceWorker(void*)
 				GhEmotes_NoteDroppedResolve(out.Get());
 				if (bLinkAcked)
 					ThreadInterlockedExchange(&s_nLinkEvent, GH_LINK_EVENT_LOST);
-				CloseHandle(hPipe);
-				hPipe = INVALID_HANDLE_VALUE;
+				GhPipe_Close(hPipe);
+				hPipe = GH_PIPE_INVALID;
 				bAckConnected = false;
 				bLinkAcked = false;
 				break;
@@ -716,7 +837,7 @@ static unsigned GhPresenceWorker(void*)
 		ThreadSleep(100);
 	}
 
-	if (hPipe != INVALID_HANDLE_VALUE) {
+	if (hPipe != GH_PIPE_INVALID) {
 		// Say goodbye so the launcher clears the game part of the presence at
 		// once instead of waiting for the pipe to fall over.
 		char szBye[192];
@@ -727,7 +848,7 @@ static unsigned GhPresenceWorker(void*)
 			"\"timerElapsedMilliseconds\":null}\n",
 			s_szSession, nSeq++);
 		GhPresence_WriteAll(hPipe, szBye, Q_strlen(szBye));
-		CloseHandle(hPipe);
+		GhPipe_Close(hPipe);
 	}
 
 	free(szIn);
@@ -2212,8 +2333,49 @@ private:
 
 static CGhPresenceSystem s_GhPresenceSystem;
 
+bool GhPresence_GetLauncherEpisodes(bool& bOutEp1, bool& bOutEp2)
+{
+	if (!s_nLauncherEpKnown)
+		return false;
+	bOutEp1 = (s_nLauncherEp1 != 0);
+	bOutEp2 = (s_nLauncherEp1 != 0) && (s_nLauncherEp2 != 0);
+	return true;
+}
+
+bool GhPresence_CanSwitchEpisode()
+{
+	return s_nLauncherEpCanSwitch != 0 && s_szSession[0] != 0;
+}
+
+bool GhPresence_RequestEpisodeSwitch(const char* pszTarget)
+{
+	if (!pszTarget || !pszTarget[0])
+		return false;
+	if (Q_strcmp(pszTarget, "hl2") != 0 && Q_strcmp(pszTarget, "ep1") != 0 && Q_strcmp(pszTarget, "ep2") != 0)
+		return false;
+	if (!GhPresence_CanSwitchEpisode())
+		return false;
+
+	ThreadInterlockedExchange(&s_nLauncherEpSwitchAck, 0);
+	char szLine[256];
+	Q_snprintf(szLine, sizeof(szLine),
+		"{\"v\":1,\"type\":\"episode.switch\",\"session\":\"%s\",\"target\":\"%s\"}\n",
+		s_szSession, pszTarget);
+	GhChat_QueueOut(szLine);
+	return true;
+}
+
+bool GhPresence_ConsumeEpisodeSwitchingAck()
+{
+	return ThreadInterlockedExchange(&s_nLauncherEpSwitchAck, 0) != 0;
+}
+
 #else // !WIN32
 
 void GhPresence_SetTimerState(bool, bool, float) {}
+bool GhPresence_GetLauncherEpisodes(bool&, bool&) { return false; }
+bool GhPresence_CanSwitchEpisode() { return false; }
+bool GhPresence_RequestEpisodeSwitch(const char*) { return false; }
+bool GhPresence_ConsumeEpisodeSwitchingAck() { return false; }
 
 #endif // WIN32

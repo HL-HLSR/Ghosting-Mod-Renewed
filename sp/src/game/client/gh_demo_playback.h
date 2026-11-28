@@ -6,8 +6,29 @@
 #include "gh_demo_viewer_state.h"
 #include "gh_demo_run_playlist.h"
 #include "gh_demo_restart_policy.h" // GhRun_StartsAtStartPoint
+#ifdef WIN32
 #include <wincrypt.h>
 #pragma comment(lib, "advapi32.lib")
+typedef HANDLE GhPlaybackFile;
+typedef LONG GhPlaybackAtomic;
+#define GH_PLAYBACK_INVALID_FILE INVALID_HANDLE_VALUE
+inline GhPlaybackAtomic GhPbExch(volatile GhPlaybackAtomic* p, GhPlaybackAtomic v) { return InterlockedExchange(p, v); }
+inline GhPlaybackAtomic GhPbInc(volatile GhPlaybackAtomic* p) { return InterlockedIncrement(p); }
+inline GhPlaybackAtomic GhPbLoad(volatile GhPlaybackAtomic* p) { return InterlockedCompareExchange(p, 0, 0); }
+inline void GhPbCloseFile(GhPlaybackFile f) { if (f != INVALID_HANDLE_VALUE) CloseHandle(f); }
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <errno.h>
+typedef int GhPlaybackFile;
+typedef long GhPlaybackAtomic;
+#define GH_PLAYBACK_INVALID_FILE (-1)
+inline GhPlaybackAtomic GhPbExch(volatile GhPlaybackAtomic* p, GhPlaybackAtomic v) { return __sync_lock_test_and_set(p, v); }
+inline GhPlaybackAtomic GhPbInc(volatile GhPlaybackAtomic* p) { return __sync_add_and_fetch(p, 1); }
+inline GhPlaybackAtomic GhPbLoad(volatile GhPlaybackAtomic* p) { return __sync_val_compare_and_swap(p, 0, 0); }
+inline void GhPbCloseFile(GhPlaybackFile f) { if (f >= 0) close(f); }
+#endif
 
 static ConVar gh_demo_map("gh_demo_map", "d1_trainstation_01", FCVAR_ARCHIVE | FCVAR_DONTRECORD,
     "Map for gh_demo_start when gh_demo_save is empty or missing. The first map of HL2, Episode One or Two means this game's first map.");
@@ -60,9 +81,9 @@ class CGhDemoPlayback : public GhViewer::CommandSink {
 public:
     CGhDemoPlayback() : m_recordedUntil(0), m_active(false), m_waiting(false), m_started(false), m_internal(false),
         m_pendingStart(false), m_waitingJoin(false), m_leaveFirst(false), m_index(0),
-        m_deadline(0), m_thread(NULL), m_cancel(0), m_verified(false), m_gate(this),
+        m_deadline(0), m_thread(NULL), m_threadDone(0), m_cancel(0), m_verified(false), m_gate(this),
         m_paused(false), m_controlsApplied(false), m_checkIndex(0),
-        m_checkedFile(INVALID_HANDLE_VALUE), m_transition(NULL), m_restoreRollback(false), m_checkTicks(-1),
+        m_checkedFile(GH_PLAYBACK_INVALID_FILE), m_transition(NULL), m_restoreRollback(false), m_checkTicks(-1),
         m_restoreAutorecord(false), m_previousAutorecord(0), m_allowCommands(false),
         m_stopObserved(false), m_playedAny(false), m_segmentGeneration(0),m_readyGeneration(0),
         m_hudResetGeneration(0),m_hudPaintGeneration(0),m_inputGeneration(0),
@@ -163,17 +184,19 @@ public:
     void Cancel(bool stop = true) {
         const bool playing = m_active;
         m_gate.Cancel(); m_navigation.Reset(); m_stopObserved=false; m_playedAny=false; m_presentation.Clear();
-        InterlockedExchange(&m_readyGeneration,0);
-        InterlockedExchange(&m_hudResetGeneration,0);InterlockedExchange(&m_hudPaintGeneration,0);InterlockedExchange(&m_inputGeneration,0);
+        GhPbExch(&m_readyGeneration,0);
+        GhPbExch(&m_hudResetGeneration,0);GhPbExch(&m_hudPaintGeneration,0);GhPbExch(&m_inputGeneration,0);
         m_active = m_waiting = m_started = m_pendingStart = m_waitingJoin = false;
-        InterlockedExchange(&m_cancel, 1);
+        GhPbExch(&m_cancel, 1);
+#ifdef WIN32
         typedef BOOL (WINAPI *CancelIoFn)(HANDLE);
         CancelIoFn cancelIo = (CancelIoFn)GetProcAddress(GetModuleHandleA("kernel32.dll"), "CancelSynchronousIo");
         if (m_thread && cancelIo) cancelIo((HANDLE)m_thread);
+#endif
         m_paused = false;
         if (m_transition) m_transition->Clear();
         for (size_t i = 0; i < m_lockedFiles.size(); ++i)
-            if (m_lockedFiles[i] != INVALID_HANDLE_VALUE) CloseHandle(m_lockedFiles[i]);
+            if (m_lockedFiles[i] != GH_PLAYBACK_INVALID_FILE) GhPbCloseFile(m_lockedFiles[i]);
         m_lockedFiles.clear();
         RestoreRollback();
         RestoreViewerSettings();
@@ -183,14 +206,14 @@ public:
         Cancel(false);
         // The hash worker owns only this object, OS handles and a bounded read;
         // finish before client.dll is unloaded, never while advancing playback.
-        if (m_thread) { ThreadWaitForObject((HANDLE)m_thread); ReapThread(); }
+        if (m_thread) { ThreadJoin(m_thread); ReapThread(); }
         delete m_transition; m_transition = NULL;
     }
     // Any playdemo/startdemos gets the camera rollback of gh_playdemo too: with the engine's
     // legacy rollback the local player is drawn at another time than the props, so a held
     // prop trails behind it and jumps (4 units on average, up to 71, at 700 u/s).
     void OnStarted(const char* demo) {
-        m_presentation.Clear();InterlockedExchange(&m_readyGeneration,0);
+        m_presentation.Clear();GhPbExch(&m_readyGeneration,0);
         // What this demo recorded that playback never runs (RecordedCommand): a playlist's segment was scanned
         // by its hash worker; any other demo (playdemo, timedemo, startdemos) is scanned here, before it plays.
         if (m_active && m_waiting && m_index < m_entryRecorded.size()) m_recorded = m_entryRecorded[m_index];
@@ -238,18 +261,18 @@ public:
     void ViewerConsole() { if(ThreadInMainThread()&&m_active&&m_transition)m_transition->ViewerConsole(); }
     void HudResetComplete() {
         if(!m_active)return;
-        const LONG generation=InterlockedCompareExchange(&m_segmentGeneration,0,0);
+        const GhPlaybackAtomic generation=GhPbLoad(&m_segmentGeneration);
         const unsigned input=m_presentation.ResetHud((unsigned)generation,
-            (unsigned)InterlockedCompareExchange(&m_hudResetGeneration,0,0),(unsigned)InterlockedCompareExchange(&m_inputGeneration,0,0));
-        InterlockedExchange(&m_readyGeneration,0);InterlockedExchange(&m_hudPaintGeneration,0);
-        InterlockedExchange(&m_inputGeneration,(LONG)input);InterlockedExchange(&m_hudResetGeneration,generation);
+            (unsigned)GhPbLoad(&m_hudResetGeneration),(unsigned)GhPbLoad(&m_inputGeneration));
+        GhPbExch(&m_readyGeneration,0);GhPbExch(&m_hudPaintGeneration,0);
+        GhPbExch(&m_inputGeneration,(GhPlaybackAtomic)input);GhPbExch(&m_hudResetGeneration,generation);
     }
     void RecordedInputDecoded() {
-        if(engine->IsPlayingDemo()&&engine->IsInGame())InterlockedExchange(&m_inputGeneration,InterlockedCompareExchange(&m_segmentGeneration,0,0));
+        if(engine->IsPlayingDemo()&&engine->IsInGame())GhPbExch(&m_inputGeneration,GhPbLoad(&m_segmentGeneration));
     }
     void HudPainted() {
         if(engine->IsPlayingDemo()&&engine->IsInGame()&&!engine->IsDrawingLoadingImage())
-            InterlockedExchange(&m_hudPaintGeneration,InterlockedCompareExchange(&m_segmentGeneration,0,0));
+            GhPbExch(&m_hudPaintGeneration,GhPbLoad(&m_segmentGeneration));
     }
     void BeginFrame() {
         // Render entry publishes no UI/cvar/engine-command changes.
@@ -258,8 +281,8 @@ public:
     void RenderedFrame() {
         if (!engine->IsInGame() || !engine->IsPlayingDemo()) return;
         if (!engine->IsDrawingLoadingImage() && C_BasePlayer::GetLocalPlayer()) {
-            const LONG generation=InterlockedCompareExchange(&m_segmentGeneration,0,0);
-            InterlockedExchange(&m_readyGeneration,generation);
+            const GhPlaybackAtomic generation=GhPbLoad(&m_segmentGeneration);
+            GhPbExch(&m_readyGeneration,generation);
             if (ThreadInMainThread()&&m_active&&m_transition&&gh_demo_seamless.GetBool())m_transition->Capture();
         }
     }
@@ -481,7 +504,7 @@ public:
                 "they play after the listed ones, unverified.\n", added, stem);
     }
     bool StartEntries(std::vector<GhDemo::PlaylistEntry>& entries, bool incomplete, const char* file) {
-        if (m_thread && ThreadWaitForObject((HANDLE)m_thread, true, 0) != WAIT_OBJECT_0) {
+        if (m_thread && !WorkerFinished()) {
             Warning("[GH demos] Previous hash check is stopping; try again shortly.\n"); return false;
         }
         Cancel(); ReapThread();
@@ -489,7 +512,7 @@ public:
         m_entries.swap(entries); m_active = true; m_end = NULL; m_endIndex = 0;
         m_last = Min(m_rangeLast, m_entries.size() - 1); m_index = Min(m_rangeFirst, m_last);
         m_rangeFirst = 0; m_rangeLast = (size_t)-1; // one SetRange for one load
-        m_lockedFiles.assign(m_entries.size(), INVALID_HANDLE_VALUE);
+        m_lockedFiles.assign(m_entries.size(), GH_PLAYBACK_INVALID_FILE);
         m_entryTicks.assign(m_entries.size(), -1);
         m_entryRecorded.assign(m_entries.size(), std::vector<Recorded>());
         if (!m_transition && enginevgui) m_transition = new CGhDemoTransition;
@@ -553,13 +576,13 @@ public:
     void Update() {
         if (!ThreadInMainThread()) return;
         if(m_active) {
-            const unsigned generation=(unsigned)InterlockedCompareExchange(&m_segmentGeneration,0,0);
-            const unsigned world=(unsigned)InterlockedCompareExchange(&m_readyGeneration,0,0);
+            const unsigned generation=(unsigned)GhPbLoad(&m_segmentGeneration);
+            const unsigned world=(unsigned)GhPbLoad(&m_readyGeneration);
             // Without a decoded recorded usercmd the hold still ends after about
             // a second of this segment's rendered world (demos M5).
             m_presentation.Observe(GhViewer::PresentationReady(generation,
-                (unsigned)InterlockedCompareExchange(&m_hudResetGeneration,0,0),(unsigned)InterlockedCompareExchange(&m_inputGeneration,0,0),
-                (unsigned)InterlockedCompareExchange(&m_hudPaintGeneration,0,0),world),generation&&world==generation,Plat_FloatTime());
+                (unsigned)GhPbLoad(&m_hudResetGeneration),(unsigned)GhPbLoad(&m_inputGeneration),
+                (unsigned)GhPbLoad(&m_hudPaintGeneration),world),generation&&world==generation,Plat_FloatTime());
         }
         if(m_active)ApplyAlignment();
         if(m_transition)m_transition->OwnerFrame(m_active&&m_presentation.Ready()&&engine->IsInGame()&&
@@ -620,7 +643,7 @@ public:
                 Msg("[GH demos] Session ready; save/load recording remains armed.\n");
             }
         }
-        if (m_thread && ThreadWaitForObject((HANDLE)m_thread, true, 0) == WAIT_OBJECT_0) {
+        if (m_thread && WorkerFinished()) {
             ReapThread();
             if (m_active) {
                 if (!m_verified) { Warning("[GH demos] %s\n", m_error); End(m_checkCode, m_checkIndex); Cancel(false); return; }
@@ -744,17 +767,28 @@ private:
         if (rollback.IsValid()&&rollback.GetInt()==0) rollback.SetValue(m_previousRollback);
         m_restoreRollback = false;
     }
+    bool WorkerFinished() {
+#ifdef WIN32
+        return m_thread && ThreadWaitForObject((HANDLE)m_thread, true, 0) == WAIT_OBJECT_0;
+#else
+        return m_thread && GhPbLoad(&m_threadDone) != 0;
+#endif
+    }
     void ReapThread() {
         if (!m_thread) return;
+#ifndef WIN32
+        ThreadJoin(m_thread);
+#endif
         ReleaseThreadHandle(m_thread); m_thread = NULL;
-        if (m_checkedFile != INVALID_HANDLE_VALUE) {
-            if (m_active && m_verified && !InterlockedCompareExchange(&m_cancel, 0, 0)) {
+        GhPbExch(&m_threadDone, 0);
+        if (m_checkedFile != GH_PLAYBACK_INVALID_FILE) {
+            if (m_active && m_verified && !GhPbLoad(&m_cancel)) {
                 m_lockedFiles[m_checkIndex] = m_checkedFile;
                 m_entryTicks[m_checkIndex] = m_checkTicks;
                 m_entryRecorded[m_checkIndex] = m_checkRecorded;
             }
-            else CloseHandle(m_checkedFile);
-            m_checkedFile = INVALID_HANDLE_VALUE;
+            else GhPbCloseFile(m_checkedFile);
+            m_checkedFile = GH_PLAYBACK_INVALID_FILE;
         }
     }
     void ApplyAlignment() {
@@ -772,8 +806,8 @@ private:
     }
     void PlayCurrent() {
         ApplyAlignment();
-        InterlockedIncrement(&m_segmentGeneration);InterlockedExchange(&m_readyGeneration,0);
-        InterlockedExchange(&m_hudResetGeneration,0);InterlockedExchange(&m_hudPaintGeneration,0);InterlockedExchange(&m_inputGeneration,0);
+        GhPbInc(&m_segmentGeneration);GhPbExch(&m_readyGeneration,0);
+        GhPbExch(&m_hudResetGeneration,0);GhPbExch(&m_hudPaintGeneration,0);GhPbExch(&m_inputGeneration,0);
         m_presentation.Clear();m_stopObserved=false;
         m_waiting = true; m_started = false; m_controlsApplied = false; m_deadline = Plat_FloatTime() + 60;
         if (m_transition) m_transition->Hold(false);
@@ -784,33 +818,38 @@ private:
     bool VerifyCurrent() {
         // Save/load spam leaves one-tick segments; each would cost a full map
         // load to show nothing. They were verified like every other segment.
-        while (gh_demo_skip_empty.GetBool() && m_lockedFiles[m_index] != INVALID_HANDLE_VALUE &&
+        while (gh_demo_skip_empty.GetBool() && m_lockedFiles[m_index] != GH_PLAYBACK_INVALID_FILE &&
             m_entryTicks[m_index] >= 0 && m_entryTicks[m_index] <= 1 && m_index < m_last) {
             DevMsg("[GH demos] Skipping empty segment %s.\n", m_entries[m_index].file);
             g_GhDemoRdView.SegmentsSkipped();
             ++m_index;
         }
-        if (m_lockedFiles[m_index] != INVALID_HANDLE_VALUE) { PlayCurrent(); return true; }
+        if (m_lockedFiles[m_index] != GH_PLAYBACK_INVALID_FILE) { PlayCurrent(); return true; }
         if (m_thread) return true;
         return VerifyIndex(m_index);
     }
     bool VerifyIndex(size_t index) {
-        if (m_thread || m_lockedFiles[index] != INVALID_HANDLE_VALUE) return true;
+        if (m_thread || m_lockedFiles[index] != GH_PLAYBACK_INVALID_FILE) return true;
         m_checkIndex = index; m_check = m_entries[index]; m_verified = false;
-        m_checkedFile = INVALID_HANDLE_VALUE;
+        m_checkedFile = GH_PLAYBACK_INVALID_FILE;
         m_checkTicks = -1; m_checkCode = "SEGMENT_CHANGED";
         Q_strncpy(m_error, "Demo verification failed.", sizeof(m_error));
         if (!filesystem->RelativePathToFullPath(m_check.file, "DEFAULT_WRITE_PATH", m_path, sizeof(m_path))) {
             Warning("[GH demos] Missing segment: %s\n", m_check.file); End("SEGMENT_MISSING", index); Cancel(false); return false;
         }
-        InterlockedExchange(&m_cancel, 0);
+        GhPbExch(&m_cancel, 0);
+        GhPbExch(&m_threadDone, 0);
         m_allowCommands = gh_demo_allow_commands.GetBool();
         m_thread = CreateSimpleThread(VerifyWorker, this);
         if (!m_thread) { Warning("[GH demos] Cannot start hash worker.\n"); End("INTERNAL", index); Cancel(false); return false; }
-        SetThreadPriority((HANDLE)m_thread, THREAD_PRIORITY_BELOW_NORMAL); return true;
+#ifdef WIN32
+        SetThreadPriority((HANDLE)m_thread, THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+        return true;
     }
     static unsigned VerifyWorker(void* data) {
         CGhDemoPlayback* self = (CGhDemoPlayback*)data;
+#ifdef WIN32
         HANDLE file = CreateFileA(self->m_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
         if (file == INVALID_HANDLE_VALUE && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND))
@@ -831,13 +870,13 @@ private:
             ok = SetFilePointerEx(file, tail, NULL, FILE_BEGIN) && CryptAcquireContextA(&provider, NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)
                 && CryptCreateHash(provider, CALG_SHA_256, 0, 0, &hash);
             unsigned char buffer[65536];
-            while (ok && !InterlockedCompareExchange(&self->m_cancel, 0, 0)) {
+            while (ok && !GhPbLoad(&self->m_cancel)) {
                 if (!ReadFile(file, buffer, sizeof(buffer), &read, NULL)) { ok = false; break; }
                 if (!read) break;
                 ok = CryptHashData(hash, buffer, read, 0) != 0;
             }
             unsigned char digest[32]; DWORD length = sizeof(digest); char text[65] = {};
-            ok = ok && !InterlockedCompareExchange(&self->m_cancel, 0, 0) && CryptGetHashParam(hash, HP_HASHVAL, digest, &length, 0);
+            ok = ok && !GhPbLoad(&self->m_cancel) && CryptGetHashParam(hash, HP_HASHVAL, digest, &length, 0);
             if (ok) {
                 for (int i = 0; i < 32; ++i) Q_snprintf(text + i * 2, 3, "%02x", digest[i]);
                 // A run folder played without its playlist (LoadFolder) has no hash to hold a segment to.
@@ -846,11 +885,57 @@ private:
         }
         if (hash) CryptDestroyHash(hash);
         if (provider) CryptReleaseContext(provider, 0);
+        const long long fileSize = size.QuadPart;
+#else
+        int file = open(self->m_path, O_RDONLY);
+        if (file < 0 && (errno == ENOENT || errno == ENOTDIR))
+            self->m_checkCode = "SEGMENT_MISSING";
+        unsigned char header[1072], footer[6];
+        struct stat st;
+        long long fileSize = (file >= 0 && fstat(file, &st) == 0 && st.st_size >= 0) ? (long long)st.st_size : -1;
+        auto readExact = [](int fd, void* dst, size_t n) -> bool {
+            size_t done = 0;
+            while (done < n) {
+                ssize_t r = read(fd, (unsigned char*)dst + done, n - done);
+                if (r <= 0) return false;
+                done += (size_t)r;
+            }
+            return true;
+        };
+        bool ok = file >= 0 && fileSize >= 0 && (uint64_t)fileSize == self->m_check.size
+            && readExact(file, header, sizeof(header))
+            && !memcmp(header, "HL2DEMO\0", 8) && (header[8] == 3 || header[8] == 4);
+        if (ok) memcpy(&self->m_checkTicks, header + 1060, sizeof(self->m_checkTicks));
+        if (ok) {
+            ok = lseek(file, -6, SEEK_END) >= 0 && readExact(file, footer, 6)
+                && GhDemo::NativeFooter(footer, 6, header + 1060, header[8]);
+        }
+        if (ok) {
+            ok = lseek(file, 0, SEEK_SET) == 0;
+            GhCrypto::Sha256 sha;
+            unsigned char buffer[65536];
+            while (ok && !GhPbLoad(&self->m_cancel)) {
+                ssize_t r = read(file, buffer, sizeof(buffer));
+                if (r < 0) { ok = false; break; }
+                if (r == 0) break;
+                sha.Update(buffer, (size_t)r);
+            }
+            if (ok && !GhPbLoad(&self->m_cancel)) {
+                unsigned char digest[32]; char text[65] = {};
+                sha.Final(digest);
+                for (int i = 0; i < 32; ++i) Q_snprintf(text + i * 2, 3, "%02x", digest[i]);
+                // A run folder played without its playlist (LoadFolder) has no hash to hold a segment to.
+                ok = !self->m_check.sha256[0] || !Q_stricmp(text, self->m_check.sha256);
+            } else {
+                ok = false;
+            }
+        }
+#endif
         bool unsafe = false;
-        if (ok && !InterlockedCompareExchange(&self->m_cancel, 0, 0)) {
+        if (ok && !GhPbLoad(&self->m_cancel)) {
             char offender[128] = "";
             self->m_checkRecorded.clear(); // the worker's until it is reaped (ReapThread)
-            if (!ScanCommands(file, size.QuadPart, header[8], offender, sizeof(offender), &self->m_checkRecorded)) {
+            if (!ScanCommands(file, fileSize, header[8], offender, sizeof(offender), &self->m_checkRecorded)) {
                 ok = false; self->m_checkCode = "SEGMENT_MALFORMED";
                 Q_snprintf(self->m_error, sizeof(self->m_error), "Segment %s has malformed frames", self->m_check.file);
             } else if (offender[0] && !self->m_allowCommands) {
@@ -863,10 +948,11 @@ private:
         // Keep successful files read-locked until cancellation/completion, so
         // prefetch does not permit a file to change between SHA and playdemo.
         if (ok) self->m_checkedFile = file;
-        else if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        else if (file != GH_PLAYBACK_INVALID_FILE) GhPbCloseFile(file);
         self->m_verified = ok;
         if (!ok && !unsafe && !Q_strstr(self->m_error, "malformed"))
             Q_snprintf(self->m_error, sizeof(self->m_error), "Missing, changed or invalid segment: %s", self->m_check.file);
+        GhPbExch(&self->m_threadDone, 1);
         return 0;
     }
 
@@ -889,14 +975,22 @@ private:
         Q_DefaultExtension(name, ".dem", sizeof(name));
         // Every search path, as the engine opens a demo (no path id).
         if (!filesystem->RelativePathToFullPath(name, NULL, path, sizeof(path))) return false;
-        HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+#ifdef WIN32
+        GhPlaybackFile file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-        if (file == INVALID_HANDLE_VALUE) return false;
-        unsigned char header[1072]; DWORD read = 0; LARGE_INTEGER size = {};
-        const bool ok = GetFileSizeEx(file, &size) && ReadFile(file, header, sizeof(header), &read, NULL) && read == sizeof(header)
+        LARGE_INTEGER bytes = {};
+        const long long size = file != GH_PLAYBACK_INVALID_FILE && GetFileSizeEx(file, &bytes) ? bytes.QuadPart : -1;
+#else
+        GhPlaybackFile file = open(path, O_RDONLY);
+        struct stat st;
+        const long long size = file >= 0 && fstat(file, &st) == 0 ? (long long)st.st_size : -1;
+#endif
+        if (file == GH_PLAYBACK_INVALID_FILE) return false;
+        unsigned char header[1072];
+        const bool ok = size >= 0 && ScanReadExact(file, header, sizeof(header))
             && !memcmp(header, "HL2DEMO\0", 8) && (header[8] == 3 || header[8] == 4)
-            && ScanCommands(file, size.QuadPart, header[8], offender, offenderSize, recorded);
-        CloseHandle(file);
+            && ScanCommands(file, size, header[8], offender, offenderSize, recorded);
+        GhPbCloseFile(file);
         return ok;
     }
     // A plain playdemo, timedemo or timedemoquit gets the check a playlist's segment gets (VerifyWorker), before the engine
@@ -960,40 +1054,59 @@ private:
     // Walk every frame (signon section included) and report the first unsafe
     // console command, and every recorded one that ends a session with its tick.
     // False = malformed frame structure.
-    static bool ScanCommands(HANDLE file, LONGLONG size, int protocol, char* offender, size_t offenderSize,
+    static bool ScanReadExact(GhPlaybackFile file, void* dst, size_t n) {
+#ifdef WIN32
+        DWORD got = 0;
+        return ReadFile(file, dst, (DWORD)n, &got, NULL) != 0 && got == (DWORD)n;
+#else
+        size_t done = 0;
+        while (done < n) {
+            ssize_t r = read(file, (unsigned char*)dst + done, n - done);
+            if (r <= 0) return false;
+            done += (size_t)r;
+        }
+        return true;
+#endif
+    }
+    static bool ScanSeek(GhPlaybackFile file, long long offset, bool relative) {
+#ifdef WIN32
+        LARGE_INTEGER pos; pos.QuadPart = offset;
+        return SetFilePointerEx(file, pos, NULL, relative ? FILE_CURRENT : FILE_BEGIN) != 0;
+#else
+        return lseek(file, (off_t)offset, relative ? SEEK_CUR : SEEK_SET) >= 0;
+#endif
+    }
+    static bool ScanCommands(GhPlaybackFile file, long long size, int protocol, char* offender, size_t offenderSize,
         std::vector<Recorded>* recorded = NULL) {
-        LARGE_INTEGER pos; pos.QuadPart = 1072;
-        if (!SetFilePointerEx(file, pos, NULL, FILE_BEGIN)) return false;
-        LONGLONG at = 1072;
+        if (!ScanSeek(file, 1072, false)) return false;
+        long long at = 1072;
         const int slot = protocol >= 4 ? 1 : 0, info = 76 * (protocol >= 4 ? 2 : 1);
-        DWORD read = 0;
         unsigned char head[6];
         char command[1025];
         while (at < size) {
             if (size - at < 5 + slot) return true; // the engine drops the stop frame's last byte
-            if (!ReadFile(file, head, 5 + slot, &read, NULL) || read != (DWORD)(5 + slot)) return false;
+            if (!ScanReadExact(file, head, (size_t)(5 + slot))) return false;
             at += 5 + slot;
             const int cmd = head[0];
             if (cmd == 7) return true;
-            LONGLONG skip = 0;
+            long long skip = 0;
             int length = 0;
             if (cmd == 1 || cmd == 2) skip = info + 8;
             else if (cmd == 5) skip = 4;
             else if (cmd == 3) continue;
             else if (cmd != 4 && cmd != 6 && cmd != 8 && !(cmd == 9 && protocol >= 4)) return false;
             if (skip) {
-                pos.QuadPart = skip;
-                if (at + skip > size || !SetFilePointerEx(file, pos, NULL, FILE_CURRENT)) return false;
+                if (at + skip > size || !ScanSeek(file, skip, true)) return false;
                 at += skip;
             }
-            if (size - at < 4 || !ReadFile(file, &length, 4, &read, NULL) || read != 4) return false;
+            if (size - at < 4 || !ScanReadExact(file, &length, 4)) return false;
             at += 4;
             if (length < 0 || length > size - at) return false;
             if (cmd == 4) {
                 // Never skip an opaque console frame: the verifier must inspect
                 // every command that playback could execute.
                 if (length < 1 || length > 1024) return false;
-                if (!ReadFile(file, command, length, &read, NULL) || read != (DWORD)length) return false;
+                if (!ScanReadExact(file, command, (size_t)length)) return false;
                 // Only a frame the engine runs exactly as written: its final NUL, no other, not empty
                 // (GhViewer::ConsoleFrameOk) - or what is inspected here is not what playback executes.
                 if (!GhViewer::ConsoleFrameOk(command, length)) return false;
@@ -1003,8 +1116,7 @@ private:
                 UnsafeCommand(command, offender[0] ? later : offender, offender[0] ? sizeof(later) : offenderSize, tick, recorded);
                 continue;
             }
-            pos.QuadPart = length;
-            if (!SetFilePointerEx(file, pos, NULL, FILE_CURRENT)) return false;
+            if (!ScanSeek(file, length, true)) return false;
             at += length;
         }
         return true;
@@ -1020,14 +1132,14 @@ private:
     char m_runName[65], m_path[MAX_PATH], m_error[256];
     GhDemo::PlaylistEntry m_check;
     ThreadHandle_t m_thread;
-    volatile LONG m_cancel;
+    volatile GhPlaybackAtomic m_threadDone, m_cancel;
     bool m_verified;
     GhViewer::CommandGate m_gate;
     GhViewer::PlaybackScale m_scale;
     bool m_paused, m_controlsApplied;
     size_t m_checkIndex;
-    HANDLE m_checkedFile;
-    std::vector<HANDLE> m_lockedFiles;
+    GhPlaybackFile m_checkedFile;
+    std::vector<GhPlaybackFile> m_lockedFiles;
     std::vector<int> m_entryTicks;
     int m_checkTicks;
     CGhDemoTransition* m_transition;
@@ -1040,8 +1152,8 @@ private:
     bool m_playedAny; // a segment of this playlist has played (the M2 backstop)
     GhViewer::Navigation m_navigation;
     GhViewer::PresentationState m_presentation;
-    volatile LONG m_segmentGeneration,m_readyGeneration;
-    volatile LONG m_hudResetGeneration,m_hudPaintGeneration,m_inputGeneration;
+    volatile GhPlaybackAtomic m_segmentGeneration,m_readyGeneration;
+    volatile GhPlaybackAtomic m_hudResetGeneration,m_hudPaintGeneration,m_inputGeneration;
     bool m_restoreSpeed,m_restoreFocusSleep;
     char m_previousFocusSleep[64];
     bool m_restoringScale;

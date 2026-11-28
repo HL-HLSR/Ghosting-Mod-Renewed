@@ -11,6 +11,9 @@
 // (cvarlist rows, alias lists), which must stay. Without a server.dll that has the interface the
 // client prints exactly as before, unmarked.
 #include "tier1/interface.h"
+#ifndef WIN32
+#include "gh_posix_module.h"
+#endif
 
 #define GH_CRASH_CHAT_MARK_INTERFACE "GhCrashChatMark001"
 
@@ -26,7 +29,11 @@ public:
 // is kept. NULL without it.
 inline IGhCrashChatMark *GhCrashChatMark_Server()
 {
+#ifdef WIN32
 	CreateInterfaceFn factory = Sys_GetFactory( "server.dll" );
+#else
+	CreateInterfaceFn factory = GhPosixGetLoadedFactory( "server.so" );
+#endif
 	return factory ? (IGhCrashChatMark *)factory( GH_CRASH_CHAT_MARK_INTERFACE, NULL ) : NULL;
 }
 

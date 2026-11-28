@@ -27,6 +27,10 @@
 #pragma warning(disable: 4005)
 #ifdef WIN32
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 #pragma warning(pop)
 
@@ -902,6 +906,7 @@ bool GhImage_LoadRGBA( const char *pszFullPath, CUtlMemory< unsigned char > &out
 		return false;
 	}
 
+#ifdef WIN32
 	// Read through Win32 rather than the filesystem interface: the picture
 	// lives wherever the player keeps their pictures, which is outside every
 	// search path the game has. fopen is banned by client_base.vpc, and
@@ -942,6 +947,49 @@ bool GhImage_LoadRGBA( const char *pszFullPath, CUtlMemory< unsigned char > &out
 		GhImage_Fail( pszErr, nErrLen, "could not read that file" );
 		return false;
 	}
+#else
+	int fd = open( pszFullPath, O_RDONLY );
+	if ( fd < 0 )
+	{
+		GhImage_Fail( pszErr, nErrLen, "could not open that file" );
+		return false;
+	}
+
+	struct stat st;
+	if ( fstat( fd, &st ) != 0 )
+	{
+		close( fd );
+		GhImage_Fail( pszErr, nErrLen, "could not read that file" );
+		return false;
+	}
+
+	if ( st.st_size <= 0 || st.st_size > GH_IMAGE_MAX_FILE_BYTES )
+	{
+		close( fd );
+		GhImage_Fail( pszErr, nErrLen, "picture file is empty or larger than 16 MB" );
+		return false;
+	}
+
+	const int nBytes = (int)st.st_size;
+	CUtlMemory< unsigned char > file;
+	file.EnsureCapacity( nBytes );
+
+	int nGot = 0;
+	while ( nGot < nBytes )
+	{
+		ssize_t r = read( fd, file.Base() + nGot, (size_t)( nBytes - nGot ) );
+		if ( r <= 0 )
+			break;
+		nGot += (int)r;
+	}
+	close( fd );
+
+	if ( nGot != nBytes )
+	{
+		GhImage_Fail( pszErr, nErrLen, "could not read that file" );
+		return false;
+	}
+#endif
 
 	return GhImage_LoadRGBAFromMemory( file.Base(), nBytes, outRGBA, nWide, nTall, pszErr, nErrLen );
 }
