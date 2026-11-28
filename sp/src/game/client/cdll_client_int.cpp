@@ -254,6 +254,7 @@ extern vgui::IInputInternal *g_InputInternal;
 
 #include "gh_verify_api.h"
 
+#include "gh_lab_fidelity.h"	// LAB ONLY: empty unless GH_LAB_FIDELITY is defined (never in a shipped build)
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -1389,6 +1390,9 @@ static void GhFrameRateFloor()
 void CHLClient::HudUpdate( bool bActive )
 {
 	GhFrameRateFloor();
+#ifdef GH_LAB_FIDELITY
+	GhLabFid::Frame();
+#endif
 	if ( s_GhWaitFirstFrame && engine->IsInGame() ) { s_GhWaitFirstFrame = false; GhLoadMilestone( "client first in-game frame" ); }
 	GhLoadFrameHitch();
 	{
