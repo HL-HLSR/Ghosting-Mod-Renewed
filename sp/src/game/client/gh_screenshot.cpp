@@ -109,7 +109,7 @@ static bool GhScreenshot_CanWrite(const char* name)
 	FileHandle_t file = g_pFullFileSystem->Open(probe, "wb", GH_SCREENSHOT_PATH_ID);
 	if (!file)
 		return false;
-	static const char s_block[65536] = { 0 };
+	static char s_block[65536];	// zeros; not const, so it takes no room in the DLL file
 	bool written = true;
 	for (int left = ScreenWidth() * ScreenHeight() * 3 + 18; written && left > 0; left -= (int)sizeof(s_block))
 		written = g_pFullFileSystem->Write(s_block, sizeof(s_block), file) == (int)sizeof(s_block);
