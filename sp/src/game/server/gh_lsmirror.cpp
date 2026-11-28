@@ -235,14 +235,17 @@ static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex, unsigned nRunBefore, int
 	} else {
 		e.name[0] = 0;
 	}
-	if (!GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map)))
-		GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map));	// the main thread was writing: once more
+	// The main thread may be writing the block: once more. Unread both times, the split has no run number, run
+	// clock or map of ours: it is not kept (a row with run number 0 would be a row of no run).
+	const bool bPos = GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map))
+		|| GhLsBlock_ReadPos(e.runId, e.runTicks, e.map, sizeof(e.map));
 	AUTO_LOCK(s_Mutex);	// GhLsBlock_RunStart bumps runId before it clears under this lock
 	const bool bStale = GhostingLiveSplit.runId != nRunBefore;
 	const bool bTwice = s_nSplits > 0 && s_aSplits[s_nSplits - 1].index == e.index && s_aSplits[s_nSplits - 1].runId == e.runId;
-	if (!bStale && !bTwice && s_nSplits < (int)ARRAYSIZE(s_aSplits))
+	if (bPos && !bStale && !bTwice && s_nSplits < (int)ARRAYSIZE(s_aSplits))
 		s_aSplits[s_nSplits++] = e;
-	DevMsg(2, "gh_timer_mirror: split %d (%s)%s%s, %d kept\n", e.index, e.name, bStale ? " stale" : "", bTwice ? " twice" : "", s_nSplits);
+	DevMsg(2, "gh_timer_mirror: split %d (%s)%s%s%s, %d kept\n", e.index, e.name, bStale ? " stale" : "", bTwice ? " twice" : "",
+		bPos ? "" : " block unread", s_nSplits);
 	return bOk;
 }
 //-----------------------------------------------------------------------------
