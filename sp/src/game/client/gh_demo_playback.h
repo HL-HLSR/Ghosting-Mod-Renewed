@@ -1054,7 +1054,9 @@ private:
             // the game menu's commands (quit, disconnect, the dialogs), the engine restart, the other ways to
             // load a map or leave the demo at a tick of its choosing, and a command put off to a later frame -
             // past the demo's end, where its quit would be taken for the viewer's own
-            "gamemenucommand", "_restart", "startupmenu", "map_background", "map_commentary", "map_edit", "stopdemo", "wait" };
+            "gamemenucommand", "_restart", "startupmenu", "map_background", "map_commentary", "map_edit", "stopdemo", "wait",
+            // ends the demo through the engine's Host_EndGame; in the lab the console ran nothing after it
+            "nextdemo" };
         CCommand args;
         bool found = false;
         // Cut into commands the way the command buffer cuts the text (GhViewer::NextCommand).
