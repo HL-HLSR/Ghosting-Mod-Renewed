@@ -6,6 +6,7 @@
 #include "filesystem.h"
 #include "utlbuffer.h"
 #include "gh_lsmirror.h"
+#include "gh_load_cost.h"
 
 extern IFileSystem* filesystem;
 
@@ -54,6 +55,7 @@ public:
 		m_dLastRealTime = Plat_FloatTime();
 		m_bPendingStart = false;
 		m_nRunTicks = 0;
+		m_LoadCost = GhLoadCost::Count();
 		m_bSettling = false;	// a (re)started run counts from its own start tick, also one started inside a load's settle window
 		// A new run cannot inherit the previous one's finish.
 		ClearCompleted();
@@ -90,6 +92,11 @@ public:
 		// Stopped with no gap open: nothing to rebase, leave the clock alone.
 		if (!m_bIsRunning && !inLevelLoad)
 			return;
+
+		// Owner 2026-11-29: a finished load costs the run clock one tick (gh_load_cost.h), the load whose level
+		// the player is now fully in. It replaces the 2026-11-27 "no penalty" rule below; the rest of that rule
+		// (none of a load's own catch-up ticks is counted) stands.
+		m_nRunTicks += GhLoadCost::Finished(m_LoadCost, m_bIsRunning, inLevelLoad, gpGlobals->eLoadType == MapLoad_LoadGame);
 
 		// Owner 2026-11-27, SourceSplit with "server initialization ticks" off: right after a load the engine
 		// runs a few ticks and then catches up the client's first frame in a burst (+2..+10 ticks within ~2 ms,
@@ -310,6 +317,8 @@ public:
 	}
 
 	int RunTicks() { return m_nRunTicks; }
+	// The finished loads the run clock has counted in this run, one tick each (gh_load_cost.h).
+	const GhLoadCost::Count& LoadCost() const { return m_LoadCost; }
 
 	// flTicks < 0: the running time. The finish sends its final ticks once after the stop, so the HUD
 	// (and the demo, which records this message) ends on the exact final value.
@@ -369,6 +378,7 @@ private:
 	int m_iLastTick;//last engine tick seen by FrameUpdate(), the rebasing base
 	double m_dLastRealTime;//last wall-clock time, used to advance through pauses
 	int m_nRunTicks;//the run clock in whole ticks (see GetCurrentTime)
+	GhLoadCost::Count m_LoadCost;//the finished loads of this run, already in m_nRunTicks
 	bool m_bSettling;//after a load: the run clock waits for the normal tick pace (SettledTick)
 	int m_nSettleFrame;//host frame (gpGlobals->framecount) being measured, -1 before the first one
 	double m_dSettleFrameStart;

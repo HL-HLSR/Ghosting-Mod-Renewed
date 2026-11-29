@@ -18,7 +18,7 @@
 // splits and the player's motion at transitions, 2026-11-28).
 // 006: IGhVerifyHost::ChapterRun (chapter runs: which level the open run is, 2026-11-28).
 
-#define GH_VERIFY_INTERFACE "GhVerify006"
+#define GH_VERIFY_INTERFACE "GhVerify007"
 #define GH_VERIFY_DLL_NAME "ghosting_verify.dll"
 #define GH_VERIFY_FACTORY_NAME "GhVerify_Create"
 // The module exports:
@@ -81,6 +81,16 @@ struct GhVerifyLsSplit {
 	int runTicks;			// the run clock then (the LiveSplit block's ticks, BlaTimer)
 	char map[32];			// the map then (the LiveSplit block)
 	unsigned runId;			// the LiveSplit block's run number then
+};
+
+// What LiveSplit's game time gained per finished load (IGhVerifyHost::GetLiveSplitLoadTicks): for each load the
+// step of (LiveSplit's game time - the game's own count of played ticks) across it, in ticks.
+struct GhVerifyLsLoadTicks {
+	int loads;				// finished loads of the run the worker saw
+	int measured;			// of them, with enough samples on both sides
+	float mean, spread;		// of the measured ones: mean and standard deviation, in ticks
+	int listed;				// entries in list (the first ones)
+	float list[256];		// per measured load, in ticks
 };
 
 // The client HUD as client.dll sees it (IGhVerifyHost::GetHudState).
@@ -171,6 +181,12 @@ public:
 	// The chapter (individual level) run in progress: its level 1-14 (gh_chapters.h), 0 = the run is not one,
 	// and always in client.dll. Read at the run's start (IGhVerify::OnRunStart).
 	virtual int ChapterRun() = 0;
+	// GhVerify007: the finished loads the run clock counted in the run now running or just ended, and the ticks
+	// each one cost (server gh_load_cost.h: 1, hard-wired). The final ticks hold them already.
+	virtual void RunLoads(int* saveLoads, int* mapChanges, int* ticksEach) = 0;
+	// GhVerify007: what LiveSplit's game time gained per finished load of this run, measured by the mirror worker
+	// (gh_lsmirror.cpp). 0 = not measured (no LiveSplit, Linux); out is zeroed then.
+	virtual int GetLiveSplitLoadTicks(GhVerifyLsLoadTicks* out) = 0;
 };
 
 // Implemented by the module. Every hook has a no-op default; the comment says

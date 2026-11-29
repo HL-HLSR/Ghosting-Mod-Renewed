@@ -176,6 +176,13 @@ public:
 		return player ? 1 : 0;
 	}
 	virtual int ChapterRun() { return GhChapterRun_Level(); }
+	virtual void RunLoads(int* saveLoads, int* mapChanges, int* ticksEach) {
+		const GhLoadCost::Count& c = BlaTimer::timer()->LoadCost();
+		if (saveLoads) *saveLoads = c.saveLoads;
+		if (mapChanges) *mapChanges = c.mapChanges;
+		if (ticksEach) *ticksEach = GhLoadCost::kTicksEach;
+	}
+	virtual int GetLiveSplitLoadTicks(GhVerifyLsLoadTicks* out) { return out && GhLsMirror_LoadTicks(out) ? 1 : 0; }
 #else
 	virtual int IsRecording() { return 0; }
 	virtual int IsDemoRecording() { return 0; }
@@ -231,6 +238,12 @@ public:
 		return 0;
 	}
 	virtual int ChapterRun() { return 0; }
+	virtual void RunLoads(int* saveLoads, int* mapChanges, int* ticksEach) {
+		if (saveLoads) *saveLoads = 0;
+		if (mapChanges) *mapChanges = 0;
+		if (ticksEach) *ticksEach = 0;
+	}
+	virtual int GetLiveSplitLoadTicks(GhVerifyLsLoadTicks* out) { if (out) memset(out, 0, sizeof(*out)); return 0; }
 #endif
 };
 CGhVerifyHost s_verifyHost;

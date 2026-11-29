@@ -565,6 +565,13 @@ bool GhLsMirror_PipeDenied() {
 	return s_nPipeDenied != 0;
 }
 
+// shortcut: not measured yet - the lab calibration (final-lab n3_measure.py, the synclog's LiveSplit samples against
+// the played ticks) decides whether the per-load step separates SourceSplit's settings; the worker's part comes then.
+bool GhLsMirror_LoadTicks(GhVerifyLsLoadTicks* out) {
+	memset(out, 0, sizeof(*out));
+	return false;
+}
+
 int GhLsMirror_SplitCount() {
 	AUTO_LOCK(s_Mutex);
 	return s_nSplits;

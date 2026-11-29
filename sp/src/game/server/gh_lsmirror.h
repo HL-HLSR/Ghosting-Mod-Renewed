@@ -72,6 +72,10 @@ bool GhLsMirror_LastSplitWasGold();
 struct GhVerifyLsSplit;
 int GhLsMirror_SplitCount();
 bool GhLsMirror_GetSplit(int index, GhVerifyLsSplit* out);
+// What LiveSplit's game time gained per finished load of the run (IGhVerifyHost::GetLiveSplitLoadTicks).
+// False (out zeroed): not measured.
+struct GhVerifyLsLoadTicks;
+bool GhLsMirror_LoadTicks(GhVerifyLsLoadTicks* out);
 
 // The LiveSplit block (shared/gh_livesplit_block.h): exported as GhostingLiveSplit for the HLSR auto
 // splitter. Main thread only; every write goes through the block's seqlock.
