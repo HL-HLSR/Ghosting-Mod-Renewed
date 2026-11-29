@@ -253,7 +253,9 @@ inline bool GhLsPipe_Line(const char* buf, int size, char* out, int outSize) {
 // (LiveSplit's timer started, no split done yet); and not the reset (-1) or the start (0) that a new attempt of ours
 // brings: SourceSplit resets and starts LiveSplit's timer inside one poll, so the worker sees N -> 0 (or N -> -1)
 // under our new run number, whichever came first. Index 0 or -1 reached inside one run (an undo back to the start,
-// a reset typed mid-run) is a row.
+// a reset typed mid-run) is a row. shortcut: lastRun moves only with the index, so a reset typed in a run during
+// which the index had not changed yet (LiveSplit left at index 0 by the attempt before) gives no row either; a row
+// with an index above 0 is never dropped. Tell the two apart by time since our run started if that row matters.
 inline bool GhLsSplitRow(int lastIndex, int index, unsigned lastRun, unsigned run) {
 	if (lastIndex == -9999 || index == lastIndex)
 		return false;
