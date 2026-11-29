@@ -112,13 +112,6 @@ static bool GhDemoCopyFinalizedRun(const char* canonical,const char* stem) {
 }
 
 static void GhDemoIssue(const char* detail, const char* map = NULL, float when = -1.0f) {
-    // A chapter run whose clock stopped at its finish and that is closed at once (a quit, a disconnect, the main
-    // menu while its next map loads): its demos hold everything up to the TIMER finish record. What the immediate
-    // close leaves undone - RUN_END, the arrival segment - is no part of the run and no fault of its evidence.
-    if (GhostRecord::s_finishLatchTicks >= 0.0f && GhostRecord::s_bEndImmediately) {
-        DevMsg("Demo recording (after the run's finish, not an issue): %s\n", detail);
-        return;
-    }
     GhostRunMetadata& metadata = GhostRecord::runMetadata;
     metadata.demoIncomplete = true;
     // The reader's cap too (runline.h): the first issues are the telling ones.
@@ -129,6 +122,18 @@ static void GhDemoIssue(const char* detail, const char* map = NULL, float when =
     Q_strncpy(issue.detail, detail, sizeof(issue.detail));
     metadata.demoIssues.AddToTail(issue);
     Warning("Demo recording: %s\n", detail);
+}
+
+// A chapter run whose clock stopped at its finish and that is closed at once (a quit, a disconnect, the main menu
+// while its next map loads, gh_stop before the next map's segment began): its demos hold everything up to the TIMER
+// finish record. What the immediate close leaves undone - RUN_END, the records queued after the finish, the
+// arrival's segment - is no part of the run and no fault of its evidence. Only the callers that report exactly
+// those use this; an issue of the run's own demos (unhashed, unclosed, missing) is raised as ever.
+static void GhDemoIssueUnlessAfterFinish(const char* detail, const char* map = NULL, float when = -1.0f) {
+    if (GhostRecord::s_finishLatchTicks >= 0.0f && GhostRecord::s_bEndImmediately)
+        DevMsg("Demo recording (after the run's finish, not an issue): %s\n", detail);
+    else
+        GhDemoIssue(detail, map, when);
 }
 
 // ---- a session that could not begin (demos I2) ------------------------------
@@ -336,7 +341,14 @@ static void GhDemoDrainEvents() {
     if (!recorder) { GhDemoIssue("Matching client.dll demo interface is unavailable"); return; }
     GhDemoEvent event;
     while (recorder->ReadEvent(&event)) {
-        if (event.kind == GH_DEMO_ERROR) { GhDemoIssue(event.detail, event.map, Max(0.0f, event.runTime)); continue; }
+        if (event.kind == GH_DEMO_ERROR) {
+            // gh_demo_provider.cpp EvaluateEnd: the records still queued at an immediate end
+            if (!Q_strcmp(event.detail, "Runtime data was abandoned by immediate session end"))
+                GhDemoIssueUnlessAfterFinish(event.detail, event.map, Max(0.0f, event.runTime));
+            else
+                GhDemoIssue(event.detail, event.map, Max(0.0f, event.runTime));
+            continue;
+        }
         if (!GhDemo::SafeFile(event.file)) { GhDemoIssue("Invalid native demo filename"); continue; }
         int index = -1;
         for (int i = 0; i < GhostRecord::runMetadata.demoFiles.Count(); ++i)
@@ -358,6 +370,8 @@ static void GhDemoDrainEvents() {
             entry.endTick = event.hostTick;
             entry.closed = GhDemoClosedFile(entry) ? 1 : 0;
             if (entry.closed) GhostRecord::QueueDemoHash(entry.file);
+            else if (GhostRecord::s_finishLatchSegments >= 0 && index >= GhostRecord::s_finishLatchSegments)
+                GhDemoIssueUnlessAfterFinish("Native demo is missing, unclosed or has an invalid header/footer", entry.map);	// the arrival's
             else GhDemoIssue("Native demo is missing, unclosed or has an invalid header/footer", entry.map);
         } else {
             GhDemoIssue("Unmatched native demo close event");

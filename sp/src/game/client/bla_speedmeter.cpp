@@ -1406,15 +1406,15 @@ void CHudKeystrokes::Paint()
 
 static ConVar gh_strafehud("gh_strafehud", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"Show the strafe bar in the air: which turn of the view gains speed this tick (green), gains most (cyan), loses (red).");
-// gh_run_hud.h: neither the key display nor the strafe bar while a run is recorded (live play). Asked by both every
+// gh_run_hud.h: neither the key display nor the strafe bar while a run is timed or recorded (live play). Asked by both every
 // frame; says so once, the first time a run hides one that is switched on.
 static bool GhRunHud_Hidden()
 {
 	static GhRunHud::Notice s_notice;
 	const bool hidden = GhRunHud::Hidden(GhPresence_TimerRunning(), GhDemoRunActive(), engine->IsPlayingDemo());
 	if (s_notice.Say(hidden, gh_keyshud.GetBool() || gh_strafehud.GetBool()))
-		Msg("[HUD] The key display and the strafe bar are hidden while a run is recorded; they are back after the run and in demo playback.\n"
-			"[HUD] \320\236\321\202\320\276\320\261\321\200\320\260\320\266\320\265\320\275\320\270\320\265 \320\272\320\273\320\260\320\262\320\270\321\210 \320\270 \320\277\320\276\320\273\320\276\321\201\320\260 \321\201\321\202\321\200\320\265\320\271\321\204\320\260 \321\201\320\272\321\200\321\213\321\202\321\213, \320\277\320\276\320\272\320\260 \320\267\320\260\320\277\320\270\321\201\321\213\320\262\320\260\320\265\321\202\321\201\321\217 \321\200\320\260\320\275; \320\277\320\276\321\201\320\273\320\265 \321\200\320\260\320\275\320\260 \320\270 \320\277\321\200\320\270 \320\277\321\200\320\276\321\201\320\274\320\276\321\202\321\200\320\265 \320\264\320\265\320\274\320\272\320\270 \320\276\320\275\320\270 \321\201\320\275\320\276\320\262\320\260 \320\262\320\270\320\264\320\275\321\213.\n");
+		Msg("[HUD] The key display and the strafe bar are hidden while a run is timed or recorded; they are back after the run and in demo playback.\n"
+			"[HUD] \320\236\321\202\320\276\320\261\321\200\320\260\320\266\320\265\320\275\320\270\320\265 \320\272\320\273\320\260\320\262\320\270\321\210 \320\270 \320\277\320\276\320\273\320\276\321\201\320\260 \321\201\321\202\321\200\320\265\320\271\321\204\320\260 \321\201\320\272\321\200\321\213\321\202\321\213, \320\277\320\276\320\272\320\260 \320\270\320\264\321\221\321\202 \321\202\320\260\320\271\320\274\320\265\321\200 \321\200\320\260\320\275\320\260 \320\270\320\273\320\270 \321\200\320\260\320\275 \320\267\320\260\320\277\320\270\321\201\321\213\320\262\320\260\320\265\321\202\321\201\321\217; \320\277\320\276\321\201\320\273\320\265 \321\200\320\260\320\275\320\260 \320\270 \320\277\321\200\320\270 \320\277\321\200\320\276\321\201\320\274\320\276\321\202\321\200\320\265 \320\264\320\265\320\274\320\272\320\270 \320\276\320\275\320\270 \321\201\320\275\320\276\320\262\320\260 \320\262\320\270\320\264\320\275\321\213.\n");
 	return hidden;
 }
 

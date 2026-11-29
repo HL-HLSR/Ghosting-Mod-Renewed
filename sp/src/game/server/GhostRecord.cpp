@@ -516,8 +516,13 @@ void GhostRecord::endRun(float finalTickCount) {
             s_endKind = GH_VERIFY_END_FINISH;
             // Ended on the way to the arrival (gh_stop, a new run, a second level change) before the next map's demo
             // segment began: no segment is open to carry RUN_END, so the run closes at once, as a quit there closes it.
+            // Not while the last map's segment is still open (the level change never came: the engine refused it).
             const int segments = DemoSegments();
-            if (s_finishLatchSegments >= 0 && segments >= 0 && segments <= s_finishLatchSegments) s_bEndImmediately = true;
+            if (s_finishLatchSegments >= 0 && segments >= 0 && segments <= s_finishLatchSegments) {
+                GhDemoDrainEvents();
+                const int listed = runMetadata.demoFiles.Count();
+                if (listed == 0 || runMetadata.demoFiles[listed - 1].closed) s_bEndImmediately = true;
+            }
         }
         s_finishEnding = myFile && s_endKind == GH_VERIFY_END_FINISH;
         // First call: the verification module's last evidence, while the demo can still carry it.
@@ -531,7 +536,7 @@ void GhostRecord::endRun(float finalTickCount) {
             if (s_bEndImmediately) {
                 // The engine may already have closed the native segment. A
                 // terminal record queued here cannot establish final coverage.
-                GhDemoIssue("Native demo coverage is incomplete: shutdown preceded RUN_END delivery");
+                GhDemoIssueUnlessAfterFinish("Native demo coverage is incomplete: shutdown preceded RUN_END delivery");
             } else {
             // Last records of the run, delivered into the open segment before
             // it is stopped (End below waits for them, bounded).
@@ -554,8 +559,8 @@ void GhostRecord::endRun(float finalTickCount) {
                 s_GhEndPendingTicks = finalTickCount;
                 return;
             }
-            GhDemoIssue(s_bEndImmediately ? "Native demo was still open when the level or game shut down"
-                : "Could not close native demo before the finalization timeout");
+            if (s_bEndImmediately) GhDemoIssueUnlessAfterFinish("Native demo was still open when the level or game shut down");
+            else GhDemoIssue("Could not close native demo before the finalization timeout");
             recorder->End(true);
         } else if (!recorder) GhDemoIssue("Matching demo client disappeared before finalization");
         closeDeadline = 0;
