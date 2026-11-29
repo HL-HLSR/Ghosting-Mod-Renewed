@@ -27,6 +27,8 @@
 // Authoritative run-timer state, pushed by the GhTimerState user message.
 // flTicks is the run length in engine ticks, exactly as the server counted it.
 void GhPresence_SetTimerState(bool bRunning, bool bCompleted, float flTicks);
+// The server's run timer runs (its GhTimerState message; replayed by a demo too: ask engine->IsPlayingDemo() first).
+bool GhPresence_TimerRunning();
 
 // Episode status pushed by HLSR after handshake: returns true if HLSR reported
 // authoritative episode availability over the presence pipe.

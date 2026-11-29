@@ -859,6 +859,8 @@ static unsigned GhPresenceWorker(void*)
 //-----------------------------------------------------------------------------
 // Public API
 //-----------------------------------------------------------------------------
+bool GhPresence_TimerRunning() { return s_bTimerKnown && s_bTimerRunning; }
+
 void GhPresence_SetTimerState(bool bRunning, bool bCompleted, float flTicks)
 {
 	s_bTimerRunning = bRunning;
@@ -2373,6 +2375,7 @@ bool GhPresence_ConsumeEpisodeSwitchingAck()
 #else // !WIN32
 
 void GhPresence_SetTimerState(bool, bool, float) {}
+bool GhPresence_TimerRunning() { return false; }
 bool GhPresence_GetLauncherEpisodes(bool&, bool&) { return false; }
 bool GhPresence_CanSwitchEpisode() { return false; }
 bool GhPresence_RequestEpisodeSwitch(const char*) { return false; }
