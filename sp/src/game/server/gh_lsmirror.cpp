@@ -424,10 +424,10 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					{
 					AUTO_LOCK(s_Mutex);
 					// A change from a known index is a split, an undo or a reset; LiveSplit's timer starting is no row.
-					static unsigned s_nLastSplitRun = 0;	// our run number at the sample before
+					static unsigned s_nLastSplitRun = 0;	// our run number when the index last changed
 					bSplitRow = GhLsSplitRow(s_nLastSplitIndex, nIndex, s_nLastSplitRun, nRunBefore);
-					s_nLastSplitRun = nRunBefore;
 					if (nIndex != s_nLastSplitIndex) {
+						s_nLastSplitRun = nRunBefore;
 						// A split just happened. Going backwards is an undo or a
 						// reset, and neither of those is a gold.
 						s_bLastSplitGold = (nIndex > s_nLastSplitIndex) && bHaveGold &&
