@@ -33,7 +33,6 @@
 		"wide"			"180"
 		"tall"			"100"
 		"visible"		"1"
-		"scaleImage"	"1"
 	}
 	"AutoSaveImage"
 	{
