@@ -152,15 +152,18 @@ static float GhLsMirror_ParseSeconds(const char* s) {
 static CThreadMutex s_Mutex;
 
 // LiveSplit's ticks per finished load (gh_ls_loadticks.h). The game thread only counts: the run's played ticks, its
-// finished loads, whether a load is open, and the run's number; the worker samples LiveSplit's game time ten times
-// a second (one more pipe query each time: getcurrentgametime, whatever timing method the mirror's own clock
-// shows) and does the sums.
-static volatile long s_nLtPlayed = 0, s_nLtLoads = 0, s_nLtInLoad = 0, s_nLtRun = 0;
+// finished loads and the save loads among them, whether a load is open, and the run's number; the worker hands its
+// own reading of LiveSplit's game time (no query is added) to the sums ten times a second.
+static volatile long s_nLtPlayed = 0, s_nLtLoads = 0, s_nLtSaveLoads = 0, s_nLtInLoad = 0, s_nLtRun = 0;
 static GhLsLoadTicks::State s_LoadTicks;	// the worker's; read at the run's end under s_Mutex
 
 void GhLsMirror_Played(int ticks) { ThreadInterlockedExchangeAdd(&s_nLtPlayed, ticks); }
 void GhLsMirror_InLoad(bool open) { ThreadInterlockedExchange(&s_nLtInLoad, open ? 1 : 0); }
-void GhLsMirror_LoadFinished() { ThreadInterlockedIncrement(&s_nLtLoads); }
+void GhLsMirror_LoadFinished(bool saveLoad) {
+	if (saveLoad)
+		ThreadInterlockedIncrement(&s_nLtSaveLoads);	// first: the worker reads the save loads after the loads
+	ThreadInterlockedIncrement(&s_nLtLoads);
+}
 static float s_flLastSeconds = -1.0f;	// parsed; -1 = nothing valid yet
 
 // Latest "getdelta" reply, verbatim (e.g. "-13.6", "+2.41"). Kept as text rather
@@ -246,9 +249,25 @@ static bool GhLsIsMisalignedClock(const char* s) {
 	return *s == '+' || GhLsIsIndexReply(s);
 }
 
-// The live mirror wants the running value.
+// The live mirror wants the running value: LiveSplit's GAME time, whatever timing method its window shows (owner
+// 2026-11-29: every time read from LiveSplit is game time). The mid-run samples of the run package ask the same.
 static bool GhLsQueryOn(GhLsPipe& pipe, char* out, int outSize, int timeoutMs) {
-	return GhLsQueryCmdOn(pipe, "getcurrenttime\r\n", out, outSize, timeoutMs);
+	return GhLsQueryCmdOn(pipe, "getcurrentgametime\r\n", out, outSize, timeoutMs);
+}
+
+// Whether LiveSplit's current timing method is game time, asked right after a split's time was read: the split's
+// time (getlastsplittime) comes in that method and no command gives it in game time. Its current time in the
+// method and in game time, one after the other: the same clock when they agree within two ticks (in Real Time they
+// are apart by every load so far; before the first load the two are one value anyway). -1 = no answer.
+static int GhLsGameTimeMethod(GhLsPipe& pipe, int timeoutMs) {
+	char a[64], b[64];
+	if (GhLsPipe_Query(pipe, "getcurrenttime\r\n", a, sizeof(a), timeoutMs) != GH_LSQ_OK
+		|| GhLsPipe_Query(pipe, "getcurrentgametime\r\n", b, sizeof(b), timeoutMs) != GH_LSQ_OK)
+		return -1;
+	const float fa = GhLsMirror_ParseSeconds(a), fb = GhLsMirror_ParseSeconds(b);
+	if (fa < 0.0f || fb < 0.0f)
+		return -1;
+	return fabs(fa - fb) <= 0.02f ? 1 : 0;
 }
 
 // A split index change (the worker, on the open, in-step connection): LiveSplit's name and time of the split just
@@ -270,6 +289,11 @@ static bool GhLsRecordSplit(GhLsPipe& pipe, int nIndex, unsigned nRunBefore, int
 		if (!bOk)
 			e.lsTime[0] = 0;
 		e.lsSeconds = GhLsMirror_ParseSeconds(e.lsTime);
+		if (bOk) {
+			const int nMethod = GhLsGameTimeMethod(pipe, timeoutMs);
+			e.gameTime = nMethod == 1 ? 1 : 0;
+			bOk = nMethod != -1;
+		}
 	} else {
 		e.name[0] = 0;
 	}
@@ -348,6 +372,11 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 		bool bDropState = false;	// a reply in the wrong shape: earlier ones may be wrong too
 
 		char reply[64];
+		// The run's number first, then its counts (gh_ls_loadticks.h), all before LiveSplit is asked: a run that
+		// starts in between is seen by the number having moved, and a tick the game adds while LiveSplit answers
+		// is on both sides of no sample.
+		const long nLtRun = s_nLtRun, nLtPlayed = s_nLtPlayed, nLtLoads = s_nLtLoads, nLtSaveLoads = s_nLtSaveLoads,
+			nLtInLoad = s_nLtInLoad;
 		if (GhLsQueryOn(pipe, reply, sizeof(reply), 500)) {
 			if (GhLsIsMisalignedClock(reply)) {
 				bResync = true;
@@ -366,29 +395,20 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				GhSyncLog_LsSample(dWall, flSeconds, reply);
 			}
 
-			// LiveSplit's game time against the played ticks, ten times a second (gh_ls_loadticks.h).
+			// LiveSplit's game time (the reading just made) against the played ticks, ten times a second.
 			static double s_dNextGameTime = 0.0;
 			static long s_nLtRunSeen = -1;
-			if (!bResync && Plat_FloatTime() >= s_dNextGameTime && GhostingLiveSplit.state == GH_LS_RUNNING && GhostingLiveSplit.tickInterval > 0.0) {
-				s_dNextGameTime = Plat_FloatTime() + 0.1;
-				char game[64];
-				// the counts first: a tick the game adds while LiveSplit answers is then on both sides of no sample
-				const long nPlayed = s_nLtPlayed, nLoads = s_nLtLoads, nInLoad = s_nLtInLoad, nRun = s_nLtRun;
-				const int rcGame = GhLsPipe_Query(pipe, "getcurrentgametime\r\n", game, sizeof(game), 500);
-				if (rcGame == GH_LSQ_DEAD || GhLsIsMisalignedClock(game))
-					bResync = true;
-				else {
-					const float flGame = GhLsMirror_ParseSeconds(game);
-					const double dNow = Plat_FloatTime();
-					AUTO_LOCK(s_Mutex);
-					if (nRun != s_nLtRunSeen) {
-						s_LoadTicks.Reset((unsigned)nLoads, dNow);
-						s_nLtRunSeen = nRun;
-					}
-					if (flGame >= 0.0f && nRun == s_nLtRun)
-						s_LoadTicks.Sample(flGame / GhostingLiveSplit.tickInterval, (int)nPlayed, (unsigned)nLoads, nInLoad == 0, dNow,
-							gpGlobals->framecount);	// the host's frame count, only read
+			if (flSeconds >= 0.0f && Plat_FloatTime() >= s_dNextGameTime && GhostingLiveSplit.state == GH_LS_RUNNING && GhostingLiveSplit.tickInterval > 0.0) {
+				const double dNow = Plat_FloatTime();
+				s_dNextGameTime = dNow + 0.1;
+				AUTO_LOCK(s_Mutex);
+				if (nLtRun != s_nLtRunSeen) {
+					s_LoadTicks.Reset((unsigned)nLtLoads, (unsigned)nLtSaveLoads, dNow, 1.0 / GhostingLiveSplit.tickInterval);
+					s_nLtRunSeen = nLtRun;
 				}
+				if (nLtRun == s_nLtRun)
+					s_LoadTicks.Sample(flSeconds / GhostingLiveSplit.tickInterval, (int)nLtPlayed, (unsigned)nLtLoads, (unsigned)nLtSaveLoads,
+						nLtInLoad == 0, dNow, gpGlobals->framecount);	// the host's frame count, only read
 			}
 
 			// The split delta only changes when a split happens, so it is polled
@@ -602,7 +622,8 @@ bool GhLsMirror_PipeDenied() {
 	return s_nPipeDenied != 0;
 }
 
-bool GhLsMirror_LoadTicks(GhVerifyLsLoadTicks* out) {
+// offset (optional): LiveSplit's game time minus the played ticks at the worker's last sample, in ticks.
+bool GhLsMirror_LoadTicks(GhVerifyLsLoadTicks* out, double* offset) {
 	memset(out, 0, sizeof(*out));
 	GhLsLoadTicks::State s;
 	{
@@ -610,23 +631,32 @@ bool GhLsMirror_LoadTicks(GhVerifyLsLoadTicks* out) {
 		s = s_LoadTicks;
 	}
 	const bool bSampled = s.n > 0 || s.havePrev;	// the worker saw LiveSplit's game time in this run
+	if (offset)
+		*offset = s.haveLs ? s.lsLast - s.lsPlayed : 0.0;
 	s.Close();		// the run's last stretch of play
 	out->loads = s.loadsSeen;
 	out->measured = s.measured;
 	out->mean = (float)s.Mean();
 	out->spread = (float)s.Spread();
 	out->ticksPerFrame = (float)s.TicksPerFrame();
+	out->dropped = s.dropped;
 	out->listed = Min(s.listed, (int)ARRAYSIZE(out->list));
 	for (int i = 0; i < out->listed; ++i)
 		out->list[i] = s.list[i];
+	double centre = 0.0;
+	out->verdict = GhLsLoadTicks::Verdict(out->list, out->listed, &centre);
+	out->centre = (float)centre;
 	return bSampled;
 }
 
 CON_COMMAND_F(gh_livesplit_loadticks, "Print what LiveSplit's game time has gained per finished load of this run, as measured (expected: about 1).", FCVAR_DONTRECORD) {
 	GhVerifyLsLoadTicks t;
-	const bool bSampled = GhLsMirror_LoadTicks(&t);
-	Msg("gh_livesplit_loadticks: %s, loads %d, measured %d, step %.2f, spread %.2f, ticks a frame %.2f, ticks a load %.2f\n",
-		bSampled ? "sampled" : "no samples", t.loads, t.measured, t.mean, t.spread, t.ticksPerFrame, t.mean + t.ticksPerFrame);
+	double offset = 0.0;
+	const bool bSampled = GhLsMirror_LoadTicks(&t, &offset);
+	Msg("gh_livesplit_loadticks: %s, LiveSplit - played %.1f, loads %d, measured %d (single save loads), ticks a load %.2f "
+		"(mean %.2f, spread %.2f), ticks a frame %.2f, dropped %d, verdict %s\n",
+		bSampled ? "sampled" : "no samples", offset, t.loads, t.measured, t.centre, t.mean, t.spread, t.ticksPerFrame, t.dropped,
+		t.verdict == 1 ? "1 tick a load" : t.verdict == 0 ? "NOT 1 tick a load" : "none");
 }
 
 int GhLsMirror_SplitCount() {
@@ -717,11 +747,12 @@ int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
 		Q_strncpy(e.name, f.splitName, sizeof(e.name));
 		Q_strncpy(e.lsTime, f.splitTime, sizeof(e.lsTime));
 		e.lsSeconds = GhLsMirror_ParseSeconds(e.lsTime);
+		e.gameTime = 1;		// the ended timer's game time is its last split's
 		GhLsKeepSplit(e, nRunBefore);
 	}
 	DevMsg(2, "gh_timer_mirror: at the finish LiveSplit %s, time \"%s\"%s\n", !f.opened ? "has no pipe" : f.ended ? "has ended"
 		: "has not ended in 150 ms", f.time, f.ended && !f.hasSplit ? ", the last split not read" : "");
-	const float flSeconds = GhLsMirror_ParseSeconds(f.time);
+	const float flSeconds = GhLsMirror_ParseSeconds(f.time);	// LiveSplit's game time (GhLsPipe_ReadFinal)
 	if (flSeconds < 0.0f)
 		return 0;
 	if (szOutText)
@@ -961,6 +992,7 @@ void GhLsBlock_RunStart(const char* map, float interval) {
 	GhostingLiveSplit.runId = GhostingLiveSplit.runId + 1;
 	ThreadInterlockedExchange(&s_nLtPlayed, 0);	// the measured load ticks are this run's (the worker resets on s_nLtRun)
 	ThreadInterlockedExchange(&s_nLtLoads, 0);
+	ThreadInterlockedExchange(&s_nLtSaveLoads, 0);
 	ThreadInterlockedIncrement(&s_nLtRun);
 	GhostingLiveSplit.splitIndex = 0;
 	GhLsSetTime(0, interval);

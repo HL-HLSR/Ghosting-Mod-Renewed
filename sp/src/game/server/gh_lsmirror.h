@@ -75,11 +75,11 @@ bool GhLsMirror_GetSplit(int index, GhVerifyLsSplit* out);
 // What LiveSplit's game time gained per finished load of the run (IGhVerifyHost::GetLiveSplitLoadTicks).
 // False (out zeroed): not measured.
 struct GhVerifyLsLoadTicks;
-bool GhLsMirror_LoadTicks(GhVerifyLsLoadTicks* out);
+bool GhLsMirror_LoadTicks(GhVerifyLsLoadTicks* out, double* offset = NULL);
 // The game thread's counters for it (BlaTimer): ticks played in the run, a level load open or over, a load finished.
 void GhLsMirror_Played(int ticks);
 void GhLsMirror_InLoad(bool open);
-void GhLsMirror_LoadFinished();
+void GhLsMirror_LoadFinished(bool saveLoad);
 
 // The LiveSplit block (shared/gh_livesplit_block.h): exported as GhostingLiveSplit for the HLSR auto
 // splitter. Main thread only; every write goes through the block's seqlock.

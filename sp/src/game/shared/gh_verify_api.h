@@ -17,8 +17,12 @@
 // 005: IGhVerifyHost::LiveSplitSplitCount / GetLiveSplitSplit / GetPlayerMotion (the run package's LiveSplit
 // splits and the player's motion at transitions, 2026-11-28).
 // 006: IGhVerifyHost::ChapterRun (chapter runs: which level the open run is, 2026-11-28).
+// 007: IGhVerifyHost::RunLoads / GetLiveSplitLoadTicks (2026-11-29).
+// 008: GhVerifyLsSplit::gameTime, GhVerifyLsLoadTicks' estimates and verdict, QueryLiveSplitFinal answers game
+// time, IGhVerifyHost::LevelFromSave (2026-11-29, the review of 007). A struct changed inside "007" between two
+// commits of that day: no build of a 007 game or module is kept.
 
-#define GH_VERIFY_INTERFACE "GhVerify007"
+#define GH_VERIFY_INTERFACE "GhVerify008"
 #define GH_VERIFY_DLL_NAME "ghosting_verify.dll"
 #define GH_VERIFY_FACTORY_NAME "GhVerify_Create"
 // The module exports:
@@ -76,22 +80,26 @@ struct GhVerifyDemoSession {
 struct GhVerifyLsSplit {
 	int index;				// LiveSplit's split index after the change (getsplitindex; -1 = reset)
 	char name[64];			// the split just done (getprevioussplitname), "" when none
-	char lsTime[32];		// LiveSplit's time of that split (getlastsplittime), verbatim
+	char lsTime[32];		// LiveSplit's time of that split (getlastsplittime: in its current timing method), verbatim
 	float lsSeconds;		// lsTime parsed; -1 when it is not a time
 	int runTicks;			// the run clock then (the LiveSplit block's ticks, BlaTimer)
 	char map[32];			// the map then (the LiveSplit block)
 	unsigned runId;			// the LiveSplit block's run number then
+	int gameTime;			// 1: lsTime is game time (LiveSplit's timing method then was Game Time); 0: Real Time, or not known
 };
 
-// What LiveSplit's game time gained per finished load (IGhVerifyHost::GetLiveSplitLoadTicks): for each load the
-// step of (LiveSplit's game time - the game's own count of played ticks) across it, in ticks.
+// What LiveSplit's game time gained per finished save load (IGhVerifyHost::GetLiveSplitLoadTicks; server
+// gh_ls_loadticks.h has the method and what is left unmeasured).
 struct GhVerifyLsLoadTicks {
 	int loads;				// finished loads of the run the worker saw
-	int measured;			// of them, with enough samples on both sides
-	float mean, spread;		// of the measured ones: mean and standard deviation, in ticks
-	float ticksPerFrame;	// played ticks per host frame while sampling; mean + this is LiveSplit's ticks per load
+	int measured;			// of them measured: single save loads with enough samples on both sides
+	float mean, spread;		// of the measured ones' estimates: mean and standard deviation, in ticks
+	float ticksPerFrame;	// played ticks per host frame at the normal pace over the run (information)
+	int dropped;			// times LiveSplit's game time stood still or went back while the game played
+	float centre;			// the trimmed mean of list: LiveSplit's ticks per load
+	int verdict;			// 1: one tick a load; 0: not one; -1: nothing is said (GhLsLoadTicks::Verdict)
 	int listed;				// entries in list (the first ones)
-	float list[256];		// per measured load, in ticks
+	float list[256];		// each measured load's estimate, in ticks
 };
 
 // The client HUD as client.dll sees it (IGhVerifyHost::GetHudState).
@@ -143,9 +151,9 @@ public:
 	// One tail block into the run file. Only inside IGhVerify::OnAppendPrivateTail,
 	// and never a public block type (mod version, display binds, playlist, end).
 	virtual void WriteTailBlock(int type, const unsigned char* data, int length) = 0;
-	// LiveSplit (gh_lsmirror.h): its time at the run's end with one reading - 2 = its timer had ended and text
-	// is its final time, 1 = it had not and text is its current time, 0 = no reading - and the worker
-	// query of the current time used for mid-run samples.
+	// LiveSplit (gh_lsmirror.h): its GAME time at the run's end with one reading - 2 = its timer had ended and
+	// text is its final game time, 1 = it had not and text is its current game time, 0 = no reading - and the
+	// worker query of the current game time used for mid-run samples. Never its real time (008).
 	virtual int QueryLiveSplitFinal(char* text, int textSize, float* seconds) = 0;
 	virtual int StartLiveSplitQuery() = 0;
 	virtual int FinishLiveSplitQuery(float* seconds, double* latency) = 0;
@@ -188,6 +196,8 @@ public:
 	// GhVerify007: what LiveSplit's game time gained per finished load of this run, measured by the mirror worker
 	// (gh_lsmirror.cpp). 0 = not measured (no LiveSplit, Linux); out is zeroed then.
 	virtual int GetLiveSplitLoadTicks(GhVerifyLsLoadTicks* out) = 0;
+	// GhVerify008: 1 when a save load brought up the level now up (not a level change, not `map`).
+	virtual int LevelFromSave() = 0;
 };
 
 // Implemented by the module. Every hook has a no-op default; the comment says

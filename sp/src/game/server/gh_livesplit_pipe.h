@@ -287,18 +287,19 @@ inline int GhLsPipe_Query(GhLsPipe& p, const char* cmd, char* out, int outSize, 
 
 // The finish's one reading of LiveSplit (GhLsMirror_QueryFinal), on a connection of its own. The game thread
 // waits for it, so every step - the open, each query - draws on the one budgetMs.
-// LiveSplit's getfinaltime answers the COMPARISON's final time (the personal best's) while its timer has not
-// ended (lab 2026-11-28, a splits file with a best): the final time is asked only once getcurrenttimerphase says
-// Ended. SourceSplit makes the last split a moment after the game's finish frame, so the phase is asked again for
-// up to endedWaitMs. Not ended by then: the time is getcurrenttime, and `ended` says it is no final time.
+// The time is LiveSplit's GAME time, whatever timing method its window shows (owner 2026-11-29): getcurrentgametime.
+// Once its timer has ended that is the final game time (the last split's); getfinaltime is not asked - it answers
+// in the current timing method, and the comparison's final time (the personal best's) while the timer has not
+// ended (lab 2026-11-28). SourceSplit makes the last split a moment after the game's finish frame, so the phase is
+// asked again for up to endedWaitMs. Not ended by then: `ended` says the time is no final time.
 struct GhLsFinal {
 	bool opened;		// the pipe was there
-	bool ended;			// LiveSplit's timer had ended: time is its final time
+	bool ended;			// LiveSplit's timer had ended: time is its final game time
 	bool hasSplit;		// ended: the last split was read whole
-	char time[64];		// ended ? getfinaltime : getcurrenttime; "" = no reply
+	char time[64];		// getcurrentgametime; "" = no reply
 	int splitIndex;		// getsplitindex
 	char splitName[64];	// getprevioussplitname
-	char splitTime[32];	// getlastsplittime
+	char splitTime[32];	// ended: the last split's game time = time
 };
 
 // One query within what is left of the budget (at most 150 ms); DEAD once nothing is left.
@@ -326,23 +327,25 @@ inline void GhLsPipe_ReadFinal(const char* name, int budgetMs, int endedWaitMs, 
 		GhLsPipe_SleepMs(10);
 	}
 	// After a query that got no reply the connection owes one: nothing more is asked on it.
-	if (rc != GH_LSQ_DEAD && !f.ended) {
-		if (GhLsPipe_BudgetQuery(p, "getcurrenttime\r\n", f.time, sizeof(f.time), start, budgetMs) == GH_LSQ_DEAD)
+	if (rc != GH_LSQ_DEAD) {
+		if (GhLsPipe_BudgetQuery(p, "getcurrentgametime\r\n", f.time, sizeof(f.time), start, budgetMs) == GH_LSQ_DEAD) {
 			f.time[0] = 0;
-	} else if (f.ended) {
-		if (GhLsPipe_BudgetQuery(p, "getfinaltime\r\n", f.time, sizeof(f.time), start, budgetMs) == GH_LSQ_DEAD) {
-			f.time[0] = 0;
-		} else if (GhLsPipe_BudgetQuery(p, "getsplitindex\r\n", reply, sizeof(reply), start, budgetMs) == GH_LSQ_OK) {
+		} else if (f.ended && GhLsPipe_BudgetQuery(p, "getsplitindex\r\n", reply, sizeof(reply), start, budgetMs) == GH_LSQ_OK) {
 			const char* digits = reply[0] == '-' ? reply + 1 : reply;
 			bool number = digits[0] != 0;
 			for (const char* c = digits; *c; ++c)
 				number = number && *c >= '0' && *c <= '9';
 			if (number) {
 				f.splitIndex = atoi(reply);
-				f.hasSplit = GhLsPipe_BudgetQuery(p, "getprevioussplitname\r\n", f.splitName, sizeof(f.splitName), start, budgetMs) != GH_LSQ_DEAD
-					&& GhLsPipe_BudgetQuery(p, "getlastsplittime\r\n", f.splitTime, sizeof(f.splitTime), start, budgetMs) != GH_LSQ_DEAD;
-				if (!f.hasSplit)
-					f.splitName[0] = f.splitTime[0] = 0;
+				f.hasSplit = GhLsPipe_BudgetQuery(p, "getprevioussplitname\r\n", f.splitName, sizeof(f.splitName), start, budgetMs) != GH_LSQ_DEAD;
+				if (f.hasSplit) {
+					size_t i = 0;
+					for (; i + 1 < sizeof(f.splitTime) && f.time[i]; ++i)
+						f.splitTime[i] = f.time[i];
+					f.splitTime[i] = 0;
+				} else {
+					f.splitName[0] = 0;
+				}
 			}
 		}
 	}

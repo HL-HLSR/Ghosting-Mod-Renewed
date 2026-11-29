@@ -100,8 +100,8 @@ public:
 		const int nLoadCost = GhLoadCost::Finished(m_LoadCost, m_bIsRunning, inLevelLoad && gpGlobals->eLoadType != MapLoad_Background,
 			gpGlobals->eLoadType == MapLoad_LoadGame);
 		m_nRunTicks += nLoadCost;
-		if (nLoadCost)
-			GhLsMirror_LoadFinished();	// LiveSplit's own ticks for this load are measured against the played ticks
+		if (nLoadCost)	// LiveSplit's own ticks for this load are measured against the played ticks
+			GhLsMirror_LoadFinished(gpGlobals->eLoadType == MapLoad_LoadGame);
 
 		// Owner 2026-11-27, SourceSplit with "server initialization ticks" off: right after a load the engine
 		// runs a few ticks and then catches up the client's first frame in a burst (+2..+10 ticks within ~2 ms,

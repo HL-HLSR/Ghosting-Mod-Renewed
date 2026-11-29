@@ -183,6 +183,7 @@ public:
 		if (ticksEach) *ticksEach = GhLoadCost::kTicksEach;
 	}
 	virtual int GetLiveSplitLoadTicks(GhVerifyLsLoadTicks* out) { return out && GhLsMirror_LoadTicks(out) ? 1 : 0; }
+	virtual int LevelFromSave() { return gpGlobals->eLoadType == MapLoad_LoadGame ? 1 : 0; }
 #else
 	virtual int IsRecording() { return 0; }
 	virtual int IsDemoRecording() { return 0; }
@@ -244,6 +245,7 @@ public:
 		if (ticksEach) *ticksEach = 0;
 	}
 	virtual int GetLiveSplitLoadTicks(GhVerifyLsLoadTicks* out) { if (out) memset(out, 0, sizeof(*out)); return 0; }
+	virtual int LevelFromSave() { return 0; }
 #endif
 };
 CGhVerifyHost s_verifyHost;
@@ -251,8 +253,6 @@ CGhVerifyHost s_verifyHost;
 
 IGhVerify* GhVerify() { return s_verify; }
 
-void GhVerify_Load() {
-#ifdef WIN32
 // The module beside this DLL is there but speaks another interface (a half-updated install: one of the two files is
 // from another build). No run package can be made then, so it is said aloud, once (GhVerify_Load runs once).
 static void GhVerify_WarnMismatch(const char* module) {
@@ -261,6 +261,8 @@ static void GhVerify_WarnMismatch(const char* module) {
 		kSelf, module, GH_VERIFY_INTERFACE, kSelf, module, GH_VERIFY_INTERFACE);
 }
 
+void GhVerify_Load() {
+#ifdef WIN32
 	if (s_module) return;
 	// Only <folder of this DLL>\ghosting_verify.dll: never a search-path load.
 	HMODULE self = NULL;
