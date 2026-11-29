@@ -48,6 +48,19 @@ using namespace vgui;
 
 extern bool GhostHud_RaceActive(); // GhostHud.cpp
 
+// The client's shutdown has begun (CGhMainMenuSystem::Shutdown). Its panels are only MARKED for deletion there - vgui
+// deletes them in a later RunFrame, and until then they still get their tick and think. The engine runs such
+// frames while it tears its own vgui down: on 2026-11-29 a player's quit crashed in CGhMainMenuPanel::OnTick ->
+// IEngineVGui::IsGameUIVisible(), which called IsVisible() on the engine's GameUI panel after its destructor had run
+// (crash log ghosting_crash-2026-11-29-17-27-28: the menu panel's flags said "marked for deletion", the engine
+// panel's memory was freed). From the shutdown on, the menu's panels ask the engine's vgui nothing: GameUI counts
+// as not visible, so they hide and stay still.
+static bool s_bMenuShutdown = false;
+static bool GhMenu_GameUIVisible()
+{
+	return !s_bMenuShutdown && enginevgui->IsGameUIVisible();
+}
+
 static ConVar gh_new_ui(
 	"gh_new_ui", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"Enable the Half-Life 2 20th Anniversary VGUI main menu & UI styling (1 = new, 0 = stock 2013 GameMenu)." );
@@ -630,7 +643,7 @@ public:
 	{
 		BaseClass::OnThink();
 		// Guard against level loads where GameSystem Update may pause while VGUI still ticks.
-		if ( !gh_new_ui.GetBool() || !m_bStartupReleased || !enginevgui->IsGameUIVisible() || engine->IsDrawingLoadingImage() )
+		if ( !gh_new_ui.GetBool() || !m_bStartupReleased || !GhMenu_GameUIVisible() || engine->IsDrawingLoadingImage() )
 		{
 			HideAndResetFade();
 			return;
@@ -639,7 +652,7 @@ public:
 
 	virtual void Paint()
 	{
-		if ( !gh_new_ui.GetBool() || !m_bStartupReleased || !enginevgui->IsGameUIVisible() || engine->IsDrawingLoadingImage() )
+		if ( !gh_new_ui.GetBool() || !m_bStartupReleased || !GhMenu_GameUIVisible() || engine->IsDrawingLoadingImage() )
 			return;
 
 		// Frame-clamped cubic smoothstep fade-in: immune to level-load / shader stalls
@@ -1267,7 +1280,7 @@ private:
 
 		// Fallback for launches with no background map (e.g. -nobackgroundlevel):
 		// require sustained continuous non-loading frames so we never flash before startupmenu fires.
-		if ( !engine->IsInGame() && !engine->IsDrawingLoadingImage() && enginevgui->IsGameUIVisible() )
+		if ( !engine->IsInGame() && !engine->IsDrawingLoadingImage() && GhMenu_GameUIVisible() )
 		{
 			m_flBgReadyAccum = 0.0;
 			m_nBgReadyFrames = 0;
@@ -1301,7 +1314,7 @@ private:
 
 		const bool bShow = gh_new_ui.GetBool()
 			&& m_bStartupReleased
-			&& enginevgui->IsGameUIVisible()
+			&& GhMenu_GameUIVisible()
 			&& !engine->IsDrawingLoadingImage();
 
 		if ( !bShow )
@@ -1450,7 +1463,7 @@ public:
 
 	bool ShouldShow() const
 	{
-		if ( !gh_new_ui.GetBool() || gh_menu_dim.GetFloat() <= 0.001f || !enginevgui->IsGameUIVisible() )
+		if ( !gh_new_ui.GetBool() || gh_menu_dim.GetFloat() <= 0.001f || !GhMenu_GameUIVisible() )
 			return false;
 
 		return !engine->IsInGame()
@@ -1477,7 +1490,7 @@ public:
 		}
 
 		// Reset immediately when entering gameplay or disabling dim/new UI.
-		if ( !gh_new_ui.GetBool() || gh_menu_dim.GetFloat() <= 0.001f || !enginevgui->IsGameUIVisible() )
+		if ( !gh_new_ui.GetBool() || gh_menu_dim.GetFloat() <= 0.001f || !GhMenu_GameUIVisible() )
 		{
 			m_flDimWeight = 0.0f;
 			m_dLastPaintTime = 0.0;
@@ -1787,6 +1800,7 @@ public:
 
 	virtual bool Init()
 	{
+		s_bMenuShutdown = false;
 #ifdef WIN32
 		if ( GhWin32FontFix_Install() )
 		{
@@ -1810,6 +1824,7 @@ public:
 
 	virtual void Shutdown()
 	{
+		s_bMenuShutdown = true;	// first: see GhMenu_GameUIVisible
 		if ( s_bOverrideInstalled )
 		{
 			if ( IGameUI *pGameUI = GhMenu_GetGameUI() )
@@ -1818,6 +1833,7 @@ public:
 		}
 		if ( s_hMainMenu.Get() )
 		{
+			ivgui()->RemoveTickSignal( s_hMainMenu->GetVPanel() );	// no tick between this mark and the deletion
 			s_hMainMenu->MarkForDeletion();
 			s_hMainMenu = NULL;
 		}
