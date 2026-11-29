@@ -96,7 +96,10 @@ public:
 		// Owner 2026-11-29: a finished load costs the run clock one tick (gh_load_cost.h), the load whose level
 		// the player is now fully in. It replaces the 2026-11-27 "no penalty" rule below; the rest of that rule
 		// (none of a load's own catch-up ticks is counted) stands.
-		m_nRunTicks += GhLoadCost::Finished(m_LoadCost, m_bIsRunning, inLevelLoad, gpGlobals->eLoadType == MapLoad_LoadGame);
+		const int nLoadCost = GhLoadCost::Finished(m_LoadCost, m_bIsRunning, inLevelLoad, gpGlobals->eLoadType == MapLoad_LoadGame);
+		m_nRunTicks += nLoadCost;
+		if (nLoadCost)
+			GhLsMirror_LoadFinished();	// LiveSplit's own ticks for this load are measured against the played ticks
 
 		// Owner 2026-11-27, SourceSplit with "server initialization ticks" off: right after a load the engine
 		// runs a few ticks and then catches up the client's first frame in a burst (+2..+10 ticks within ~2 ms,
@@ -176,6 +179,8 @@ public:
 			// host_tickcount is monotonic and keeps advancing through pauses, so
 			// this single path counts both active and paused time correctly.
 			GhostEngine::AddPlayTicks(delta);
+			if (m_bIsRunning)
+				GhLsMirror_Played(delta);	// every tick the player is in the game: no load cost, no settle window
 			// The run clock: whole ticks only (the wall-clock fallback below never feeds it), none of a load's
 			// initialization / catch-up ticks (OnClientReady).
 			if (m_bIsRunning && (!m_bSettling || SettledTick(delta, curRealTime)))
@@ -232,6 +237,7 @@ public:
 	}
 	void SetLevelLoad(bool newVal) {
 		inLevelLoad = newVal;
+		GhLsMirror_InLoad(newVal);
 	}
 
 	bool InLevelLoad() {

@@ -89,6 +89,7 @@ struct GhVerifyLsLoadTicks {
 	int loads;				// finished loads of the run the worker saw
 	int measured;			// of them, with enough samples on both sides
 	float mean, spread;		// of the measured ones: mean and standard deviation, in ticks
+	float ticksPerFrame;	// played ticks per host frame while sampling; mean + this is LiveSplit's ticks per load
 	int listed;				// entries in list (the first ones)
 	float list[256];		// per measured load, in ticks
 };
