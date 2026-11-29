@@ -172,7 +172,8 @@ public:
         const bool play=!Q_stricmp(command.Arg(0),"playdemo");
         char canonical[160],manifest[180];
         const bool listed=play&&command.ArgC()==2&&GhViewer::DemoRequest(command.Arg(1),canonical,sizeof(canonical))&&
-            GhViewer::ManifestCandidate(canonical,manifest,sizeof(manifest))&&filesystem->FileExists(manifest,"MOD");
+            GhViewer::ManifestCandidate(canonical,manifest,sizeof(manifest))&&filesystem->FileExists(manifest,"MOD")&&
+            !g_GhDemoRecorder.ReportPending()&&!engine->IsRecordingDemo(); // LoadFile would not even open the playlist
         // Any other demo that is refused is refused before anything is torn down: a playlist that plays goes on.
         if(!listed&&(play||!Q_stricmp(command.Arg(0),"timedemo")||!Q_stricmp(command.Arg(0),"timedemoquit"))
             &&command.ArgC()>=2&&RawRefused(command.Arg(1)))return true;
