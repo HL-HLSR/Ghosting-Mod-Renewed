@@ -266,6 +266,7 @@ char GhostRecord::mapName[64];
 GhostRunMetadata GhostRecord::runMetadata;
 int GhostRecord::s_endKind = GH_VERIFY_END_FINISH;
 float GhostRecord::s_finishLatchTicks = -1.0f;
+int GhostRecord::s_finishLatchSegments = -1;
 
 // ------------------------------------------------------------------
 // Cheat hooks static data
@@ -513,6 +514,10 @@ void GhostRecord::endRun(float finalTickCount) {
         if (s_finishLatchTicks >= 0.0f) {	// the clock stopped at the run's finish earlier: this end is that finish
             finalTickCount = s_finishLatchTicks;
             s_endKind = GH_VERIFY_END_FINISH;
+            // Ended on the way to the arrival (gh_stop, a new run, a second level change) before the next map's demo
+            // segment began: no segment is open to carry RUN_END, so the run closes at once, as a quit there closes it.
+            const int segments = DemoSegments();
+            if (s_finishLatchSegments >= 0 && segments >= 0 && segments <= s_finishLatchSegments) s_bEndImmediately = true;
         }
         s_finishEnding = myFile && s_endKind == GH_VERIFY_END_FINISH;
         // First call: the verification module's last evidence, while the demo can still carry it.
@@ -530,7 +535,8 @@ void GhostRecord::endRun(float finalTickCount) {
             } else {
             // Last records of the run, delivered into the open segment before
             // it is stopped (End below waits for them, bounded).
-            if (BlaTimer::timer()->IsCompletedOn(STRING(gpGlobals->mapname))) GhDemoRd_Timer(GhRd::TIMER_FINISH, finalTickCount * gpGlobals->interval_per_tick);
+            // Not for a run whose clock stopped earlier (the latch): its TIMER finish record went out at the stop.
+            if (s_finishLatchTicks < 0.0f && BlaTimer::timer()->IsCompletedOn(STRING(gpGlobals->mapname))) GhDemoRd_Timer(GhRd::TIMER_FINISH, finalTickCount * gpGlobals->interval_per_tick);
             GhRd::Writer w;
             w.F32(GhDemoClockRunTime()); w.F32(finalTickCount * gpGlobals->interval_per_tick);
             w.U16(recorder->SegmentCount());
@@ -1794,6 +1800,12 @@ int GhostRecord::DemoSegments()
 {
 	IGhDemoRecorder* recorder = demoRecording && myFile ? GhDemoClient() : NULL;
 	return recorder ? recorder->SegmentCount() : -1;
+}
+
+void GhostRecord::PumpDemo()
+{
+	IGhDemoRecorder* recorder = demoRecording && myFile ? GhDemoClient() : NULL;
+	if (recorder) recorder->Update();
 }
 
 // An endRun still waiting for its native demo to close, tried again now (as every server frame tries it).

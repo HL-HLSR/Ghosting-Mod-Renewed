@@ -112,6 +112,13 @@ static bool GhDemoCopyFinalizedRun(const char* canonical,const char* stem) {
 }
 
 static void GhDemoIssue(const char* detail, const char* map = NULL, float when = -1.0f) {
+    // A chapter run whose clock stopped at its finish and that is closed at once (a quit, a disconnect, the main
+    // menu while its next map loads): its demos hold everything up to the TIMER finish record. What the immediate
+    // close leaves undone - RUN_END, the arrival segment - is no part of the run and no fault of its evidence.
+    if (GhostRecord::s_finishLatchTicks >= 0.0f && GhostRecord::s_bEndImmediately) {
+        DevMsg("Demo recording (after the run's finish, not an issue): %s\n", detail);
+        return;
+    }
     GhostRunMetadata& metadata = GhostRecord::runMetadata;
     metadata.demoIncomplete = true;
     // The reader's cap too (runline.h): the first issues are the telling ones.

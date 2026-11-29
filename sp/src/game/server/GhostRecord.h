@@ -109,7 +109,10 @@ public:
 	// map): the final ticks, -1 = no such run. Whoever ends the run from then on - the arrival, a quit, a
 	// disconnect, gh_stop, a new run - ends it as its finish at these ticks (endRun).
 	static float s_finishLatchTicks;
+	// ...and the demo segments begun when its level change went on, -1 = that level change has not gone on yet.
+	static int s_finishLatchSegments;
 	static int DemoSegments();	// native demo segments begun in the open run; -1 = it records no native demo
+	static void PumpDemo();		// the recorder's queued records go out now (into the open segment), as every server frame does
 
 	// load/reload hooks while a run records (demo restart, verification module)
 	static void InstallCheatHooks();

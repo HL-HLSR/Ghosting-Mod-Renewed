@@ -68,6 +68,7 @@ static int s_arriveTicks = 0;		// ...its final ticks
 static int s_arriveSegments = 0;	// ...the recorder's segment count at the stop
 static int s_arriveFrames = 0;		// ...frames in the game since this level came up
 static int s_arriveSegFrames = 0;	// ...and of them since the recorder began a new segment
+static int s_stopPasses = 0;		// the level change that stopped the clock comes again this many more times (ChangeLevel)
 static int s_finishTick = 0;		// host tick of the finish, for the developer line
 static double s_finishTime = 0.0;
 static bool s_hooked = false;
@@ -244,6 +245,7 @@ inline void LevelInit(const char* map, bool loadGame, bool background) {
 	s_closing = false;
 	s_held[0] = 0;
 	s_arriveFrames = s_arriveSegFrames = 0;
+	s_stopPasses = 0;
 	if (foreign && s_level) s_foreign = true;
 	s_pending = GhChapters::RequestAtLevelInit(s_pending, map, loadGame, background, foreign);
 	if (!s_pending) return;
@@ -389,18 +391,40 @@ inline bool ChangeLevel(const CCommand& command) {
 			BlaTimer::timer()->MarkCompleted((float)ticks);
 			BlaTimer::timer()->DispatchTimeMessage((float)ticks);
 			GhDemoRd_Timer(GhRd::TIMER_FINISH, ticks * gpGlobals->interval_per_tick);
-			if (GhostRecord::myFile && GhostRecord::shouldRecord) {
-				GhostRecord::s_finishLatchTicks = (float)ticks;
-				s_arrive = level;
-				s_arriveTicks = ticks;
-				s_arriveSegments = GhostRecord::DemoSegments();
-				s_arriveFrames = s_arriveSegFrames = 0;
-			} else
-				engine->ClientCommand(player->edict(), "stop");	// no recorded run: only a demo of the player's own, as GhFinishRun
 			s_level = 0;
 			Finished(level, ticks);
-			return false;
+			if (!(GhostRecord::myFile && GhostRecord::shouldRecord)) {
+				engine->ClientCommand(player->edict(), "stop");	// no recorded run: only a demo of the player's own, as GhFinishRun
+				return false;
+			}
+			GhostRecord::s_finishLatchTicks = (float)ticks;
+			GhostRecord::s_finishLatchSegments = -1;
+			s_arrive = level;
+			s_arriveTicks = ticks;
+			s_arriveSegments = GhostRecord::DemoSegments();
+			s_arriveFrames = s_arriveSegFrames = 0;
+			// The TIMER finish record must be in THIS map's demo before the level goes down: the recorder only
+			// queues it, and sends its queue as console commands when it is pumped (a few records a round). So
+			// it is pumped here, and the level change is put back into the command buffer behind those commands -
+			// twice, each time after another pump - and goes on the third time it comes, in the same tick.
+			GhostRecord::PumpDemo();
+			s_stopPasses = 2;
+			char again[sizeof(s_held)];
+			Q_snprintf(again, sizeof(again), "%s\n", command.GetCommandString());
+			engine->ServerCommand(again);
+			return true;
 		}
+	}
+	if (s_stopPasses > 0 && s_arrive && !s_closing) {
+		if (--s_stopPasses > 0) {
+			GhostRecord::PumpDemo();
+			char again[sizeof(s_held)];
+			Q_snprintf(again, sizeof(again), "%s\n", command.GetCommandString());
+			engine->ServerCommand(again);
+			return true;
+		}
+		GhostRecord::s_finishLatchSegments = GhostRecord::DemoSegments();
+		return false;	// the level change that stopped the clock, behind its records now
 	}
 	// A level change asked for before the finished run closed on its arrival: it closes now, and this change waits.
 	const bool closedNow = s_arrive && !s_closing;

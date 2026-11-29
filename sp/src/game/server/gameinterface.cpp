@@ -1745,6 +1745,10 @@ void CServerGameDLL::GameFrame( bool simulating )
 				// The wheel latch bits are kept apart from m_nButtons (see
 				// CPlayerMove::RunCommand); folded back in, the mask is unchanged.
 				static CGhFrameCost s_cLine( "  part: ghost line (stats + write)" ); CGhFrameCostScope cLine( s_cLine );
+				// The ghost ends at the finish: a chapter run whose clock has stopped is still recorded until it
+				// closes on the next map (its demo, the module's evidence - above), but its .run gets no more
+				// samples and no map line, so the ghost file is what it was before 2026-11-29.
+				if (GhostRecord::s_finishLatchTicks < 0.0f)
 				GhostRecord::writeLine(mapToWrite, playerToWrite, timet, loc.x, loc.y, loc.z, player->EyeAngles().y,
 					player->EyeAngles().x,
 					(unsigned char)GhostWeapon_IdFromClassname(player->GetActiveWeapon() ? player->GetActiveWeapon()->GetClassname() : ""),
