@@ -81,8 +81,8 @@ void GhLsMirror_Played(int ticks);
 void GhLsMirror_InLoad(bool open);
 void GhLsMirror_LoadFinished(bool saveLoad);
 
-// The LiveSplit block (shared/gh_livesplit_block.h): exported as GhostingLiveSplit for the HLSR auto
-// splitter. Main thread only; every write goes through the block's seqlock.
+// The LiveSplit block (shared/gh_livesplit_block.h): exported as GhostingLiveSplit (the mirror, the
+// lab; no ASL since 2026-11-29). Main thread only; every write goes through the block's seqlock.
 void GhLsBlock_RunStart(const char* map, float interval);		// runId+1, running, split 0, time 0
 void GhLsBlock_Tick(int ticks, float interval, const char* map);	// every server frame while running
 void GhLsBlock_ChangeLevel(const char* destination);				// a trigger_changelevel: split+1 to a map not yet seen

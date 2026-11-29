@@ -928,11 +928,11 @@ static CGhLsMirrorSystem s_GhLsMirrorSystem;
 
 
 // ---------------------------------------------------------------------------
-// The LiveSplit block (gh_livesplit_block.h). Initialised data, so the magic sits in .data once; it
-// is spelled as characters, never as a string literal, so no second copy lands in .rdata where the
-// ASL's scan could hit it. Writers: main thread only (BlaTimer, triggers.cpp, GhFinishRun).
-GH_LS_BLOCK_HERE GhostingLiveSplit = {
-	{ 'G', 'H', 'O', 'S', 'T', 'I', 'N', 'G', '-', 'L', 'S', '-', 'v', '1', 0, 0 } };
+// The LiveSplit block (gh_livesplit_block.h). Its magic stays empty (owner 2026-11-29: SourceSplit only,
+// no ASL): the HLSR ASL script found the block by "GHOSTING-LS-v1" and now finds nothing. The mirror
+// and the lab reach the block by its exported name. Writers: main thread only (BlaTimer, triggers.cpp,
+// GhFinishRun).
+GH_LS_BLOCK_HERE GhostingLiveSplit = { { 0 } };
 
 static char s_szLsVisited[256][64];	// maps of this run, for "a changelevel to a map not yet seen"
 static int s_nLsVisited = 0;

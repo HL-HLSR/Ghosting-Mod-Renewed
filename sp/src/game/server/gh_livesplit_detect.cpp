@@ -44,7 +44,8 @@ static unsigned GhLsdWorker(void*) {
 	memset(&hint, 0, sizeof(hint));
 	bool saidClass = false;
 	while (s_nRun) {
-		const int status = GhLsdProbe_Run(probe);
+		const int looked = GhLsdProbe_Run(probe);
+		const int status = GhLsdProbe_Gate(looked, probe.sourceSplitDll);	// no SourceSplit installed: not attached
 		s_nSourceSplitDll = probe.sourceSplitDll ? 1 : 0;
 #if GH_LSD_SS_HASH_GATE
 		const bool allowedBuild = GhLsd_SourceSplitBuild(probe.ssSha256) != NULL;	// the probe hashed the dll in this look

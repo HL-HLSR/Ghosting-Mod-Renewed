@@ -205,6 +205,14 @@ inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, c
 	return status != GH_LSD_ATTACHED && undecided ? GH_LSD_UNCHECKED : status;
 }
 
+// SourceSplit only, no ASL script (owner 2026-11-29): a LiveSplit that reads the game but has no SourceSplit
+// installed counts as running, not attached - the run does not start and the text says "SourceSplit is not installed".
+// shortcut: the file beside the attached LiveSplit.exe, not what its layout runs (a 32-bit game cannot see which
+// autosplitter of a 64-bit LiveSplit does the reading); upgrade when SourceSplit itself can answer the game.
+inline int GhLsdProbe_Gate(int status, bool sourceSplitDll) {
+	return status == GH_LSD_ATTACHED && !sourceSplitDll ? GH_LSD_RUNNING : status;
+}
+
 // One look: GH_LSD_NONE, RUNNING, ATTACHED or UNCHECKED (UNKNOWN only when the process list fails).
 // Never leaves a handle open or the table allocated. fromClass 1 skips class 0x40 (the test of the
 // fallback), 2 both (the test of a table that cannot be read).
@@ -256,6 +264,8 @@ inline int GhLsdProbe_Run(GhLsdProbe& p, int fromClass = 0) {
 		}
 	}
 	CloseHandle(selfHandle);
+	if (status == GH_LSD_ATTACHED && attached)	// the gate below asks about the attached one, not any LiveSplit.exe
+		p.sourceSplitDll = GhLsdProbe_HasSourceSplit(attached);
 #if GH_LSD_SS_HASH_GATE
 	GhLsdProbe_HashSourceSplit(p, status == GH_LSD_ATTACHED ? attached : 0);
 #endif
