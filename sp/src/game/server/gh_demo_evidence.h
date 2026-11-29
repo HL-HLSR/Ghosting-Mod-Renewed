@@ -59,6 +59,10 @@ static float GhDemoClockRunTime() {
     return GhostRecord::myFile ? GhostEngine::GetPlayTime() - GhostRecord::startTime : 0.0f;
 }
 static float GhDemoClockTimer() {
+    // A chapter run whose clock stopped at its finish and that is still recorded (the arrival on the next map):
+    // the final time, not the stopped timer's 0.
+    if (GhostRecord::s_finishLatchTicks >= 0.0f && !BlaTimer::timer()->IsRunning())
+        return GhostRecord::s_finishLatchTicks * gpGlobals->interval_per_tick;
     return BlaTimer::timer()->GetCurrentTime() * gpGlobals->interval_per_tick;
 }
 static unsigned GhDemoClockHostTick() { return (unsigned)GhostEngine::GetHostTick(); }

@@ -2047,7 +2047,9 @@ void CServerGameDLL::LevelShutdown( void )
 	GhostEngine::SetClientInGame(false);
 	GhChapterRun::LevelShutdown();
 
-	if (BlaTimer::timer()->IsRunning())
+	// Also for a finished chapter run still recorded (it closes on the next map): its recording clock must not
+	// count the load either. The stopped run clock gains nothing from it (gh_load_cost.h: not running).
+	if (BlaTimer::timer()->IsRunning() || GhostRecord::s_finishLatchTicks >= 0.0f)
 	{
 		BlaTimer::timer()->SetLevelLoad(true);
 	}
@@ -3418,7 +3420,7 @@ void CServerGameClients::ClientDisconnect( edict_t *pEdict )
 		player->ClearPlayerSimulationList();
 #endif
 
-		if (BlaTimer::timer()->IsRunning())
+		if (BlaTimer::timer()->IsRunning() || GhostRecord::s_finishLatchTicks >= 0.0f)
 		{
 			BlaTimer::timer()->SetLevelLoad(true);
 		}

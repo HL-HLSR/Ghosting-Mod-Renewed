@@ -265,6 +265,7 @@ char GhostRecord::fileName[256];
 char GhostRecord::mapName[64];
 GhostRunMetadata GhostRecord::runMetadata;
 int GhostRecord::s_endKind = GH_VERIFY_END_FINISH;
+float GhostRecord::s_finishLatchTicks = -1.0f;
 
 // ------------------------------------------------------------------
 // Cheat hooks static data
@@ -509,6 +510,10 @@ void GhostRecord::endRun(float finalTickCount) {
         finalTickCount = s_GhEndPendingTicks;
         if (s_finishEnding) s_endKind = GH_VERIFY_END_FINISH;
     } else {
+        if (s_finishLatchTicks >= 0.0f) {	// the clock stopped at the run's finish earlier: this end is that finish
+            finalTickCount = s_finishLatchTicks;
+            s_endKind = GH_VERIFY_END_FINISH;
+        }
         s_finishEnding = myFile && s_endKind == GH_VERIFY_END_FINISH;
         // First call: the verification module's last evidence, while the demo can still carry it.
         if (myFile && !s_bEndImmediately) GhVerify()->OnRunEnding();
@@ -644,6 +649,7 @@ void GhostRecord::endRun(float finalTickCount) {
 		// The verification module's report on the closed run file (gh_verify_api.h).
 		GhVerify()->OnRunFileClosed(fileName, s_endKind);
 		s_endKind = GH_VERIFY_END_FINISH;
+		s_finishLatchTicks = -1.0f;
 
 		// ScriptedSnark: doesn't matter anyway (also doesn't work)
 #if 0
@@ -779,6 +785,7 @@ void GhostRecord::record(const CCommand &args) {
 		{ CGhLoadScope scope("  record: binds", 0.0f, __FILE__, __LINE__ ); collectBindsViaEngine(); }
 		{ CGhLoadScope scope("  record: load/reload hooks", 0.0f, __FILE__, __LINE__ ); InstallCheatHooks(); }
 		s_endKind = GH_VERIFY_END_FINISH;
+		s_finishLatchTicks = -1.0f;
 		{ CGhLoadScope scope("  record: verify module", 0.0f, __FILE__, __LINE__ ); GhVerify()->OnRunStart(); }
 		// Whether LiveSplit was attached (BeginRun's gate), in this run's own log: here, after OnRunStart.
 		GhLsd_LogRunStart();
@@ -1781,6 +1788,12 @@ void GhostRecord::ChapterHooks(bool on)
 	static const char* const kCommands[] = { "changelevel", "changelevel2" };
 	for (int i = 0; i < ARRAYSIZE(kCommands); i++)
 		GhHookDispatch(s_ChapterHooks, g_pCVar->FindCommand(kCommands[i]), (void*)ChapterDispatchHook, "CHAPTER");
+}
+
+int GhostRecord::DemoSegments()
+{
+	IGhDemoRecorder* recorder = demoRecording && myFile ? GhDemoClient() : NULL;
+	return recorder ? recorder->SegmentCount() : -1;
 }
 
 // An endRun still waiting for its native demo to close, tried again now (as every server frame tries it).

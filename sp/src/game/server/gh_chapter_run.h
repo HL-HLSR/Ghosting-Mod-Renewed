@@ -25,9 +25,15 @@
 //   The finish   the level change from the level's last map to the next level's first map, when the change is
 //                asked for (the changelevel / changelevel2 command: a trigger_changelevel issues changelevel2,
 //                and it runs before the next server frame, so the run clock reads what it read at the touch):
-//                GhFinishRun, the same finish as d3_breen_01's - the clock stops, the run and its demos close,
-//                the zip is packed. The change itself waits until the run file is closed (its last demo
-//                records go into this map's segment), then goes on unchanged. Level 14: the game's own finish.
+//                the clock stops there, with the final time (the LiveSplit block, the HUD, the demo's TIMER
+//                finish record), and the level change goes on at once.
+//   The close    (owner 2026-11-29) on the map the player arrives on: the run is still recorded through the load
+//                (which costs the stopped clock nothing), and a few frames after the arrival's demo segment has
+//                begun the run and its demos close, the completion box appears and the zip is packed
+//                (GhChapters::ArrivalCloses). From the stop on, anything else that ends the run - a quit, a
+//                disconnect, the main menu, a save loaded, gh_stop, a new run, a second level change - ends it as
+//                that finish too (GhostRecord::s_finishLatchTicks); a level change asked for while the file is
+//                closing waits for it, as before. Level 14: the game's own finish, on its map.
 //   Not finished a map that is not the level's (map, changelevel, a save of another map), gh_stop, or the timer
 //                stopped: the run ends as a stopped run does (no finish time, no zip).
 // A full run never passes through here: without the command nothing below runs, and the changelevel hook is
@@ -35,6 +41,7 @@
 // Included once, by gameinterface.cpp.
 #include "gh_chapters.h"
 #include "gh_time_format.h"
+#include "gh_demo_rd.h"
 #include "gh_livesplit_detect.h"
 #include "cdll_int.h"
 #include "gh_posix_module.h"
@@ -56,6 +63,11 @@ static bool s_levelActive = false;	// a level is up (LevelInit .. LevelShutdown)
 static bool s_closing = false;		// a finished run's file is closing: the level change waits for it
 static int s_requeues = 0;			// ...and was put back into the command buffer this many times
 static char s_held[256] = "";		// ...or is held here until the file is closed (Frame)
+static int s_arrive = 0;			// the level whose clock stopped at its finish; its run closes on arrival
+static int s_arriveTicks = 0;		// ...its final ticks
+static int s_arriveSegments = 0;	// ...the recorder's segment count at the stop
+static int s_arriveFrames = 0;		// ...frames in the game since this level came up
+static int s_arriveSegFrames = 0;	// ...and of them since the recorder began a new segment
 static int s_finishTick = 0;		// host tick of the finish, for the developer line
 static double s_finishTime = 0.0;
 static bool s_hooked = false;
@@ -172,6 +184,7 @@ static void Command(const char* name, const char* number) {
 	int why = -1;
 	if (EpisodeFolder()) why = GhChapters::REFUSED_GAME;
 	else if (PlayingDemo()) why = GhChapters::REFUSED_DEMO;
+	else if (s_arrive) why = GhChapters::REFUSED_FINISHING;	// a finished run that has not closed on its next map yet
 	else if (menu && !s_level && (GhostRecord::shouldRecord || timer)) why = GhChapters::REFUSED_LEFTOVER;
 	else if (!menu && GhostRecord::shouldRecord) why = GhChapters::REFUSED_RECORDING;
 	// A finished run closes its file over the next frames, and only then is its zip packed: the load below would
@@ -230,6 +243,7 @@ inline void LevelInit(const char* map, bool loadGame, bool background) {
 	s_levelActive = true;
 	s_closing = false;
 	s_held[0] = 0;
+	s_arriveFrames = s_arriveSegFrames = 0;
 	if (foreign && s_level) s_foreign = true;
 	s_pending = GhChapters::RequestAtLevelInit(s_pending, map, loadGame, background, foreign);
 	if (!s_pending) return;
@@ -242,6 +256,27 @@ inline void LevelInit(const char* map, bool loadGame, bool background) {
 inline void LevelShutdown() {
 	s_levelActive = s_closing = false;
 	s_held[0] = 0;
+}
+
+// The finished run whose clock stopped at the level change closes now: its demos, its file, the box, the zip.
+// immediately: no server frame will come to close the demo in (the main menu).
+static void CloseArrived(bool immediately) {
+	const int ticks = s_arriveTicks;
+	s_arrive = 0;
+	if (!GhostRecord::myFile) {	// something else has ended it already (as its finish: the latch)
+		GhostRecord::s_finishLatchTicks = -1.0f;
+		return;
+	}
+	s_finishTick = GhostEngine::GetHostTick();
+	s_finishTime = Plat_FloatTime();
+	const bool nativeDemo = GhostRecord::demoRecording;	// endRun stops its own segment (GhFinishRun)
+	CBasePlayer* player = immediately ? NULL : UTIL_GetLocalPlayer();
+	GhostRecord::s_bEndImmediately = immediately;
+	GhostRecord::endRun((float)ticks);
+	GhostRecord::s_bEndImmediately = false;
+	if (!nativeDemo && player) engine->ClientCommand(player->edict(), "stop");
+	s_closing = GhostRecord::myFile != NULL;	// a level change asked for meanwhile waits for the file
+	s_requeues = 0;
 }
 
 // CServerGameDLL::Think: every frame, in the main menu too (GameFrame runs only with a level). No level up and no
@@ -258,11 +293,13 @@ inline void Think() {
 	if (s_levelActive || s_issued) return;
 	s_pending = 0;
 	if (s_level) s_foreign = true;
+	if (s_arrive) CloseArrived(true);	// the game is gone before the next map came up: the finished run closes here
 }
 
 // GhostEngine::BeginRun, right before the run starts: the run is the pending level's when it starts on that
 // level's first map; any other run is no chapter run.
 inline void RunBegins() {
+	s_arrive = 0;	// BeginRun has ended that run's recording: as its finish (the latch)
 	if (s_level) NotFinished(GhChapters::TIMER_STOPPED);	// another run starts over it (BeginRun has ended its recording)
 	const char* map = STRING(gpGlobals->mapname);
 	const GhChapters::Level* l = GhChapters::Get(s_pending);
@@ -276,6 +313,7 @@ inline void RunBegins() {
 // GhostEngine::ArmRun (d1_trainstation_01's start relay): a level 1 run armed again - its start save loaded - is
 // a new attempt of level 1.
 inline void RunArmed() {
+	s_arrive = 0;	// ArmRun ends a run still open, a finished one as its finish (the latch)
 	if (s_foreign) NotFinished(GhChapters::LEFT_CHAPTER);	// New Game over a level 1 run: a full run, no new attempt
 	if (s_level != 1) return;
 	s_level = 0;
@@ -286,6 +324,7 @@ inline void RunArmed() {
 // gh_stop: the chapter run is over, and so is a request still waiting for its start.
 inline void Stopped() {
 	s_pending = 0;
+	s_arrive = 0;	// gh_stop after the clock stopped at the finish closed the run as that finish (the latch)
 	if (s_level) NotFinished(GhChapters::RUN_STOPPED);
 }
 
@@ -298,10 +337,20 @@ inline void Frame() {
 		s_held[0] = 0;
 		engine->ServerCommand(command);
 	}
-	if (s_hooked && !s_level && !s_closing) Hooks(false);
-	if (!s_level && !s_pending) return;
+	if (s_closing && !s_held[0] && !GhostRecord::myFile) s_closing = false;	// closed, and no level change waited for it
+	if (s_hooked && !s_level && !s_closing && !s_arrive) Hooks(false);
+	if (!s_level && !s_pending && !s_arrive) return;
 	CBasePlayer* player = UTIL_GetLocalPlayer();
 	if (!player || !GhostEngine::IsClientInGame()) return;
+	if (s_arrive && !GhostRecord::myFile) CloseArrived(false);	// ended by something else meanwhile: nothing is left to close
+	if (s_arrive && !s_closing) {
+		// The finished run's arrival: it closes a few frames into the next map's demo segment.
+		++s_arriveFrames;
+		const int segments = GhostRecord::DemoSegments();
+		const bool newSegment = segments > s_arriveSegments;
+		if (newSegment) ++s_arriveSegFrames;
+		if (GhChapters::ArrivalCloses(s_arriveFrames, newSegment, s_arriveSegFrames)) CloseArrived(false);
+	}
 	const char* map = STRING(gpGlobals->mapname);
 	if (s_pending > 1 && s_pendingLevelUp && !s_startTried) {
 		// The first frame the player is in the game on the level's first map. A refused start (BeginRun's
@@ -326,28 +375,43 @@ inline void Frame() {
 // GhostRecord.cpp's dispatch hook on changelevel / changelevel2 while a chapter run is on. True: the command is
 // held back (it comes again by itself once the finished run's file is closed).
 inline bool ChangeLevel(const CCommand& command) {
-	bool finishedNow = false;
 	if (s_level && !s_foreign && command.ArgC() >= 2 && BlaTimer::timer()->IsRunning() && !BlaTimer::timer()->InLevelLoad()
 		&& GhChapters::Finishes(s_level, STRING(gpGlobals->mapname), command.Arg(1))) {
 		CBasePlayer* player = UTIL_GetLocalPlayer();
 		if (player && GhostEngine::IsClientInGame()) {
+			// The clock stops here with the final time, published as at any finish (GhFinishRun's order: the
+			// LiveSplit block, the timer, the HUD's last message, the demo's TIMER finish record). The run stays
+			// open: it closes on the map this level change leads to (Frame), and until then every other end of
+			// it is this finish (the latch). The level change itself goes on now.
 			const int level = s_level, ticks = BlaTimer::timer()->RunTicks();
-			s_finishTick = GhostEngine::GetHostTick();
-			s_finishTime = Plat_FloatTime();
-			GhFinishRun(player);	// s_level still says it is a chapter run (no race checkpoint)
+			GhLsBlock_Finish(ticks, gpGlobals->interval_per_tick);
+			BlaTimer::timer()->Stop();
+			BlaTimer::timer()->MarkCompleted((float)ticks);
+			BlaTimer::timer()->DispatchTimeMessage((float)ticks);
+			GhDemoRd_Timer(GhRd::TIMER_FINISH, ticks * gpGlobals->interval_per_tick);
+			if (GhostRecord::myFile && GhostRecord::shouldRecord) {
+				GhostRecord::s_finishLatchTicks = (float)ticks;
+				s_arrive = level;
+				s_arriveTicks = ticks;
+				s_arriveSegments = GhostRecord::DemoSegments();
+				s_arriveFrames = s_arriveSegFrames = 0;
+			} else
+				engine->ClientCommand(player->edict(), "stop");	// no recorded run: only a demo of the player's own, as GhFinishRun
 			s_level = 0;
 			Finished(level, ticks);
-			s_closing = finishedNow = true;
-			s_requeues = 0;
+			return false;
 		}
 	}
+	// A level change asked for before the finished run closed on its arrival: it closes now, and this change waits.
+	const bool closedNow = s_arrive && !s_closing;
+	if (closedNow) CloseArrived(false);
 	if (!s_closing) return false;
 	// The run's last demo records go into the demo as console commands, queued by the recorder each time the end
 	// is tried; this command is put back behind them and comes again in the same pass of the command buffer, by
 	// when they have run and the segment can be closed and the file finished: the level change then goes on in
 	// the tick it was asked in. A few rounds at most (the recorder queues a few records a round); a run that
 	// still is not closed then keeps the command until it is (Frame; endRun gives up by itself after 5 s).
-	if (!finishedNow && GhostRecord::myFile) GhostRecord::RetryPendingEnd();
+	if (!closedNow && GhostRecord::myFile) GhostRecord::RetryPendingEnd();
 	if (!GhostRecord::myFile) {
 		s_closing = false;
 		s_held[0] = 0;

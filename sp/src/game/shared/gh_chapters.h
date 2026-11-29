@@ -102,6 +102,16 @@ inline bool Finishes(int level, const char* from, const char* to) {
 	return MapIndex(level, from) >= lastRequired;
 }
 
+// Owner 2026-11-29: the level's clock stops at that level change, but the run closes on the map the player arrives
+// on - its last demo segment is the short arrival there, then RUN_END, and the completion box appears there.
+// The close, asked every server frame the player is in the game after the stop (frames: since this level came up):
+// once the recorder has begun the arrival's demo segment and ARRIVE_TICKS frames of it have passed; without a new
+// segment (the level change did not happen, the run records no native demo) after ARRIVE_GIVE_UP frames.
+enum { ARRIVE_TICKS = 10, ARRIVE_GIVE_UP = 300 };
+inline bool ArrivalCloses(int frames, bool newSegment, int framesOfSegment) {
+	return newSegment ? framesOfSegment >= ARRIVE_TICKS : frames >= ARRIVE_GIVE_UP;
+}
+
 // "gh_chapter 7" / "gh_chapter_highway_17": the level, 0 for anything else. number: the argument of gh_chapter.
 inline int LevelOfCommand(const char* command, const char* number) {
 	if (Same(command, "gh_chapter")) {

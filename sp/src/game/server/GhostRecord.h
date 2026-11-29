@@ -105,6 +105,11 @@ public:
 	// How the open run is ending (GhVerifyRunEnd), for the verification module's
 	// report on the closed file.
 	static int s_endKind;
+	// A chapter run's clock stopped at its finish and the run is still open (gh_chapter_run.h: it closes on the next
+	// map): the final ticks, -1 = no such run. Whoever ends the run from then on - the arrival, a quit, a
+	// disconnect, gh_stop, a new run - ends it as its finish at these ticks (endRun).
+	static float s_finishLatchTicks;
+	static int DemoSegments();	// native demo segments begun in the open run; -1 = it records no native demo
 
 	// load/reload hooks while a run records (demo restart, verification module)
 	static void InstallCheatHooks();

@@ -99,7 +99,11 @@ public:
 	virtual int TimerRunning() { return BlaTimer::timer()->IsRunning() ? 1 : 0; }
 	virtual float TimerTicks() { return BlaTimer::timer()->GetCurrentTime(); }
 	virtual int TimerInLevelLoad() { return BlaTimer::timer()->InLevelLoad() ? 1 : 0; }
-	virtual int TimerCompletedOn(const char* map) { return map && BlaTimer::timer()->IsCompletedOn(map) ? 1 : 0; }
+	// Also the finished chapter run that closes on the next map (GhostRecord::s_finishLatchTicks): its finish was
+	// marked on the level's last map.
+	virtual int TimerCompletedOn(const char* map) {
+		return (map && BlaTimer::timer()->IsCompletedOn(map)) || GhostRecord::s_finishLatchTicks >= 0.0f ? 1 : 0;
+	}
 	virtual int BindCount() { return GhostRecord::runMetadata.binds.Count(); }
 	virtual int GetBind(int index, char* key, int keySize, char* command, int commandSize) {
 		const CUtlVector<GhostBindEntry>& binds = GhostRecord::runMetadata.binds;
