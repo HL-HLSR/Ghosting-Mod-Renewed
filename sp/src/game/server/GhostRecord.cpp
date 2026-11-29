@@ -250,6 +250,7 @@ bool GhostRecord::HashLoadedModule(const char* moduleName, char out[SHA256_HEX_L
 bool GhostRecord::playerNameDirty = true;
 bool GhostRecord::mapNameDirty = true;
 bool GhostRecord::mapEnteredByLoad = false;
+bool GhostRecord::firstMapRecord = false;
 bool GhostRecord::firstTime = true;
 bool GhostRecord::shouldRecord = false;
 bool GhostRecord::demoRecording = false;
@@ -765,7 +766,7 @@ void GhostRecord::record(const CCommand &args) {
 		nextTime = 0.0f;
 		pauseAccumulator = 0.0f;
 		mapNameDirty = true;
-		mapEnteredByLoad = false;	// the run's first record names its first map
+		firstMapRecord = true;	// the run's first record names its first map
 		playerNameDirty = true;
 
 		// Run start: a fresh manifest and hash session, the native demo heartbeat,
@@ -1523,8 +1524,9 @@ void GhostRecord::ServiceDemoRestart() {
 bool GhostRecord::DemoRestartNeedsRecording() { return s_GhDemoRestartRecordAtStart; }
 
 void GhostRecord::OnMapChanged(const char* newMap) {
-	if (shouldRecord && newMap && newMap[0]) GhDemoRd_Timer(mapEnteredByLoad ? GhRd::TIMER_LOAD : GhRd::TIMER_MAP);
-	mapEnteredByLoad = false;
+	if (shouldRecord && newMap && newMap[0])
+		GhDemoRd_Timer(mapEnteredByLoad && !firstMapRecord ? GhRd::TIMER_LOAD : GhRd::TIMER_MAP);
+	mapEnteredByLoad = firstMapRecord = false;
 }
 
 // ------------------------------------------------------------------

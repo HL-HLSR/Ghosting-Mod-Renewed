@@ -420,11 +420,12 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					const bool bHaveGold = rcGold == GH_LSQ_OK && (goldReply[0] && Q_strcmp(goldReply, "-") != 0);
 					const float flGold = bHaveGold ? GhLsMirror_ParseSignedSeconds(goldReply) : 0.0f;
 
-					bool bSplitChanged = false;
+					bool bSplitChanged = false, bTimerStarted = false;
 					{
 					AUTO_LOCK(s_Mutex);
 					// A change from a known index (not the first sample after a connect) is a split, an undo or a reset.
 					bSplitChanged = s_nLastSplitIndex != -9999 && nIndex != s_nLastSplitIndex;
+					bTimerStarted = s_nLastSplitIndex == -1 && nIndex == 0;
 					if (nIndex != s_nLastSplitIndex) {
 						// A split just happened. Going backwards is an undo or a
 						// reset, and neither of those is a gold.
@@ -435,8 +436,8 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					s_flGoldBase = flGold;
 					s_bHaveGoldBase = bHaveGold;
 					}
-					// Index 0 is LiveSplit's timer started with no split done yet (-1 -> 0): no row for it.
-					if (bSplitChanged && nIndex != 0 && !GhLsRecordSplit(pipe, nIndex, nRunBefore, 500))
+					// -1 -> 0 is LiveSplit's timer started, with no split done yet: no row for it.
+					if (bSplitChanged && !bTimerStarted && !GhLsRecordSplit(pipe, nIndex, nRunBefore, 500))
 						bResync = true;
 				}
 

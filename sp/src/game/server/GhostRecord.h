@@ -12,6 +12,7 @@ public:
 	static bool mapNameDirty;
 	// The level now active was entered by a save load (ServerActivate): its record is TIMER_LOAD, not TIMER_MAP.
 	static bool mapEnteredByLoad;
+	static bool firstMapRecord;	// the run's first TIMER record of a map: always TIMER_MAP
     static bool shouldRecord;
     static bool demoRecording; // native demo segments accompany this .run
     static bool s_bEndImmediately; // shutdown: stop demos now, do not defer endRun
