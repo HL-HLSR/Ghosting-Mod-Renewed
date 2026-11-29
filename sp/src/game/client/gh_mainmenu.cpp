@@ -1051,6 +1051,23 @@ private:
 		return badgeY + badgeH + Scale( 10 );
 	}
 
+	// While connected to a ghost server its buttons come first in a layout, then one spacer (owner 2026-11-29:
+	// Disconnect at the top). Not connected: nothing is added.
+	void AddOnlineItems( bool bRace )
+	{
+		if ( !m_bOnline )
+			return;
+		AddButton( "GhDisconnect", "#GameUI_GhDisconnect", "Disconnect",
+			"\xD0\x9E\xD1\x82\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB8\xD1\x82\xD1\x8C\xD1\x81\xD1\x8F", "gh_disconnect" );
+		if ( bRace && m_bRaceActive )
+			AddButton( "GhRace", "#GameUI_GhJoinRace", "Join Race",
+				"\xD0\x92\xD0\xBE\xD0\xB9\xD1\x82\xD0\xB8 \xD0\xB2 \xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD1\x83", "gh_race" );
+		else if ( bRace )
+			AddButton( "GhRace", "#GameUI_GhStartRace", "Start Race",
+				"\xD0\x9D\xD0\xB0\xD1\x87\xD0\xB0\xD1\x82\xD1\x8C \xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD1\x83", "gh_race" );
+		AddSpacer();
+	}
+
 	void RebuildItems()
 	{
 		ClearItems();
@@ -1058,6 +1075,7 @@ private:
 		if ( m_bInGame )
 		{
 			// 20th Anniversary Pause Menu (uniform 22-unit row pitch matching HL2)
+			AddOnlineItems( true );
 			AddButton( "ResumeGame", "#GameUI_GameMenu_ResumeGame", "Resume Game",
 				"\xD0\x9F\xD1\x80\xD0\xBE\xD0\xB4\xD0\xBE\xD0\xBB\xD0\xB6\xD0\xB8\xD1\x82\xD1\x8C \xD0\xB8\xD0\xB3\xD1\x80\xD1\x83", "ResumeGame" );
 			AddButton( "LoadGame", "#GameUI_GameMenu_LoadGame", "Load Game",
@@ -1072,25 +1090,13 @@ private:
 				"\xD0\x92\xD0\xB5\xD1\x80\xD0\xBD\xD1\x83\xD1\x82\xD1\x8C\xD1\x81\xD1\x8F \xD0\xB2 \xD0\xB3\xD0\xBB\xD0\xB0\xD0\xB2\xD0\xBD\xD0\xBE\xD0\xB5 \xD0\xBC\xD0\xB5\xD0\xBD\xD1\x8E", "OpenMainMenuDialog" );
 			AddButton( "Quit", "#GameUI_GameMenu_Quit", "Quit",
 				"\xD0\x92\xD1\x8B\xD0\xB9\xD1\x82\xD0\xB8", "Quit" );
-
-			if ( m_bOnline )
-			{
-				AddSpacer();
-				AddButton( "GhDisconnect", "#GameUI_GhDisconnect", "Disconnect",
-					"\xD0\x9E\xD1\x82\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB8\xD1\x82\xD1\x8C\xD1\x81\xD1\x8F", "gh_disconnect" );
-				if ( m_bRaceActive )
-					AddButton( "GhRace", "#GameUI_GhJoinRace", "Join Race",
-						"\xD0\x92\xD0\xBE\xD0\xB9\xD1\x82\xD0\xB8 \xD0\xB2 \xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD1\x83", "gh_race" );
-				else
-					AddButton( "GhRace", "#GameUI_GhStartRace", "Start Race",
-						"\xD0\x9D\xD0\xB0\xD1\x87\xD0\xB0\xD1\x82\xD1\x8C \xD0\xB3\xD0\xBE\xD0\xBD\xD0\xBA\xD1\x83", "gh_race" );
-			}
 			return;
 		}
 
 		// Main Menu categories
 		if ( m_Category == GH_CAT_MAIN )
 		{
+			AddOnlineItems( false );
 			if ( m_Avail.bHl2 )
 				AddButton( "Main_HL2", "#GameUI_HalfLife2", "Half-Life 2", "Half-Life 2", "exp_hl2" );
 			if ( m_Avail.bEp1 )
@@ -1107,16 +1113,10 @@ private:
 				"\xD0\x9D\xD0\xB0\xD1\x81\xD1\x82\xD1\x80\xD0\xBE\xD0\xB9\xD0\xBA\xD0\xB8", "OpenOptionsDialog" );
 			AddButton( "Main_Quit", "#GameUI_GameMenu_Quit", "Quit",
 				"\xD0\x92\xD1\x8B\xD0\xB9\xD1\x82\xD0\xB8", "Quit" );
-
-			if ( m_bOnline )
-			{
-				AddSpacer();
-				AddButton( "GhDisconnect", "#GameUI_GhDisconnect", "Disconnect",
-					"\xD0\x9E\xD1\x82\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB8\xD1\x82\xD1\x8C\xD1\x81\xD1\x8F", "gh_disconnect" );
-			}
 		}
 		else if ( m_Category == GH_CAT_HL2 || m_Category == GH_CAT_EPISODIC || m_Category == GH_CAT_EP2 )
 		{
+			AddOnlineItems( false );
 			AddButton( "Sub_NewGame", "#GameUI_GameMenu_NewGame", "New Game",
 				"\xD0\x9D\xD0\xBE\xD0\xB2\xD0\xB0\xD1\x8F \xD0\xB8\xD0\xB3\xD1\x80\xD0\xB0", "OpenNewGameDialog" );
 			AddButton( "Sub_LoadGame", "#GameUI_GameMenu_LoadGame", "Load Game",
@@ -1128,13 +1128,6 @@ private:
 				"\xD0\x9D\xD0\xB0\xD1\x81\xD1\x82\xD1\x80\xD0\xBE\xD0\xB9\xD0\xBA\xD0\xB8", "OpenOptionsDialog" );
 			AddButton( "Sub_Back", "#GameUI_Back", "Back",
 				"\xD0\x9D\xD0\xB0\xD0\xB7\xD0\xB0\xD0\xB4", "cat_main" );
-
-			if ( m_bOnline )
-			{
-				AddSpacer();
-				AddButton( "GhDisconnect", "#GameUI_GhDisconnect", "Disconnect",
-					"\xD0\x9E\xD1\x82\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB8\xD1\x82\xD1\x8C\xD1\x81\xD1\x8F", "gh_disconnect" );
-			}
 		}
 		else if ( m_Category == GH_CAT_EXTRAS )
 		{
