@@ -1023,23 +1023,15 @@ bool CServerGameDLL::ReplayInit( CreateInterfaceFn fnReplayFactory )
 //-----------------------------------------------------------------------------
 float CServerGameDLL::GetTickInterval( void ) const
 {
-	float tickinterval = DEFAULT_TICK_INTERVAL;
-
-//=============================================================================
-// HPE_BEGIN:
-// [Forrest] For Counter-Strike, set default tick rate of 66 and removed -tickrate command line parameter.
-//=============================================================================
-// Ignoring this for now, server ops are abusing it
-#if !defined( TF_DLL ) && !defined( CSTRIKE_DLL ) && !defined( DOD_DLL )
-//=============================================================================
-// HPE_END
-//=============================================================================
-	// override if tick rate specified in command line
-	if ( CommandLine()->CheckParm( "-tickrate" ) )
+	// Owner 2026-11-29: the tick rate is the mod's standard one, always - runs are timed in these ticks. The
+	// -tickrate launch parameter is not honoured; said once.
+	static bool s_bSaid = false;
+	if ( !s_bSaid && CommandLine()->CheckParm( "-tickrate" ) )
 	{
-		float tickrate = CommandLine()->ParmValue( "-tickrate", 0 );
-		if ( tickrate > 10 )
-			tickinterval = 1.0f / tickrate;
+		s_bSaid = true;
+		Msg( "[Ghosting] -tickrate is ignored: the game always runs at %d ticks a second.\n"
+			"[Ghosting] -tickrate не действует: игра всегда идёт на %d тиках в секунду.\n",
+			(int)( 1.0f / DEFAULT_TICK_INTERVAL + 0.5f ), (int)( 1.0f / DEFAULT_TICK_INTERVAL + 0.5f ) );
 	}
 #endif
 
