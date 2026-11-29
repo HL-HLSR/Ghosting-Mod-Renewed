@@ -248,6 +248,16 @@ inline bool GhLsPipe_Line(const char* buf, int size, char* out, int outSize) {
 	return true;
 }
 
+// Does a change of LiveSplit's split index give a row in the run's split list? Not the first sample after a
+// connect (lastIndex -9999), and not index 0 reached by LiveSplit's timer starting: from -1, or from any index when
+// our run number changed since the sample before (a new attempt: SourceSplit resets and starts inside one poll, so
+// -1 is never seen). Index 0 reached inside one run (an undo back to the start) is a row.
+inline bool GhLsSplitRow(int lastIndex, int index, unsigned lastRun, unsigned run) {
+	if (lastIndex == -9999 || index == lastIndex)
+		return false;
+	return !(index == 0 && (lastIndex == -1 || run != lastRun));
+}
+
 // One command (with its line end) and its reply line, both within timeoutMs.
 inline int GhLsPipe_Query(GhLsPipe& p, const char* cmd, char* out, int outSize, int timeoutMs) {
 	out[0] = 0;

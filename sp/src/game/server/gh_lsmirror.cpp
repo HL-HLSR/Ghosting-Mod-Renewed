@@ -420,12 +420,13 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					const bool bHaveGold = rcGold == GH_LSQ_OK && (goldReply[0] && Q_strcmp(goldReply, "-") != 0);
 					const float flGold = bHaveGold ? GhLsMirror_ParseSignedSeconds(goldReply) : 0.0f;
 
-					bool bSplitChanged = false, bTimerStarted = false;
+					bool bSplitRow = false;
 					{
 					AUTO_LOCK(s_Mutex);
-					// A change from a known index (not the first sample after a connect) is a split, an undo or a reset.
-					bSplitChanged = s_nLastSplitIndex != -9999 && nIndex != s_nLastSplitIndex;
-					bTimerStarted = s_nLastSplitIndex == -1 && nIndex == 0;
+					// A change from a known index is a split, an undo or a reset; LiveSplit's timer starting is no row.
+					static unsigned s_nLastSplitRun = 0;	// our run number at the sample before
+					bSplitRow = GhLsSplitRow(s_nLastSplitIndex, nIndex, s_nLastSplitRun, nRunBefore);
+					s_nLastSplitRun = nRunBefore;
 					if (nIndex != s_nLastSplitIndex) {
 						// A split just happened. Going backwards is an undo or a
 						// reset, and neither of those is a gold.
@@ -436,8 +437,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					s_flGoldBase = flGold;
 					s_bHaveGoldBase = bHaveGold;
 					}
-					// -1 -> 0 is LiveSplit's timer started, with no split done yet: no row for it.
-					if (bSplitChanged && !bTimerStarted && !GhLsRecordSplit(pipe, nIndex, nRunBefore, 500))
+					if (bSplitRow && !GhLsRecordSplit(pipe, nIndex, nRunBefore, 500))
 						bResync = true;
 				}
 
