@@ -171,9 +171,11 @@ public:
         // as typed, with or without demos/, and its own end codes for an unsafe or malformed segment).
         const bool play=!Q_stricmp(command.Arg(0),"playdemo");
         char canonical[160],manifest[180];
+        // Listed: the playlist is there, reads, and begins with this file (LoadFile's own look, nothing started). A
+        // playlist that cannot be read, or that is another demo's, leaves a plain demo: refused before the teardown.
         const bool listed=play&&command.ArgC()==2&&GhViewer::DemoRequest(command.Arg(1),canonical,sizeof(canonical))&&
             GhViewer::ManifestCandidate(canonical,manifest,sizeof(manifest))&&filesystem->FileExists(manifest,"MOD")&&
-            !g_GhDemoRecorder.ReportPending()&&!engine->IsRecordingDemo(); // LoadFile would not even open the playlist
+            LoadFile(manifest,canonical,NULL,true);
         // Any other demo that is refused is refused before anything is torn down: a playlist that plays goes on.
         if(!listed&&(play||!Q_stricmp(command.Arg(0),"timedemo")||!Q_stricmp(command.Arg(0),"timedemoquit"))
             &&command.ArgC()>=2&&RawRefused(command.Arg(1)))return true;
@@ -399,10 +401,11 @@ public:
         // membership and verifies/locks each native file before it can start.
         return LoadFile(file,canonical,owned);
     }
-    bool LoadFile(const char* file,const char* requiredFirst,bool* owned=NULL) {
+    // look: only say whether the playlist reads and (requiredFirst) begins with that file; nothing is said or started.
+    bool LoadFile(const char* file,const char* requiredFirst,bool* owned=NULL,bool look=false) {
         if(g_GhDemoRecorder.ReportPending()||engine->IsRecordingDemo())return false;
         FileHandle_t handle = filesystem->Open(file, "rb", "MOD");
-        if (!handle) { if(!requiredFirst)Warning("[GH demos] Cannot open %s.\n", file); return false; }
+        if (!handle) { if(!requiredFirst&&!look)Warning("[GH demos] Cannot open %s.\n", file); return false; }
         unsigned char header[12];
         const int size = filesystem->Size(handle);
         bool ok = size >= 12 && size <= 256 * 1024 * 1024 && filesystem->Read(header, 12, handle) == 12;
@@ -441,9 +444,11 @@ public:
         filesystem->Close(handle);
         std::vector<GhDemo::PlaylistEntry> entries; float total = 0; bool incomplete = false;
         if (!ok || !GhDemo::DecodePlaylist((const unsigned char*)payload.Base(), payload.TellPut(), entries, total, incomplete)) {
-            Warning("[GH demos] Invalid playlist, or old report without a public playlist. Open old reports in the updated verifier.\n"); return false;
+            if(!look)Warning("[GH demos] Invalid playlist, or old report without a public playlist. Open old reports in the updated verifier.\n");
+            return false;
         }
         if(requiredFirst && (entries.empty()||!GhViewer::FirstMember(requiredFirst,entries[0].file)))return false;
+        if(look)return true;
         if(requiredFirst&&owned)*owned=true;
         if (incomplete) AppendUnlisted(entries);
         return StartEntries(entries, incomplete, file);
