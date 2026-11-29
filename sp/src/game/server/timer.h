@@ -96,7 +96,9 @@ public:
 		// Owner 2026-11-29: a finished load costs the run clock one tick (gh_load_cost.h), the load whose level
 		// the player is now fully in. It replaces the 2026-11-27 "no penalty" rule below; the rest of that rule
 		// (none of a load's own catch-up ticks is counted) stands.
-		const int nLoadCost = GhLoadCost::Finished(m_LoadCost, m_bIsRunning, inLevelLoad, gpGlobals->eLoadType == MapLoad_LoadGame);
+		// A menu background map is no level of the run (a run left running at a disconnect): it costs nothing.
+		const int nLoadCost = GhLoadCost::Finished(m_LoadCost, m_bIsRunning, inLevelLoad && gpGlobals->eLoadType != MapLoad_Background,
+			gpGlobals->eLoadType == MapLoad_LoadGame);
 		m_nRunTicks += nLoadCost;
 		if (nLoadCost)
 			GhLsMirror_LoadFinished();	// LiveSplit's own ticks for this load are measured against the played ticks

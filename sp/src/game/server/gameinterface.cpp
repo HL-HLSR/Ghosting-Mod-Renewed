@@ -1033,9 +1033,7 @@ float CServerGameDLL::GetTickInterval( void ) const
 			"[Ghosting] -tickrate не действует: игра всегда идёт на %d тиках в секунду.\n",
 			(int)( 1.0f / DEFAULT_TICK_INTERVAL + 0.5f ), (int)( 1.0f / DEFAULT_TICK_INTERVAL + 0.5f ) );
 	}
-#endif
-
-	return tickinterval;
+	return DEFAULT_TICK_INTERVAL;
 }
 
 // This is called when a new game is started. (restart, map)
@@ -3316,7 +3314,8 @@ void CServerGameClients::ClientActive( edict_t *pEdict, bool bLoadGame )
 	// it truly goes in-game via the "_gh_ingame" command -> BlaTimer::OnClientReady.
 
 	// The ghost clock keeps SourceSplit's 1-tick-per-load step (bLoadGame: a loaded save AND a changelevel), so
-	// existing ghost files stay in sync. The run clock has no such step any more (owner, 2026-11-27).
+	// existing ghost files stay in sync. The run clock's own tick per finished load (owner, 2026-11-29) is added
+	// in BlaTimer::OnClientReady (gh_load_cost.h), not here.
 	if ( bLoadGame && BlaTimer::timer()->IsRunning() )
 		GhostEngine::AddPlayTicks(1);
 
