@@ -1599,6 +1599,7 @@ void CHLClient::CreateMove ( int sequence_number, float input_sample_frametime, 
 
 	MDLCACHE_CRITICAL_SECTION();
 	input->CreateMove( sequence_number, input_sample_frametime, active );
+	GhKeys_NoteUserCmdMoves( sequence_number );	// gh_strafehud reads the command's moves; nothing is changed
 }
 
 //-----------------------------------------------------------------------------
@@ -1635,6 +1636,7 @@ void CHLClient::DecodeUserCmdFromBuffer( bf_read& buf, int slot )
 	// gh: only demo playback decodes usercmds; 'slot' is the recorded command's
 	// sequence number, so the key panel can show the runner's buttons.
 	GhKeys_NoteDemoUserCmd( slot );
+	GhKeys_NoteUserCmdMoves( slot );
     if(GhKeys_DemoInputReady())g_GhDemoPlayback.RecordedInputDecoded();
 }
 

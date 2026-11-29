@@ -502,6 +502,70 @@ int GhKeys_WheelBits()
 	return bits;
 }
 
+// --- Keys the game received ------------------------------------------------------
+//
+// The full keyboard and the middle button light from the key presses the game itself was given
+// (ClientModeShared::KeyInput), never from the keyboard's own state: what is typed into the console, the chat
+// line or any other panel with the keyboard never reaches KeyInput, so it can never show on the panel (a
+// streamer types a password there). Every latch is dropped whenever the game does not have the keyboard.
+static bool s_bGhKeyHeld[BUTTON_CODE_LAST];
+
+void GhKeys_NoteKey( bool bDown, int nKeyCode )
+{
+	if ( nKeyCode > BUTTON_CODE_NONE && nKeyCode < BUTTON_CODE_LAST )
+		s_bGhKeyHeld[nKeyCode] = bDown;
+}
+
+// The engine does not hand the client the release of a key whose press went on to a bind (measured: the action
+// goes up, KeyInput is not called), so a latch cannot be dropped by an event. The input system's button table is
+// asked only about a key that is ALREADY lit, and only to put it out: it can never light one.
+static bool GhKeys_Held( int nKeyCode )
+{
+	if ( nKeyCode <= BUTTON_CODE_NONE || nKeyCode >= BUTTON_CODE_LAST || !s_bGhKeyHeld[nKeyCode] )
+		return false;
+	if ( g_pInputSystem && !g_pInputSystem->IsButtonDown( (ButtonCode_t)nKeyCode ) )
+		s_bGhKeyHeld[nKeyCode] = false;
+	return s_bGhKeyHeld[nKeyCode];
+}
+
+// True while the console, the game menu or a panel with the cursor (the chat line) has the input.
+static bool GhKeys_KeyboardElsewhere()
+{
+	return engine->Con_IsVisible() || ( enginevgui && enginevgui->IsGameUIVisible() ) || vgui::surface()->IsCursorVisible();
+}
+
+CON_COMMAND_F( gh_keyshud_held, "Print the keys the key display holds as pressed (the key events the game received).", FCVAR_DONTRECORD )
+{
+	char line[512] = "";
+	for ( int code = BUTTON_CODE_NONE + 1; code < BUTTON_CODE_LAST; ++code )
+	{
+		if ( GhKeys_Held( code ) && g_pInputSystem )
+		{
+			Q_strncat( line, " ", sizeof( line ) );
+			Q_strncat( line, g_pInputSystem->ButtonCodeToString( (ButtonCode_t)code ), sizeof( line ) );
+		}
+	}
+	Msg( "gh_keyshud_held:%s (action bits 0x%x)\n", line[0] ? line : " none", ::input ? ::input->GetButtonBits( 0 ) : 0 );
+}
+
+// --- The last user command's moves (the strafe display) --------------------------
+//
+// Built by CInput::CreateMove in a live game, decoded from the demo (dem_usercmd) while one plays: the forward and
+// side move, the buttons and the view yaw the movement code gets for this tick.
+static struct { bool valid; float forwardmove, sidemove, yaw; int buttons; } s_GhLastMoves;
+
+void GhKeys_NoteUserCmdMoves( int nSequenceNumber )
+{
+	const CUserCmd *cmd = ::input ? ::input->GetUserCmd( nSequenceNumber ) : NULL;
+	if ( !cmd )
+		return;
+	s_GhLastMoves.valid = true;
+	s_GhLastMoves.forwardmove = cmd->forwardmove;
+	s_GhLastMoves.sidemove = cmd->sidemove;
+	s_GhLastMoves.yaw = cmd->viewangles.y;
+	s_GhLastMoves.buttons = cmd->buttons;
+}
+
 // --- Demo playback -------------------------------------------------------------
 //
 // While a demo plays the engine builds no usercmds of its own (CL_Move returns
@@ -564,10 +628,10 @@ static unsigned int GhKeys_LocalMask()
 
 	unsigned int k = GhostKeys_FromButtons( nButtons );
 
-	// Middle mouse straight off the device, so the cell works whether or not
+	// Middle mouse from its own key events, so the cell works whether or not
 	// the button is bound to anything. IN_ATTACK3 only exists if the player
 	// bound +attack3 to it, which almost nobody has.
-	if ( g_pInputSystem && g_pInputSystem->IsButtonDown( MOUSE_MIDDLE ) )
+	if ( GhKeys_Held( MOUSE_MIDDLE ) )
 		k |= GHOST_KEY_ATTACK3;
 
 	return k;
@@ -678,9 +742,23 @@ static ConVar gh_keyshud_bg("gh_keyshud_bg", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHI
 
 static ConVar gh_keyshud_full("gh_keyshud_full", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"Show the whole keyboard and every mouse button instead of the small WASD block. "
-	"Lit from the hardware, so it shows keys the game itself never receives. While "
-	"watching a ghost or playing a demo it lights the keys YOUR binds put those "
-	"actions on - a run records what was done, not which key did it.");
+	"A key lights only while the game itself has its press: nothing typed into the "
+	"console, the chat or a menu shows. While watching a ghost it lights the keys YOUR "
+	"binds put its actions on; a demo shows the small block (it records what was done, "
+	"not which key did it).");
+
+// One switch for both views, the way the request names it: gh_keyhud 0 off, 1 the small block, 2 the keyboard.
+// A command, not a third cvar: the state stays in gh_keyshud and gh_keyshud_full (both archived).
+CON_COMMAND_F(gh_keyhud, "Key display: 0 off, 1 compact, 2 full keyboard (sets gh_keyshud and gh_keyshud_full).", FCVAR_DONTRECORD)
+{
+	if (args.ArgC() >= 2)
+	{
+		const int mode = clamp(atoi(args.Arg(1)), 0, 2);
+		gh_keyshud.SetValue(mode != 0);
+		gh_keyshud_full.SetValue(mode == 2);
+	}
+	Msg("gh_keyhud = %d (0 off, 1 compact, 2 full keyboard)\n", !gh_keyshud.GetBool() ? 0 : gh_keyshud_full.GetBool() ? 2 : 1);
+}
 
 static ConVar gh_keyshud_full_size("gh_keyshud_full_size", "9", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"Size of one key cell in the full keyboard view, in HudLayout units. Separate "
@@ -968,6 +1046,9 @@ void CHudKeystrokes::ApplySchemeSettings(vgui::IScheme* pScheme)
 
 bool CHudKeystrokes::ShouldDraw()
 {
+	// Asked every frame, drawn or not: the place to drop the key latches while the keyboard is elsewhere.
+	if (GhKeys_KeyboardElsewhere())
+		Q_memset(s_bGhKeyHeld, 0, sizeof(s_bGhKeyHeld));
 	if (GhSpeedHud_HiddenForMainMenu())
 		return false;
 	return gh_keyshud.GetBool() && CHudElement::ShouldDraw();
@@ -1073,7 +1154,7 @@ void CHudKeystrokes::DrawCapRow(const GhKeyCap_t* caps, int count, int ox, int o
 				else if (c.code == MOUSE_WHEEL_DOWN)
 					bHeld = (GhKeys_WheelBits() & IN_GH_WHEELDOWN) != 0;
 				else
-					bHeld = g_pInputSystem->IsButtonDown((ButtonCode_t)c.code);
+					bHeld = GhKeys_Held(c.code);	// the game's own key events, never the device (GhKeys_NoteKey)
 			}
 			DrawCell(x, oy, w, step - pad, bHeld, c.label);
 		}
@@ -1133,7 +1214,23 @@ void CHudKeystrokes::Paint()
 	// Both views work while watching a ghost. The compact one reads the recorded
 	// actions directly; the full keyboard maps them onto this machine's binds,
 	// because a run never carries the keys that produced them.
-	const bool bFull = gh_keyshud_full.GetBool();
+	bool bFull = gh_keyshud_full.GetBool();
+	// A demo carries the runner's actions, not keys: while one plays the small block shows them.
+	if (bFull && !pWatched && engine->IsPlayingDemo())
+	{
+		static bool s_bSaid = false;
+		if (!s_bSaid)
+		{
+			s_bSaid = true;
+			Msg("[Key display] A demo records actions, not keys: the compact view is shown while it plays.\n"
+				"[Key display] \xD0\x94\xD0\xB5\xD0\xBC\xD0\xBA\xD0\xB0 \xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB8\xD1\x82 "
+				"\xD0\xB4\xD0\xB5\xD0\xB9\xD1\x81\xD1\x82\xD0\xB2\xD0\xB8\xD1\x8F, \xD0\xB0 \xD0\xBD\xD0\xB5 "
+				"\xD0\xBA\xD0\xBB\xD0\xB0\xD0\xB2\xD0\xB8\xD1\x88\xD0\xB8: \xD0\xBF\xD0\xBE\xD0\xBA\xD0\xB0 "
+				"\xD0\xBE\xD0\xBD\xD0\xB0 \xD0\xB8\xD0\xB3\xD1\x80\xD0\xB0\xD0\xB5\xD1\x82, \xD0\xBF\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xB7\xD0\xB0\xD0\xBD "
+				"\xD0\xBA\xD0\xBE\xD0\xBC\xD0\xBF\xD0\xB0\xD0\xBA\xD1\x82\xD0\xBD\xD1\x8B\xD0\xB9 \xD0\xB2\xD0\xB8\xD0\xB4.\n");
+		}
+		bFull = false;
+	}
 
 	const HScheme hScheme = GetScheme();
 	const int cell = Max(4, vgui::scheme()->GetProportionalScaledValueEx(hScheme,
@@ -1184,16 +1281,17 @@ void CHudKeystrokes::Paint()
 
 	if (bFull)
 	{
-		// A demo's keys are recorded actions too, so they go through the bind
-		// map like a ghost's; polling the hardware would light the viewer's keys.
-		const bool bRecorded = pWatched || engine->IsPlayingDemo();
-		PaintFullKeyboard(ox, oy, step, pad, bRecorded ? &nKeys : NULL);
+		// A watched ghost's keys are recorded actions: they go through the bind map.
+		PaintFullKeyboard(ox, oy, step, pad, pWatched ? &nKeys : NULL);
 		return;
 	}
 
-	// Row 0: W and Use, sitting above S and D.
+	// Row 0: sprint and walk on the left, W and Use above S and D, reload on the right.
+	DrawCell(ox,            oy,            cell, cell, (nKeys & GHOST_KEY_SPRINT) != 0,    "+spd");
+	DrawCell(ox + step,     oy,            cell, cell, (nKeys & GHOST_KEY_WALK) != 0,      "+wlk");
 	DrawCell(ox + step * 2, oy,            cell, cell, (nKeys & GHOST_KEY_FORWARD) != 0,   "W");
 	DrawCell(ox + step * 3, oy,            cell, cell, (nKeys & GHOST_KEY_USE) != 0,       "+use");
+	DrawCell(ox + step * 4, oy,            cell, cell, (nKeys & GHOST_KEY_RELOAD) != 0,    "+rel");
 
 	// Row 1: A S D.
 	DrawCell(ox + step,     oy + step,     cell, cell, (nKeys & GHOST_KEY_MOVELEFT) != 0,  "A");
@@ -1277,4 +1375,211 @@ void CHudKeystrokes::Paint()
 
 	surface()->DrawSetColor(GH_GetHudColor(Color(255, 255, 255, 230)));
 	surface()->DrawFilledRect(dotX - 2, dotY - 2, dotX + 3, dotY + 3);
+}
+
+//-----------------------------------------------------------------------------
+// gh_strafehud - what turning the view would do to the speed THIS tick, with the keys now held.
+//
+// A bar of view yaw around the current view (left of the middle = turning left). Each part is coloured by the
+// speed one tick of the mod's own movement would give with the view there (gh_strafe_gain.h, the rules read
+// from gamemovement.cpp / pm_shared.c): grey gains nothing (turned too little), green gains, the cyan mark gains
+// most, red loses (turned too far), the white mark is the view. Under it: how far the view is off the best turn
+// and what share of the best gain the view gets now.
+//
+// Shown in the air only (and on the tick a jump leaves the ground): on the ground friction and the max speed
+// decide the speed, a turn gains nothing there, so the bar would be one colour. In a live game it reads the
+// local player's velocity and the user command CInput just built; while a demo plays, the runner's velocity and
+// the command the demo carries. Display only: nothing is written anywhere.
+//-----------------------------------------------------------------------------
+#include "gh_strafe_gain.h"
+#include "truehl1/truehl1.h"
+
+static ConVar gh_strafehud("gh_strafehud", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Show the strafe bar in the air: which turn of the view gains speed this tick (green), gains most (cyan), loses (red).");
+static ConVar gh_strafehud_x("gh_strafehud_x", "0.5", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Where the strafe bar's middle is, across the screen (0 left .. 1 right).", true, 0.0f, true, 1.0f);
+static ConVar gh_strafehud_y("gh_strafehud_y", "0.62", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Where the strafe bar is, down the screen (0 top .. 1 bottom).", true, 0.0f, true, 1.0f);
+static ConVar gh_strafehud_scale("gh_strafehud_scale", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Size of the strafe bar.", true, 0.5f, true, 3.0f);
+
+#define GH_STRAFE_SAMPLES 121
+
+class CHudStrafe : public CHudElement, public vgui::Panel
+{
+	DECLARE_CLASS_SIMPLE(CHudStrafe, vgui::Panel);
+
+public:
+	CHudStrafe(const char* pElementName) : CHudElement(pElementName), vgui::Panel(NULL, "HudStrafe")
+	{
+		SetParent(g_pClientMode->GetViewport());
+		SetPaintBackgroundEnabled(false);
+		SetHiddenBits(HIDEHUD_PLAYERDEAD);
+		m_hFont = 0;
+		m_bRussian = false;
+	}
+	virtual void ApplySchemeSettings(vgui::IScheme* pScheme)
+	{
+		BaseClass::ApplySchemeSettings(pScheme);
+		m_hFont = pScheme->GetFont("HudLabelBold", true);	// as the key display: never additive
+		if (!m_hFont) m_hFont = pScheme->GetFont("DefaultSmall", true);
+		char lang[64] = "";
+		engine->GetUILanguage(lang, sizeof(lang));
+		m_bRussian = !Q_stricmp(lang, "russian");
+		m_Line = Line();		// measured with the font before
+		m_Legend = Line();
+	}
+	virtual bool ShouldDraw()
+	{
+		return gh_strafehud.GetBool() && !GhSpeedHud_HiddenForMainMenu() && CHudElement::ShouldDraw();
+	}
+	virtual void Paint();
+
+private:
+	// A line of text as drawn: converted and measured when it changes, not every frame.
+	struct Line { char utf8[256]; wchar_t wide[256]; int length, width; double at; Line() { utf8[0] = 0; wide[0] = 0; length = width = 0; at = 0.0; } };
+	void Text(Line& cache, int cx, int y, const char* utf8, Color color, double keepSeconds);
+
+	vgui::HFont m_hFont;
+	bool m_bRussian;
+	Line m_Line, m_Legend;
+};
+
+DECLARE_HUDELEMENT(CHudStrafe);
+
+// keepSeconds: a text that changes every frame (the numbers) is replaced at most that often, so it can be read.
+void CHudStrafe::Text(Line& cache, int cx, int y, const char* utf8, Color color, double keepSeconds)
+{
+	if (!m_hFont)
+		return;
+	const double t = Plat_FloatTime();
+	if (Q_strcmp(cache.utf8, utf8) && (t - cache.at >= keepSeconds || t < cache.at))
+	{
+		Q_strncpy(cache.utf8, utf8, sizeof(cache.utf8));
+		Q_UTF8ToUnicode(utf8, cache.wide, sizeof(cache.wide));
+		cache.length = (int)wcslen(cache.wide);
+		int th = 0;
+		surface()->GetTextSize(m_hFont, cache.wide, cache.width, th);
+		cache.at = t;
+	}
+	const wchar_t* w = cache.wide;
+	const int tw = cache.width;
+	surface()->DrawSetTextFont(m_hFont);
+	surface()->DrawSetTextColor(Color(0, 0, 0, 200));
+	surface()->DrawSetTextPos(cx - tw / 2 + 1, y + 1);
+	surface()->DrawPrintText(w, cache.length, vgui::FONT_DRAW_NONADDITIVE);
+	surface()->DrawSetTextColor(color);
+	surface()->DrawSetTextPos(cx - tw / 2, y);
+	surface()->DrawPrintText(w, cache.length, vgui::FONT_DRAW_NONADDITIVE);
+}
+
+void CHudStrafe::Paint()
+{
+	C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
+	if (!pPlayer || !s_GhLastMoves.valid || pPlayer->IsInAVehicle() || pPlayer->GetMoveType() != MOVETYPE_WALK
+		|| pPlayer->GetWaterLevel() >= WL_Waist)
+		return;
+	const bool bDemo = engine->IsPlayingDemo();
+	const float fmove = s_GhLastMoves.forwardmove, smove = s_GhLastMoves.sidemove;
+	const int buttons = s_GhLastMoves.buttons;
+	// In the air, or leaving the ground on this tick's jump. No move key: nothing to turn for.
+	const bool bGround = (pPlayer->GetFlags() & FL_ONGROUND) != 0;
+	if ((bGround && !(buttons & IN_JUMP)) || (fmove == 0.0f && smove == 0.0f))
+		return;
+	const Vector vel = pPlayer->GetLocalVelocity();
+	const float speed = sqrtf(vel.x * vel.x + vel.y * vel.y);
+	if (speed < 30.0f)
+		return;
+
+	// The movement constants of this tick (gh_strafe_gain.h says where each comes from).
+	GhStrafe::Consts c;
+	if (TrueHL1_Active())
+		c = GhStrafe::TrueHl1(gpGlobals->interval_per_tick);
+	else
+	{
+		static ConVarRef sv_accelerate("sv_accelerate"), sv_airaccelerate("sv_airaccelerate"), sv_friction("sv_friction"), sv_stopspeed("sv_stopspeed");
+		float maxSpeed = pPlayer->GetPlayerMaxSpeed();
+		if ((buttons & IN_SPEED) && maxSpeed > 100.0f)
+			maxSpeed = 100.0f;		// CHL2GameMovement::CheckParameters
+		c = GhStrafe::Default(gpGlobals->interval_per_tick, sv_accelerate.GetFloat(), sv_airaccelerate.GetFloat(),
+			sv_friction.GetFloat(), sv_stopspeed.GetFloat(), maxSpeed);
+	}
+	const bool bDucking = (pPlayer->GetFlags() & FL_DUCKING) != 0;
+
+	// The view: the viewer's own in a live game, the runner's (the demo's command) while a demo plays.
+	QAngle ang;
+	engine->GetViewAngles(ang);
+	const float yaw = bDemo ? s_GhLastMoves.yaw : ang.y;
+
+	// The bar's reach: three times the angle at which the wish direction leaves the 30 u/s the air rule counts,
+	// so the coloured part fills the middle third at any speed; from 6 to 60 degrees each way.
+	const float reach = clamp(RAD2DEG(asinf(Min(1.0f, 3.0f * c.airCap / speed))), 6.0f, 60.0f);
+	float gains[GH_STRAFE_SAMPLES];
+	int best = 0;
+	const float now = GhStrafe::Sample(c, vel.x, vel.y, yaw, reach, fmove, smove, bDucking, false, gains, GH_STRAFE_SAMPLES, &best);
+
+	int sw, sh;
+	surface()->GetScreenSize(sw, sh);
+	SetBounds(0, 0, sw, sh);
+	const float scale = gh_strafehud_scale.GetFloat();
+	const int barW = (int)(sw * 0.26f * scale), barH = Max(6, (int)(sh * 0.014f * scale));
+	const int cx = (int)(sw * gh_strafehud_x.GetFloat()), top = (int)(sh * gh_strafehud_y.GetFloat());
+	const int left = cx - barW / 2;
+
+	// Yaw grows to the left: sample 0 (yaw - reach, a turn to the right) is the bar's right end.
+	const float eps = 0.001f;
+	surface()->DrawSetColor(Color(0, 0, 0, 140));
+	surface()->DrawFilledRect(left - 1, top - 1, left + barW + 1, top + barH + 1);
+	for (int i = 0; i < GH_STRAFE_SAMPLES;)		// one rectangle per run of a colour: three or four in all
+	{
+		const int zone = gains[i] > eps ? 1 : gains[i] < -eps ? -1 : 0;
+		int j = i + 1;
+		while (j < GH_STRAFE_SAMPLES && (gains[j] > eps ? 1 : gains[j] < -eps ? -1 : 0) == zone)
+			++j;
+		surface()->DrawSetColor(zone > 0 ? Color(70, 205, 95, 230) : zone < 0 ? Color(225, 65, 65, 230) : Color(150, 150, 150, 200));
+		surface()->DrawFilledRect(left + barW - (j * barW) / GH_STRAFE_SAMPLES, top, left + barW - (i * barW) / GH_STRAFE_SAMPLES, top + barH);
+		i = j;
+	}
+	const int mark = Max(2, barH / 4);
+	if (gains[best] > eps)
+	{
+		const int bx = left + barW - ((2 * best + 1) * barW) / (2 * GH_STRAFE_SAMPLES);
+		surface()->DrawSetColor(Color(0, 235, 255, 255));
+		surface()->DrawFilledRect(bx - mark / 2, top - mark, bx + mark - mark / 2, top + barH + mark);
+	}
+	surface()->DrawSetColor(Color(255, 255, 255, 255));
+	surface()->DrawFilledRect(cx - mark / 2, top - mark * 2, cx + mark - mark / 2, top + barH + mark * 2);
+
+	// The line under the bar. Off the best turn by: the best sample's yaw (a sample is reach / 60 wide).
+	const int mid = GH_STRAFE_SAMPLES / 2;
+	const float off = reach * (2.0f * best / (GH_STRAFE_SAMPLES - 1) - 1.0f);		// + = turn left
+	char line[256];
+	if (gains[best] <= eps)
+		Q_strncpy(line, m_bRussian ? "\xD0\xB7\xD0\xB4\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBD\xD0\xB8 \xD0\xBE\xD0\xB4\xD0\xB8\xD0\xBD \xD0\xBF\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x80\xD0\xBE\xD1\x82 \xD0\xBD\xD0\xB5 \xD0\xB4\xD0\xB0\xD1\x91\xD1\x82 \xD1\x81\xD0\xBA\xD0\xBE\xD1\x80\xD0\xBE\xD1\x81\xD1\x82\xD0\xB8" : "no turn here gains speed", sizeof(line));
+	else
+	{
+		const int percent = clamp((int)(100.0f * now / gains[best] + 0.5f), 0, 100);
+		const char* arrow = off > 0.0f ? "\xC2\xAB" : "\xC2\xBB";
+		// Too little or too far: the red part lies past the best turn, the grey one before it. The first part
+		// that is not green, walking from the best sample towards the view (then away from it), says which side
+		// of the best turn the view is on.
+		int side = 0;	// 1: the view is on the grey side (too little), -1: on the red side (too far)
+		const int dir = mid > best ? 1 : -1;
+		for (int pass = 0; pass < 2 && !side; ++pass)
+			for (int i = best; i >= 0 && i < GH_STRAFE_SAMPLES && !side; i += pass ? -dir : dir)
+				if (gains[i] <= eps)
+					side = (gains[i] < -eps ? -1 : 1) * (pass ? -1 : 1);
+		if (best == mid)
+			Q_snprintf(line, sizeof(line), m_bRussian ? "\xD0\xBB\xD1\x83\xD1\x87\xD1\x88\xD0\xB8\xD0\xB9 \xD0\xBF\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x80\xD0\xBE\xD1\x82 \xC2\xB7 \xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xB9\xD1\x84 %d%%" : "the best turn \xC2\xB7 strafe %d%%", percent);
+		else
+			Q_snprintf(line, sizeof(line), side > 0 ? (m_bRussian ? "\xD0\xBD\xD0\xB5\xD0\xB4\xD0\xBE\xD0\xBA\xD1\x80\xD1\x83\xD1\x82 %.1f\xC2\xB0 %s \xC2\xB7 \xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xB9\xD1\x84 %d%%" : "turned %.1f\xC2\xB0 too little %s \xC2\xB7 strafe %d%%")
+				: side < 0 ? (m_bRussian ? "\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBA\xD1\x80\xD1\x83\xD1\x82 %.1f\xC2\xB0 %s \xC2\xB7 \xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xB9\xD1\x84 %d%%" : "turned %.1f\xC2\xB0 too far %s \xC2\xB7 strafe %d%%") : (m_bRussian ? "%.1f\xC2\xB0 \xD0\xB4\xD0\xBE \xD0\xBB\xD1\x83\xD1\x87\xD1\x88\xD0\xB5\xD0\xB3\xD0\xBE \xD0\xBF\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x80\xD0\xBE\xD1\x82\xD0\xB0 %s \xC2\xB7 \xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xB9\xD1\x84 %d%%" : "%.1f\xC2\xB0 from the best turn %s \xC2\xB7 strafe %d%%"),
+				fabsf(off), arrow, percent);
+	}
+	const int th = m_hFont ? surface()->GetFontTall(m_hFont) : 12;
+	Text(m_Line, cx, top + barH + mark * 2 + 2, line, GH_GetHudColor(Color(255, 255, 255, 235)), 0.1);
+	char legend[256];
+	Q_snprintf(legend, sizeof(legend), m_bRussian ? "\xD0\xB7\xD0\xB5\xD0\xBB\xD1\x91\xD0\xBD\xD1\x8B\xD0\xB9: \xD1\x81\xD0\xBA\xD0\xBE\xD1\x80\xD0\xBE\xD1\x81\xD1\x82\xD1\x8C \xD1\x80\xD0\xB0\xD1\x81\xD1\x82\xD1\x91\xD1\x82 \xC2\xB7 \xD0\xB3\xD0\xBE\xD0\xBB\xD1\x83\xD0\xB1\xD0\xBE\xD0\xB9: \xD0\xBB\xD1\x83\xD1\x87\xD1\x88\xD0\xB8\xD0\xB9 \xD0\xBF\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x80\xD0\xBE\xD1\x82 \xC2\xB7 \xD0\xBA\xD1\x80\xD0\xB0\xD1\x81\xD0\xBD\xD1\x8B\xD0\xB9: \xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBA\xD1\x80\xD1\x83\xD1\x82 \xC2\xB7 \xD1\x81\xD0\xB5\xD1\x80\xD1\x8B\xD0\xB9: \xD0\xBD\xD0\xB5\xD0\xB4\xD0\xBE\xD0\xBA\xD1\x80\xD1\x83\xD1\x82 \xC2\xB7 \xD0\xB1\xD0\xB5\xD0\xBB\xD1\x8B\xD0\xB9: %s" : "green gains speed \xC2\xB7 cyan best \xC2\xB7 red turned too far \xC2\xB7 grey too little \xC2\xB7 white %s",
+		bDemo ? (m_bRussian ? "\xD0\xB2\xD0\xB7\xD0\xB3\xD0\xBB\xD1\x8F\xD0\xB4 \xD1\x80\xD0\xB0\xD0\xBD\xD0\xBD\xD0\xB5\xD1\x80\xD0\xB0" : "the runner's view") : (m_bRussian ? "\xD0\xB2\xD0\xB0\xD1\x88 \xD0\xB2\xD0\xB7\xD0\xB3\xD0\xBB\xD1\x8F\xD0\xB4" : "your view"));
+	Text(m_Legend, cx, top + barH + mark * 2 + 4 + th, legend, Color(205, 205, 205, 200), 0.0);
 }

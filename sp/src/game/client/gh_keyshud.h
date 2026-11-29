@@ -18,6 +18,14 @@ void GhKeys_NoteWheel( bool bDown, int nKeyCode );
 // IN_GH_WHEELUP | IN_GH_WHEELDOWN for the wheel directions still latched.
 int GhKeys_WheelBits();
 
+// Every key event the game itself received (ClientModeShared::KeyInput, past its console check): the full
+// keyboard lights from these only, never from the keyboard's own state.
+void GhKeys_NoteKey( bool bDown, int nKeyCode );
+
+// The user command CInput just built (CHLClient::CreateMove) or decoded from a playing demo
+// (CHLClient::DecodeUserCmdFromBuffer): its moves, buttons and yaw, for the strafe display (gh_strafehud).
+void GhKeys_NoteUserCmdMoves( int nSequenceNumber );
+
 // Demo playback: the sequence number of the recorded usercmd (dem_usercmd) the
 // engine just decoded into CInput's ring. Called from
 // CHLClient::DecodeUserCmdFromBuffer; the key panel reads that command's

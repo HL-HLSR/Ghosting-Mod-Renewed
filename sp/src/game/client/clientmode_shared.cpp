@@ -650,6 +650,7 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 	// and polling it from a HUD paint would miss most scrolls, since the input
 	// system presses and releases the wheel inside a single frame.
 	GhKeys_NoteWheel( down != 0, keynum );
+	GhKeys_NoteKey( down != 0, keynum );	// the key display's full keyboard: only what the game was given
 
 	// Should we start typing a message?
 	if ( pszCurrentBinding &&
