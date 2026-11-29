@@ -16,15 +16,26 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include "gh_livesplit_detect.h"
+#if GH_LSD_SS_HASH_GATE
+#include "../shared/gh_crypto.h"
+#endif
 
 #define GH_LSD_MAX_LIVESPLITS 8
 #define GH_LSD_TABLE_CAP ((size_t)64 << 20)	// the system handle table rarely passes 10 MB
+#define GH_LSD_DLL_PATH (MAX_PATH + 40)		// <LiveSplit folder>\Components\LiveSplit.SourceSplit.dll, in WCHARs
 
 struct GhLsdProbe {
 	void* buf;				// the system handle table, only during a look (hours in a 32-bit game)
 	size_t size;			// its size; kept between looks as the next one's first try
 	ULONG infoClass;		// what the last look read it with: 0x40, 0x10, 0 = neither worked
 	bool sourceSplitDll;	// <LiveSplit folder>\Components\LiveSplit.SourceSplit.dll exists
+#if GH_LSD_SS_HASH_GATE
+	char ssSha256[65];		// the attached LiveSplit's SourceSplit dll, "" = no file or not read. Only an ATTACHED
+							// look's is to be used: a look that finds no LiveSplit.exe leaves the last one's
+	WCHAR ssPath[GH_LSD_DLL_PATH];	// the file ssSha256 is of, and its size and write time then
+	ULONGLONG ssSize;
+	FILETIME ssWritten;
+#endif
 };
 
 // SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX (SystemExtendedHandleInformation, 0x40) and
@@ -71,14 +82,15 @@ inline bool GhLsdProbe_Query(GhLsdProbe& p, ULONG infoClass) {
 	}
 }
 
-inline bool GhLsdProbe_HasSourceSplit(DWORD pid) {
+// <the folder of the LiveSplit.exe pid>\Components\LiveSplit.SourceSplit.dll into path (GH_LSD_DLL_PATH WCHARs);
+// false when the process cannot be asked for its image.
+inline bool GhLsdProbe_SourceSplitPath(DWORD pid, WCHAR* path) {
 	typedef BOOL (WINAPI *ImageNameFn)(HANDLE, DWORD, LPWSTR, PDWORD);	// Vista+
 	ImageNameFn imageName = (ImageNameFn)GetProcAddress(GetModuleHandleA("kernel32.dll"), "QueryFullProcessImageNameW");
 	HANDLE process = imageName ? OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, FALSE, pid) : NULL;
 	if (!process)
 		return false;
 	static const WCHAR kDll[] = L"Components\\LiveSplit.SourceSplit.dll";
-	WCHAR path[MAX_PATH + sizeof(kDll) / sizeof(kDll[0])];
 	DWORD len = MAX_PATH;
 	const BOOL ok = imageName(process, 0, path, &len);
 	CloseHandle(process);
@@ -88,14 +100,62 @@ inline bool GhLsdProbe_HasSourceSplit(DWORD pid) {
 		--len;
 	for (size_t i = 0; i < sizeof(kDll) / sizeof(kDll[0]); ++i)
 		path[len + i] = kDll[i];
+	return true;
+}
+
+inline bool GhLsdProbe_HasSourceSplit(DWORD pid) {
+	WCHAR path[GH_LSD_DLL_PATH];
+	if (!GhLsdProbe_SourceSplitPath(pid, path))
+		return false;
 	const DWORD attributes = GetFileAttributesW(path);
 	return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+#if GH_LSD_SS_HASH_GATE
+// The gate's own hash: p.ssSha256 of the SourceSplit dll of the LiveSplit.exe pid ("" for pid 0, no file, a file
+// that cannot be read). On the detector's thread at every look (2 s); the file itself (~350 KB, a few ms) is read
+// only when its path, size or write time is not the last look's.
+// shortcut: the file on disk beside the attached LiveSplit.exe, not the bytes LiveSplit loaded (a 32-bit game cannot
+// see where a 64-bit LiveSplit mapped it); the run package's own look (ghosting_verify) has the same limit.
+inline void GhLsdProbe_HashSourceSplit(GhLsdProbe& p, DWORD pid) {
+	WCHAR path[GH_LSD_DLL_PATH];
+	WIN32_FILE_ATTRIBUTE_DATA file;
+	if (!pid || !GhLsdProbe_SourceSplitPath(pid, path) || !GetFileAttributesExW(path, GetFileExInfoStandard, &file)
+		|| (file.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+		p.ssSha256[0] = 0;
+		return;
+	}
+	const ULONGLONG size = ((ULONGLONG)file.nFileSizeHigh << 32) | file.nFileSizeLow;
+	if (p.ssSha256[0] && !lstrcmpiW(path, p.ssPath) && size == p.ssSize && !CompareFileTime(&file.ftLastWriteTime, &p.ssWritten))
+		return;	// the file hashed at an earlier look
+	p.ssSha256[0] = 0;
+	lstrcpyW(p.ssPath, path);
+	p.ssSize = size;
+	p.ssWritten = file.ftLastWriteTime;
+	HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+		FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+	if (f == INVALID_HANDLE_VALUE)
+		return;
+	GhCrypto::Sha256 sha;
+	unsigned char buf[16384];
+	DWORD got = 0;
+	BOOL ok;
+	while ((ok = ReadFile(f, buf, sizeof(buf), &got, NULL)) != FALSE && got)
+		sha.Update(buf, got);
+	CloseHandle(f);
+	if (!ok)
+		return;	// a read error is not a hash of the file
+	unsigned char digest[32];
+	sha.Final(digest);
+	GhCrypto::ToHex(digest, sizeof(digest), p.ssSha256);
+}
+#endif
+
 // One table layout. -1: this process's own handle is not in it, so the table is not what it seems.
 // UNCHECKED: a LiveSplit handle that might be ours could be neither duplicated nor matched by address.
+// *attached (optional): the LiveSplit.exe that holds our handle, when the answer is ATTACHED.
 template <typename Entry>
-inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, const DWORD* livesplit, int n) {
+inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, const DWORD* livesplit, int n, DWORD* attached = NULL) {
 	const DWORD self = GetCurrentProcessId();
 	ULONG_PTR i = 0;
 	while (i < count && !(e[i].pid == (decltype(e[i].pid))self && e[i].handle == (decltype(e[i].handle))(ULONG_PTR)selfHandle))
@@ -126,6 +186,8 @@ inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, c
 			if (selfObject && e[i].object == selfObject)
 				status = GH_LSD_ATTACHED;
 			undecided = undecided || !selfObject;
+			if (status == GH_LSD_ATTACHED && attached)
+				*attached = livesplit[k];
 			continue;
 		}
 		HANDLE dup = NULL;
@@ -134,6 +196,8 @@ inline int GhLsdProbe_Scan(const Entry* e, ULONG_PTR count, HANDLE selfHandle, c
 				status = GH_LSD_ATTACHED;
 			CloseHandle(dup);
 		}
+		if (status == GH_LSD_ATTACHED && attached)
+			*attached = livesplit[k];
 	}
 	for (int k = 0; k < n; ++k)
 		if (owner[k])
@@ -169,6 +233,7 @@ inline int GhLsdProbe_Run(GhLsdProbe& p, int fromClass = 0) {
 	if (!selfHandle)
 		return GH_LSD_UNCHECKED;
 	int status = GH_LSD_UNCHECKED;	// stays so when no table could be read or none held our own entry
+	DWORD attached = 0;				// the LiveSplit.exe holding our handle
 	static const ULONG kClasses[2] = { 0x40, 0x10 };	// SystemExtendedHandleInformation, SystemHandleInformation
 	for (int c = fromClass; c < 2 && !p.infoClass; ++c) {
 		if (!GhLsdProbe_Query(p, kClasses[c]))
@@ -178,12 +243,12 @@ inline int GhLsdProbe_Run(GhLsdProbe& p, int fromClass = 0) {
 		if (kClasses[c] == 0x40) {
 			const ULONG_PTR count = header[0];	// NumberOfHandles, Reserved, then the entries
 			const size_t room = (p.size - 2 * sizeof(ULONG_PTR)) / sizeof(GhLsdHandleEx);
-			scanned = GhLsdProbe_Scan((const GhLsdHandleEx*)(header + 2), count < room ? count : room, selfHandle, livesplit, n);
+			scanned = GhLsdProbe_Scan((const GhLsdHandleEx*)(header + 2), count < room ? count : room, selfHandle, livesplit, n, &attached);
 		} else {
 			const ULONG count = *(const ULONG*)p.buf;	// NumberOfHandles, then the entries at pointer alignment
 			const size_t room = (p.size - sizeof(void*)) / sizeof(GhLsdHandle);
 			scanned = GhLsdProbe_Scan((const GhLsdHandle*)((const char*)p.buf + sizeof(void*)), count < room ? count : room,
-				selfHandle, livesplit, n);
+				selfHandle, livesplit, n, &attached);
 		}
 		if (scanned >= 0) {
 			p.infoClass = kClasses[c];
@@ -191,6 +256,9 @@ inline int GhLsdProbe_Run(GhLsdProbe& p, int fromClass = 0) {
 		}
 	}
 	CloseHandle(selfHandle);
+#if GH_LSD_SS_HASH_GATE
+	GhLsdProbe_HashSourceSplit(p, status == GH_LSD_ATTACHED ? attached : 0);
+#endif
 	const size_t size = p.size;
 	GhLsdProbe_Free(p);
 	p.size = size;

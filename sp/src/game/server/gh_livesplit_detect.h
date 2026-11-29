@@ -187,3 +187,71 @@ inline const char* GhLsd_PipeHintText() {
 	return "[LiveSplit] LiveSplit is attached, but its pipe \\\\.\\pipe\\LiveSplit does not answer - update LiveSplit to the current version so the in-game timer shows LiveSplit's time.\n"
 		"[LiveSplit] LiveSplit \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275, \320\275\320\276 \320\265\320\263\320\276 \320\272\320\260\320\275\320\260\320\273 \\\\.\\pipe\\LiveSplit \320\275\320\265 \320\276\321\202\320\262\320\265\321\207\320\260\320\265\321\202 - \320\276\320\261\320\275\320\276\320\262\320\270\321\202\320\265 LiveSplit \320\264\320\276 \321\202\320\265\320\272\321\203\321\211\320\265\320\271 \320\262\320\265\321\200\321\201\320\270\320\270, \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\320\273 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
 }
+
+//=============================================================================
+// The SourceSplit build gate (2026-11-29): written and tested, switched OFF.
+// GH_LSD_SS_HASH_GATE 1: while LiveSplit is attached, a run (full run, chapter
+// run, gh_timer_start - all through GhLsd_StartAllowed) starts only when the
+// SHA-256 of that LiveSplit's Components\LiveSplit.SourceSplit.dll is in the
+// table below. The game hashes the file itself, on the detector's thread
+// (gh_livesplit_probe.h), never on the game thread. gh_livesplit_required 0
+// lifts it with the LiveSplit rule, and a platform without a detector
+// (GH_LSD_ENFORCED 0) never has it.
+// 0 (now): nothing is hashed, refused or printed; only the pure code below is
+// compiled, and nothing calls it.
+//=============================================================================
+#ifndef GH_LSD_SS_HASH_GATE
+#define GH_LSD_SS_HASH_GATE 0
+#endif
+
+struct GhLsdSourceSplitBuild {
+	const char* sha256;	// of LiveSplit.SourceSplit.dll: 64 hex digits, either case
+	const char* label;	// what build it is
+};
+
+// The allowed builds, one row each above the end mark. Empty: with the gate on, no build would pass.
+static const GhLsdSourceSplitBuild kGhLsdSourceSplitBuilds[] = {
+	// { "<the file's SHA-256>", "SourceSplit 3.3.4.6 (HLSR 1.0.15)" },
+	{ 0, 0 }
+};
+
+// The label of the allowed build with this SHA-256; NULL when the table has none or the text is not a hash
+// ("": the file was not read).
+inline const char* GhLsd_SourceSplitBuild(const char* sha256, const GhLsdSourceSplitBuild* table = kGhLsdSourceSplitBuilds) {
+	if (!sha256 || strlen(sha256) != 64)
+		return 0;
+	for (; table->sha256; ++table) {
+		int i = 0;
+		for (; i < 64; ++i) {
+			const char a = table->sha256[i], b = sha256[i];
+			if ((a >= 'A' && a <= 'F' ? a + 32 : a) != (b >= 'A' && b <= 'F' ? b + 32 : b))
+				break;	// a short row ends here too: its 0 is no digit of a 64-digit text
+		}
+		if (i == 64 && !table->sha256[64])
+			return table->label;
+	}
+	return 0;
+}
+
+// GhLsd_StartAllowed with the gate on: an attached LiveSplit whose SourceSplit is not an allowed build.
+// Any other status is the LiveSplit rule's own to refuse.
+inline bool GhLsd_SourceSplitRefused(int status, bool required, bool allowedBuild) {
+	return status == GH_LSD_ATTACHED && required && !allowedBuild;
+}
+
+// The console text of that refusal (after GhLsd_RefusedText), and the detector's hint when such a LiveSplit attaches.
+// "Этот SourceSplit не входит в список разрешённых сборок (файл Components\LiveSplit.SourceSplit.dll подключённого
+//  LiveSplit изменён, устарел или не прочитан). Установите SourceSplit из комплекта HLSR и перезапустите LiveSplit -
+//  с другой сборкой ран не начнётся."
+inline const char* GhLsd_SourceSplitConsoleText() {
+	return "[LiveSplit] This SourceSplit is not one of the allowed builds (Components\\LiveSplit.SourceSplit.dll of the attached LiveSplit is modified, outdated or could not be read). Install the SourceSplit that comes with HLSR and restart LiveSplit - runs will not start with another build.\n"
+		"[LiveSplit] \320\255\321\202\320\276\321\202 SourceSplit \320\275\320\265 \320\262\321\205\320\276\320\264\320\270\321\202 \320\262 \321\201\320\277\320\270\321\201\320\276\320\272 \321\200\320\260\320\267\321\200\320\265\321\210\321\221\320\275\320\275\321\213\321\205 \321\201\320\261\320\276\321\200\320\276\320\272 (\321\204\320\260\320\271\320\273 Components\\LiveSplit.SourceSplit.dll \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275\320\275\320\276\320\263\320\276 LiveSplit \320\270\320\267\320\274\320\265\320\275\321\221\320\275, \321\203\321\201\321\202\320\260\321\200\320\265\320\273 \320\270\320\273\320\270 \320\275\320\265 \320\277\321\200\320\276\321\207\320\270\321\202\320\260\320\275). \320\243\321\201\321\202\320\260\320\275\320\276\320\262\320\270\321\202\320\265 SourceSplit \320\270\320\267 \320\272\320\276\320\274\320\277\320\273\320\265\320\272\321\202\320\260 HLSR \320\270 \320\277\320\265\321\200\320\265\320\267\320\260\320\277\321\203\321\201\321\202\320\270\321\202\320\265 LiveSplit - \321\201 \320\264\321\200\321\203\320\263\320\276\320\271 \321\201\320\261\320\276\321\200\320\272\320\276\320\271 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
+}
+
+// The center print of that refusal: one TextMsg (at most 249 bytes), no '%'.
+// "Ран не начат: эта сборка SourceSplit не разрешена" / "Установите SourceSplit из комплекта HLSR"
+inline const char* GhLsd_SourceSplitScreenText() {
+	return "Run not started: this SourceSplit build is not allowed\nInstall the SourceSplit that comes with HLSR\n"
+		"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: \321\215\321\202\320\260 \321\201\320\261\320\276\321\200\320\272\320\260 SourceSplit \320\275\320\265 \321\200\320\260\320\267\321\200\320\265\321\210\320\265\320\275\320\260\n"
+		"\320\243\321\201\321\202\320\260\320\275\320\276\320\262\320\270\321\202\320\265 SourceSplit \320\270\320\267 \320\272\320\276\320\274\320\277\320\273\320\265\320\272\321\202\320\260 HLSR";
+}

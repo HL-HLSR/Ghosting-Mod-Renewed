@@ -30,6 +30,9 @@ static ConVar gh_livesplit_required("gh_livesplit_required", "1", FCVAR_DONTRECO
 
 static CInterlockedInt s_nStatus;			// GhLsdStatus, written by the worker
 static CInterlockedInt s_nSourceSplitDll;	// written by the worker before s_nStatus
+#if GH_LSD_SS_HASH_GATE
+static CInterlockedInt s_nSourceSplitAllowed;	// the attached LiveSplit's SourceSplit is an allowed build; as above
+#endif
 static CInterlockedInt s_nRun;
 static ThreadHandle_t s_Thread = NULL;
 
@@ -43,12 +46,21 @@ static unsigned GhLsdWorker(void*) {
 	while (s_nRun) {
 		const int status = GhLsdProbe_Run(probe);
 		s_nSourceSplitDll = probe.sourceSplitDll ? 1 : 0;
+#if GH_LSD_SS_HASH_GATE
+		const bool allowedBuild = GhLsd_SourceSplitBuild(probe.ssSha256) != NULL;	// the probe hashed the dll in this look
+		s_nSourceSplitAllowed = allowedBuild ? 1 : 0;
+#endif
 		s_nStatus = status;
 		if (status != GH_LSD_NONE && !saidClass) {
 			saidClass = true;
 			DevMsg("[LiveSplit] handle table read with class 0x%lX (0 = could not be read)\n", probe.infoClass);
 		}
 		if (GhLsd_ShouldHint(hint, status)) {
+#if GH_LSD_SS_HASH_GATE
+			if (status == GH_LSD_ATTACHED && !allowedBuild)	// not "runs can start"
+				Warning("%s", GhLsd_SourceSplitConsoleText());
+			else
+#endif
 			if (status == GH_LSD_ATTACHED)
 				Msg("%s", GhLsd_ConsoleText(status, probe.sourceSplitDll));
 			else
@@ -82,6 +94,20 @@ bool GhLsd_Attached() {
 
 bool GhLsd_StartAllowed() {
 	const int status = s_nStatus;
+#if GH_LSD_SS_HASH_GATE && GH_LSD_ENFORCED
+	// The SourceSplit build gate (gh_livesplit_detect.h): LiveSplit is attached, its SourceSplit dll is not an allowed build.
+	if (GhLsd_SourceSplitRefused(status, gh_livesplit_required.GetBool(), s_nSourceSplitAllowed != 0)) {
+		Warning("%s%s", GhLsd_RefusedText(), GhLsd_SourceSplitConsoleText());
+		static double s_dNextBuildScreen = 0.0;	// as below: several refusals in a row
+		const double buildNow = Plat_FloatTime();
+		CBasePlayer* buildPlayer = UTIL_GetLocalPlayer();
+		if (buildPlayer && buildNow >= s_dNextBuildScreen) {
+			s_dNextBuildScreen = buildNow + 3.0;
+			ClientPrint(buildPlayer, HUD_PRINTCENTER, GhLsd_SourceSplitScreenText());
+		}
+		return false;
+	}
+#endif
 	if (status == GH_LSD_ATTACHED || !gh_livesplit_required.GetBool() || !GH_LSD_ENFORCED)
 		return true;
 	const bool dll = s_nSourceSplitDll != 0;
