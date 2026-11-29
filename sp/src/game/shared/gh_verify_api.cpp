@@ -253,6 +253,14 @@ IGhVerify* GhVerify() { return s_verify; }
 
 void GhVerify_Load() {
 #ifdef WIN32
+// The module beside this DLL is there but speaks another interface (a half-updated install: one of the two files is
+// from another build). No run package can be made then, so it is said aloud, once (GhVerify_Load runs once).
+static void GhVerify_WarnMismatch(const char* module) {
+	Warning("[Ghosting] %s and %s are from different builds (%s needed): runs will NOT be packaged. Update or reinstall the game.\n"
+		"[Ghosting] %s и %s от разных сборок (нужен %s): пакет рана НЕ будет создан. Обновите или переустановите игру.\n",
+		kSelf, module, GH_VERIFY_INTERFACE, kSelf, module, GH_VERIFY_INTERFACE);
+}
+
 	if (s_module) return;
 	// Only <folder of this DLL>\ghosting_verify.dll: never a search-path load.
 	HMODULE self = NULL;
@@ -284,8 +292,7 @@ void GhVerify_Load() {
 	GhVerifyCreateFn create = reinterpret_cast<GhVerifyCreateFn>(GetProcAddress(module, GH_VERIFY_FACTORY_NAME));
 	IGhVerify* verify = create ? static_cast<IGhVerify*>(create(GH_VERIFY_INTERFACE, static_cast<IGhVerifyHost*>(&s_verifyHost), kIsClient)) : NULL;
 	if (!verify) {
-		DevMsg("[GH verify] %s: %s has no %s for %s; verification hooks off\n", kSelf, GH_VERIFY_DLL_NAME,
-			create ? "object" : GH_VERIFY_FACTORY_NAME, GH_VERIFY_INTERFACE);
+		GhVerify_WarnMismatch(GH_VERIFY_DLL_NAME);
 		FreeLibrary(module);
 		return;
 	}
@@ -322,8 +329,7 @@ void GhVerify_Load() {
 	GhVerifyCreateFn create = reinterpret_cast<GhVerifyCreateFn>(dlsym(module, GH_VERIFY_FACTORY_NAME));
 	IGhVerify* verify = create ? static_cast<IGhVerify*>(create(GH_VERIFY_INTERFACE, static_cast<IGhVerifyHost*>(&s_verifyHost), kIsClient)) : NULL;
 	if (!verify) {
-		DevMsg("[GH verify] %s: %s has no %s for %s; verification hooks off\n", kSelf, kName,
-			create ? "object" : GH_VERIFY_FACTORY_NAME, GH_VERIFY_INTERFACE);
+		GhVerify_WarnMismatch(kName);
 		dlclose(module);
 		return;
 	}
