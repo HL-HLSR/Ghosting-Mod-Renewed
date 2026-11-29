@@ -879,7 +879,10 @@ void GhChat_Disconnect()
 		if (bLeft)
 			ThreadJoin(s_hThread);
 		else
+		{
 			Warning("gh_chat: the old Twitch reader is still busy (DNS?); it will exit on its own.\n");
+			ThreadDetach(s_hThread);	// never joined: pthreads frees it when it ends
+		}
 #endif
 		ReleaseThreadHandle(s_hThread);
 		s_hThread = NULL;
