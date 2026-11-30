@@ -12,7 +12,7 @@
 [![release](https://img.shields.io/github/v/release/ScriptedSnark/source-sdk-2013?label=release&color=7c3aed)](https://github.com/ScriptedSnark/source-sdk-2013/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/ScriptedSnark/source-sdk-2013/total?label=downloads&color=7c3aed)](https://github.com/ScriptedSnark/source-sdk-2013/releases)
 [![engine](https://img.shields.io/badge/engine-Source%20SDK%202013-ea580c)](https://github.com/ValveSoftware/source-sdk-2013)
-[![platform](https://img.shields.io/badge/platform-Windows-0078d4)](#установка)
+[![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078d4)](#установка)
 [![language](https://img.shields.io/badge/C%2B%2B-VS2013-00599c)](#сборка)
 [![license](https://img.shields.io/badge/license-Source%201%20SDK-7c3aed)](LICENSE)
 
@@ -106,6 +106,24 @@ MSBuild game\server\server_hl2.vcxproj /p:Configuration=Release /p:Platform=Win3
 
 Проекты `client_episodic` и `server_episodic` собирают вариант для эпизодов. Готовые `client.dll` и `server.dll`
 положи в папку `bin` мода.
+
+### Linux (нативная игра)
+
+Нужны 32-битный GCC (multilib, `gcc -m32`) и `vpc_linux` из `sp/src/devtools/bin`.
+
+```bash
+linux/build_linux.sh                                  # client.so, server.so, libtogl.so (Vulkan через DXVK)
+INSTALL_DIR=/путь/к/ghosting-renewed-linux linux/build_linux.sh   # и установить
+linux/tests/run_tests.sh                              # тесты платформенного кода (-m32 и -m64)
+```
+
+`ghosting_verify.so` (модуль проверки ранов) собирается в своём репозитории (`linux/build_linux.sh`) и кладётся рядом
+с `client.so` и `server.so`, как `ghosting_verify.dll` на Windows.
+
+На Linux ран начинается, как и на Windows, только когда к игре подключён LiveSplit с SourceSplit: нативный
+[LiveSplit для Linux](https://github.com/kanoyo-git/LiveSplitLinux), чей SourceSplit сообщает игре о подключении
+через экспортируемый блок `GhostingLiveSplitAttach` (`sp/src/game/shared/gh_livesplit_attach.h`). LiveSplit сам
+открывает канал `CoreFxPipe_LiveSplit`, через который игровой таймер берёт время LiveSplit (`gh_timer_mirror`).
 
 ## Авторы
 

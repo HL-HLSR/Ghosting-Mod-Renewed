@@ -12,7 +12,7 @@
 [![release](https://img.shields.io/github/v/release/ScriptedSnark/source-sdk-2013?label=release&color=7c3aed)](https://github.com/ScriptedSnark/source-sdk-2013/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/ScriptedSnark/source-sdk-2013/total?label=downloads&color=7c3aed)](https://github.com/ScriptedSnark/source-sdk-2013/releases)
 [![engine](https://img.shields.io/badge/engine-Source%20SDK%202013-ea580c)](https://github.com/ValveSoftware/source-sdk-2013)
-[![platform](https://img.shields.io/badge/platform-Windows-0078d4)](#installation)
+[![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078d4)](#installation)
 [![language](https://img.shields.io/badge/C%2B%2B-VS2013-00599c)](#building)
 [![license](https://img.shields.io/badge/license-Source%201%20SDK-7c3aed)](LICENSE)
 
@@ -107,6 +107,24 @@ MSBuild game\server\server_hl2.vcxproj /p:Configuration=Release /p:Platform=Win3
 
 The `client_episodic` and `server_episodic` projects build the Episode One and Two variant. Copy the resulting
 `client.dll` and `server.dll` into the mod's `bin` folder.
+
+### Linux (native game)
+
+Needs 32-bit GCC (multilib, `gcc -m32`) and `vpc_linux` from `sp/src/devtools/bin`.
+
+```bash
+linux/build_linux.sh                                   # client.so, server.so, libtogl.so (Vulkan via DXVK)
+INSTALL_DIR=/path/to/ghosting-renewed-linux linux/build_linux.sh   # and install them
+linux/tests/run_tests.sh                               # platform code tests (-m32 and -m64)
+```
+
+`ghosting_verify.so` (the run verification module) is built in its own repository (`linux/build_linux.sh`) and goes
+beside `client.so` and `server.so`, as `ghosting_verify.dll` does on Windows.
+
+On Linux, as on Windows, a run starts only while LiveSplit with SourceSplit is attached to the game: the native
+[LiveSplit for Linux](https://github.com/kanoyo-git/LiveSplitLinux), whose SourceSplit announces itself to the game
+through the exported `GhostingLiveSplitAttach` block (`sp/src/game/shared/gh_livesplit_attach.h`). LiveSplit opens
+its `CoreFxPipe_LiveSplit` pipe by itself; the in-game timer takes LiveSplit's time through it (`gh_timer_mirror`).
 
 ## Credits
 
