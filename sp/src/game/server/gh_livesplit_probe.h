@@ -274,3 +274,169 @@ inline int GhLsdProbe_Run(GhLsdProbe& p, int fromClass = 0) {
 	p.size = size;
 	return status;
 }
+
+//=============================================================================
+// Under Wine (Proton) the LiveSplit attached to the game may be the native Linux one (LiveSplitLinux): it is not
+// a process of this Wine prefix, so the handle table above never shows it (NONE). Its SourceSplit announces itself
+// through the attach block instead (gh_livesplit_attach.h), and the host's /proc is read through Wine's Z: drive.
+// Same answers as the Linux probe (gh_livesplit_probe_linux.h); plain Win32, no CRT formatting (VS2013).
+//=============================================================================
+#include "../shared/gh_livesplit_attach.h"
+
+inline bool GhLsdWine_Is() {
+	HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+	return ntdll && GetProcAddress(ntdll, "wine_get_version") != NULL;
+}
+
+// "Z:" + unixPath with '\' for '/' into out (outSize chars); false when it does not fit.
+inline bool GhLsdWine_HostPath(const char* unixPath, char* out, int outSize) {
+	if (!unixPath || unixPath[0] != '/' || outSize < 4)
+		return false;
+	int n = 0;
+	out[n++] = 'Z';
+	out[n++] = ':';
+	for (const char* c = unixPath; *c; ++c) {
+		if (n >= outSize - 1)
+			return false;
+		out[n++] = *c == '/' ? '\\' : *c;
+	}
+	out[n] = 0;
+	return true;
+}
+
+// A small host file, whole, into buf (NUL-terminated): its size, -1 unreadable, -2 absent.
+inline int GhLsdWine_ReadHost(const char* unixPath, char* buf, int size) {
+	char path[MAX_PATH + 64];
+	if (!GhLsdWine_HostPath(unixPath, path, sizeof(path)))
+		return -1;
+	HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+	if (f == INVALID_HANDLE_VALUE) {
+		const DWORD error = GetLastError();
+		return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? -2 : -1;
+	}
+	int total = 0;
+	DWORD got = 0;
+	while (total < size - 1 && ReadFile(f, buf + total, (DWORD)(size - 1 - total), &got, NULL) && got)
+		total += (int)got;
+	CloseHandle(f);
+	buf[total] = 0;
+	return total;
+}
+
+inline bool GhLsdWine_HostFileExists(const char* unixPath) {
+	char path[MAX_PATH + 64];
+	if (!GhLsdWine_HostPath(unixPath, path, sizeof(path)))
+		return false;
+	const DWORD attributes = GetFileAttributesA(path);
+	return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// "/proc/<pid>/<leaf>" into out (64 chars).
+inline void GhLsdWine_ProcPath(unsigned pid, const char* leaf, char* out) {
+	char digits[16];
+	int n = 0;
+	do { digits[n++] = (char)('0' + pid % 10); pid /= 10; } while (pid && n < 15);
+	int k = 0;
+	const char* head = "/proc/";
+	while (*head) out[k++] = *head++;
+	while (n) out[k++] = digits[--n];
+	if (leaf) {
+		out[k++] = '/';
+		while (*leaf && k < 62) out[k++] = *leaf++;
+	}
+	out[k] = 0;
+}
+
+// The host pid of this process (Wine pids are not the host's): the first field of /proc/self/stat.
+inline unsigned GhLsdWine_HostSelfPid() {
+	char stat[256];
+	if (GhLsdWine_ReadHost("/proc/self/stat", stat, sizeof(stat)) <= 0)
+		return 0;
+	unsigned pid = 0;
+	for (const char* c = stat; *c >= '0' && *c <= '9'; ++c)
+		pid = pid * 10 + (unsigned)(*c - '0');
+	return pid;
+}
+
+// Wall time in Unix milliseconds (the clock SourceSplit for Linux stamps the heartbeat with).
+inline unsigned long long GhLsdWine_NowUnixMs() {
+	FILETIME ft;
+	GetSystemTimeAsFileTime(&ft);
+	const unsigned long long t = ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+	return t >= 116444736000000000ULL ? (t - 116444736000000000ULL) / 10000ULL : 0;
+}
+
+// Is Components\LiveSplit.SourceSplit*.dll beside the native LiveSplit folder lsDir (a host path)?
+inline bool GhLsdWine_HasSourceSplit(const char* lsDir) {
+	for (int i = 0; kGhLsAttachSourceSplitFiles[i]; ++i) {
+		char path[MAX_PATH + 64];
+		int n = 0;
+		for (const char* c = lsDir; *c && n < (int)sizeof(path) - 2; ++c)
+			path[n++] = *c;
+		if (n && path[n - 1] != '/')
+			path[n++] = '/';
+		for (const char* c = kGhLsAttachSourceSplitFiles[i]; *c && n < (int)sizeof(path) - 1; ++c)
+			path[n++] = *c;
+		path[n] = 0;
+		if (GhLsdWine_HostFileExists(path))
+			return true;
+	}
+	return false;
+}
+
+// Is a native LiveSplit running on the host (any /proc/<pid> whose command line is LiveSplit's)?
+inline bool GhLsdWine_NativeLiveSplitRunning(unsigned selfPid) {
+	WIN32_FIND_DATAA entry;
+	HANDLE find = FindFirstFileA("Z:\\proc\\*", &entry);
+	if (find == INVALID_HANDLE_VALUE)
+		return false;
+	bool found = false;
+	do {
+		unsigned pid = 0;
+		const char* c = entry.cFileName;
+		for (; *c >= '0' && *c <= '9'; ++c)
+			pid = pid * 10 + (unsigned)(*c - '0');
+		if (*c || !pid || pid == selfPid)
+			continue;
+		char path[64];
+		GhLsdWine_ProcPath(pid, "cmdline", path);
+		char cmd[4096];
+		const int size = GhLsdWine_ReadHost(path, cmd, sizeof(cmd));
+		found = size > 0 && GhLsAttach_IsLiveSplitCmdline(cmd, size);
+	} while (!found && FindNextFileA(find, &entry));
+	FindClose(find);
+	return found;
+}
+
+// GhLsdProbe_Run, and under Wine, when no LiveSplit.exe was found, the native LiveSplit through the attach block.
+inline int GhLsdProbe_Run(GhLsdProbe& p, const volatile GhLiveSplitAttach* attach) {
+	const int status = GhLsdProbe_Run(p);
+	if (status != GH_LSD_NONE || !attach || !GhLsdWine_Is())
+		return status;
+	const unsigned self = GhLsdWine_HostSelfPid();
+	if (!self)
+		return status;
+	GhLiveSplitAttach claim;
+	if (GhLsAttach_Read(attach, claim) && GhLsAttach_Fresh(claim, self, GhLsdWine_NowUnixMs())
+		&& (claim.flags & GH_LS_ATTACH_F_SOURCESPLIT)) {
+		char path[64];
+		GhLsdWine_ProcPath(claim.lsPid, "cmdline", path);
+		char cmd[4096];
+		const int size = GhLsdWine_ReadHost(path, cmd, sizeof(cmd));
+		if (size == -1)
+			return GH_LSD_UNCHECKED;
+		char dir[MAX_PATH + 64];
+		if (size > 0 && GhLsAttach_IsLiveSplitCmdline(cmd, size, dir, sizeof(dir))
+			&& (!dir[0] || GhLsAttach_SameDir(dir, claim.lsDir))) {
+			p.sourceSplitDll = GhLsdWine_HasSourceSplit(claim.lsDir);
+#if GH_LSD_SS_HASH_GATE
+			p.ssSha256[0] = 0;	// the native SourceSplit is not in the Windows build list: the gate refuses it
+#endif
+			return GH_LSD_ATTACHED;
+		}
+	}
+	if (!GhLsdWine_NativeLiveSplitRunning(self))
+		return GH_LSD_NONE;
+	p.sourceSplitDll = true;	// a native LiveSplit's folder is not told here: say "not attached", not "not installed"
+	return GH_LSD_RUNNING;
+}

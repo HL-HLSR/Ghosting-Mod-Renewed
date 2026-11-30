@@ -203,8 +203,9 @@ static const char kGhLsPipeName[] = "\\\\.\\pipe\\LiveSplit";
 #define GH_LS_LINK "pipe"
 #define GH_LS_NAME(buffer) ((void)(buffer), kGhLsPipeName)
 #else
-// No such pipe outside Windows: the link is LiveSplit's TCP server (Control - Start TCP Server in LiveSplit),
-// as in the Linux port before the pipe. gh_livesplit_pipe.h takes the port number, as text, for the name.
+// Outside Windows the link is LiveSplit's pipe as .NET serves it (the Unix socket CoreFxPipe_LiveSplit, opened by
+// LiveSplit for Linux at start, no setup), else its TCP server (Control - Start TCP Server). gh_livesplit_pipe.h
+// tries the pipe first and takes the port number, as text, for the name.
 // The cvar changes on the game thread while the workers open the link: the number is kept interlocked and each
 // call formats it into a buffer of its own.
 static CInterlockedInt s_nLsPort( 16834 );
@@ -212,7 +213,7 @@ static void GhLsMirror_OnPort(IConVar* var, const char*, float) {
 	s_nLsPort = clamp(((ConVar*)var)->GetInt(), 1, 65535);
 }
 static ConVar gh_timer_mirror_port("gh_timer_mirror_port", "16834", FCVAR_ARCHIVE, "LiveSplit Server TCP port.", GhLsMirror_OnPort);
-#define GH_LS_LINK "TCP port"
+#define GH_LS_LINK "pipe (CoreFxPipe_LiveSplit) or TCP port"
 static const char* GhLsPortName(char* out, int size) { Q_snprintf(out, size, "%d", (int)s_nLsPort); return out; }
 #define GH_LS_NAME(buffer) GhLsPortName(buffer, sizeof(buffer))
 #endif

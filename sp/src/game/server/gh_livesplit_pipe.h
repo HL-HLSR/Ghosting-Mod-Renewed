@@ -12,10 +12,13 @@
 // so every transfer here is overlapped and waited for with one, then cancelled:
 // a hung LiveSplit costs the caller its timeout, never more.
 //
-// Outside Windows there is no such pipe: the same calls go to LiveSplit's TCP
-// server instead (the Linux port's link; LiveSplit under Wine with its server
-// started), the "name" being the port number as text. Only the transport below
-// differs; the queries and the finish's reading are one code for both.
+// Outside Windows the same calls go first to LiveSplit's own pipe as .NET serves
+// it there - the Unix socket <TMPDIR>/CoreFxPipe_LiveSplit, opened by LiveSplit
+// for Linux at start with no setup, like \\.\pipe\LiveSplit (2026-11-30) - and
+// then to LiveSplit's TCP server (an older LiveSplit for Linux; LiveSplit under
+// Wine with its server started), the "name" being the TCP port number as text.
+// Only the transport below differs; the queries and the finish's reading are one
+// code for both.
 //=============================================================================
 #include <string.h>
 #include <stdlib.h>
@@ -25,6 +28,7 @@ typedef DWORD GhLsMs;	// milliseconds, byte counts
 #else
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
@@ -178,12 +182,53 @@ inline int GhLsPipe_Poll(int fd, short events, GhLsMs timeoutMs) {
 	}
 }
 
-// name: the TCP port of LiveSplit's server on 127.0.0.1, as text. False when nothing listens there or the
-// connection is not made within timeoutMs. denied: never set here (a pipe's refusal has no like on a socket).
+// LiveSplit's pipe as a Unix socket at path: the connected socket, or -1 (denied: the socket refused us -
+// EACCES, a LiveSplit run as another user). A local stream socket connects at once or not at all.
+inline int GhLsPipe_OpenUnix(const char* path, bool* denied) {
+	struct sockaddr_un addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	if (!path || !path[0] || strlen(path) >= sizeof(addr.sun_path))
+		return -1;
+	strcpy(addr.sun_path, path);
+	const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -1;
+	if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0)
+		return fd;
+	if (denied && (errno == EACCES || errno == EPERM))
+		*denied = true;
+	close(fd);
+	return -1;
+}
+
+// name: the TCP port of LiveSplit's server on 127.0.0.1, as text - tried after LiveSplit's own pipe
+// (<TMPDIR>/CoreFxPipe_LiveSplit, then /tmp/CoreFxPipe_LiveSplit: .NET puts it in Path.GetTempPath()).
+// False when neither answers; the TCP connection is not waited for longer than timeoutMs.
+// denied: the pipe exists but refuses the game (GhLsd_PipeDeniedText).
 inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* denied = NULL) {
 	if (denied)
 		*denied = false;
 	GhLsPipe_Close(p);
+	{
+		char path[108];
+		const char* tmp = getenv("TMPDIR");
+		if (tmp && tmp[0] == '/' && strlen(tmp) + sizeof("/CoreFxPipe_LiveSplit") < sizeof(path)) {
+			strcpy(path, tmp);
+			const size_t len = strlen(path);
+			strcpy(path + len - (len > 1 && path[len - 1] == '/' ? 1 : 0), "/CoreFxPipe_LiveSplit");
+			const int fd = GhLsPipe_OpenUnix(path, denied);
+			if (fd >= 0) {
+				p.h = fd;
+				return true;
+			}
+		}
+		const int fd = GhLsPipe_OpenUnix("/tmp/CoreFxPipe_LiveSplit", denied);
+		if (fd >= 0) {
+			p.h = fd;
+			return true;
+		}
+	}
 	const int port = atoi(name);
 	if (port <= 0 || port > 65535)
 		return false;

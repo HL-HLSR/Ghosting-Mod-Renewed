@@ -12,12 +12,15 @@
 #include "GhostRecord.h"
 #include "tier0/threadtools.h"
 
-#ifdef WIN32	// the probe reads the Windows handle table: elsewhere nothing can look (GH_LSD_ENFORCED below)
+#include "../shared/gh_livesplit_attach.h"
+#ifdef WIN32	// the probe reads the Windows handle table
 #pragma warning(push)
 #pragma warning(disable: 4005)
 #include <windows.h>
 #pragma warning(pop)
 #include "gh_livesplit_probe.h"
+#else			// the probe reads the attach block SourceSplit for Linux writes (gh_livesplit_attach.h) and /proc
+#include "gh_livesplit_probe_linux.h"
 #endif
 #include "gh_thread_shutdown.h"
 
@@ -36,15 +39,29 @@ static CInterlockedInt s_nSourceSplitAllowed;	// the attached LiveSplit's Source
 static CInterlockedInt s_nRun;
 static ThreadHandle_t s_Thread = NULL;
 
-#ifdef WIN32
+// The attach handshake's block (gh_livesplit_attach.h), found from outside by this exported name. SourceSplit
+// for Linux writes it; on Windows it is only read under Wine (a native LiveSplit attached to the game run by Proton).
+#ifdef _WIN32
+extern "C" __declspec(dllexport) __declspec(align(8)) volatile GhLiveSplitAttach GhostingLiveSplitAttach = { GH_LS_ATTACH_VERSION };
+#else
+extern "C" __attribute__((visibility("default"), aligned(8))) volatile GhLiveSplitAttach GhostingLiveSplitAttach;
+__attribute__((visibility("default"), aligned(8))) volatile GhLiveSplitAttach GhostingLiveSplitAttach = { GH_LS_ATTACH_VERSION };
+#endif
+
 static unsigned GhLsdWorker(void*) {
 	GhLsdProbe probe;
 	memset(&probe, 0, sizeof(probe));
 	GhLsdHint hint;
 	memset(&hint, 0, sizeof(hint));
+#ifdef WIN32
 	bool saidClass = false;
+#endif
 	while (s_nRun) {
-		const int looked = GhLsdProbe_Run(probe);
+#ifdef WIN32
+		const int looked = GhLsdProbe_Run(probe, &GhostingLiveSplitAttach);
+#else
+		const int looked = GhLsdProbe_RunLinux(probe, &GhostingLiveSplitAttach, (unsigned)getpid(), GhLsdProbe_NowMs());
+#endif
 		const int status = GhLsdProbe_Gate(looked, probe.sourceSplitDll);	// no SourceSplit installed: not attached
 		s_nSourceSplitDll = probe.sourceSplitDll ? 1 : 0;
 #if GH_LSD_SS_HASH_GATE
@@ -52,10 +69,12 @@ static unsigned GhLsdWorker(void*) {
 		s_nSourceSplitAllowed = allowedBuild ? 1 : 0;
 #endif
 		s_nStatus = status;
+#ifdef WIN32
 		if (status != GH_LSD_NONE && !saidClass) {
 			saidClass = true;
 			DevMsg("[LiveSplit] handle table read with class 0x%lX (0 = could not be read)\n", probe.infoClass);
 		}
+#endif
 		if (GhLsd_ShouldHint(hint, status)) {
 #if GH_LSD_SS_HASH_GATE
 			if (status == GH_LSD_ATTACHED && !allowedBuild)	// not "runs can start"
@@ -73,17 +92,10 @@ static unsigned GhLsdWorker(void*) {
 	GhLsdProbe_Free(probe);
 	return 0;
 }
-#endif
 
-// Whether a run needs LiveSplit attached here. Windows: yes. Elsewhere there is no detector (no handle table to
-// read), so the rule cannot be checked and is not enforced: the status is GH_LSD_UNCHECKED from the start, a run
-// starts, and both the console and the run's own log say that LiveSplit could not be checked.
-// To enforce it on a platform that gets a detector: 1 here, and a worker that sets s_nStatus.
-#ifdef WIN32
+// Whether a run needs LiveSplit attached here: yes on both platforms (Linux since 2026-11-30, through the attach
+// handshake). Kept as a switch for a platform that has no detector yet.
 #define GH_LSD_ENFORCED 1
-#else
-#define GH_LSD_ENFORCED 0
-#endif
 
 int GhLsd_Status() {
 	return s_nStatus;
@@ -143,12 +155,9 @@ class CGhLsdSystem : public CAutoGameSystem {
 public:
 	CGhLsdSystem() : CAutoGameSystem("GhLiveSplitDetect") {}
 	virtual bool Init() {
-#ifdef WIN32
+		GhostingLiveSplitAttach.version = GH_LS_ATTACH_VERSION;	// ready for a writer (it is also the initial value)
 		s_nRun = 1;
 		s_Thread = CreateSimpleThread(GhLsdWorker, NULL);
-#else
-		s_nStatus = GH_LSD_UNCHECKED;	// no detector here: "could not check", not "LiveSplit is not running"
-#endif
 		return true;
 	}
 	virtual void Shutdown() {
