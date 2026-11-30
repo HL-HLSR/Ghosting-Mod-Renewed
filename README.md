@@ -126,6 +126,10 @@ On Linux, as on Windows, a run starts only while LiveSplit with SourceSplit is a
 through the exported `GhostingLiveSplitAttach` block (`sp/src/game/shared/gh_livesplit_attach.h`). LiveSplit opens
 its `CoreFxPipe_LiveSplit` pipe by itself; the in-game timer takes LiveSplit's time through it (`gh_timer_mirror`).
 
+After a crash the Linux game, as on Windows, writes `ghosting_crash-<time>-<pid>.txt` and a `.zip` into the mod folder
+and shows a window with the file and an Open folder button (zenity, kdialog or xmessage). The system's core dump
+(`coredumpctl`) takes the minidump's place; Steam's crash handler (breakpad) runs after the mod's report, as on Windows.
+
 ## Credits
 
 - **Gocnak** and the HL2 Ghosting Team (YaLTeR, Margen67, natehak, Trek32): the original

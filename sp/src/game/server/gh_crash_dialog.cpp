@@ -540,4 +540,110 @@ void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* d
 	GhCrashDialog_Add(used, "\n");
 	MessageBoxA(NULL, s_szFallback, GH_CRASHDLG_TITLE, MB_OK | MB_ICONEXCLAMATION | MB_SETFOREGROUND | MB_TOPMOST);
 }
+#else // !_WIN32: the crash window on Linux (2026-11-30)
+// The same window - the heading, the headline, what was saved, the file, the Discord invite, Open folder
+// and Close - from a desktop dialog tool (zenity, kdialog, else xmessage; notify-send as the last resort)
+// in a process of its own. The game cannot draw it: its window and its SDL / X11 state belong to the
+// process that just crashed. The process is forked with the raw syscall (glibc's fork() runs atfork
+// handlers and takes the heap lock, which the faulting thread may hold), leaves the game's session (the
+// launcher may kill the game's process group) and the game's 32-bit library paths behind, and is not
+// waited for: the game then dies as on Windows after Close, and the window stays until the player
+// closes it. Open folder opens the folder with the file selected (org.freedesktop.FileManager1), else
+// the folder (xdg-open), and leaves the window open, as the Win32 button does.
+#include <unistd.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/syscall.h>
+
+#include "gh_crash_posix.h"     // GhCrashPosix_FileUri, GhCrashPosix_KeepEnv, GH_CRASH_DISCORD_URL
+#include "gh_crash_dialog.h"
+
+extern char** environ;
+
+#define GH_CRASHDLG_TITLE		"Ghosting Mod Renewed"
+#define GH_CRASHDLG_HEADING		"Oops! Ghosting Mod Renewed just crashed!"
+#define GH_CRASHDLG_MSG_ZIP		"A crash archive was saved: the crash log in one .zip. Please send the .zip file to us on Discord - drag it from the folder into the chat."
+#define GH_CRASHDLG_MSG_TXT		"A crash log was saved. Please send the .txt file to us on Discord - drag it from the folder into the chat."
+#define GH_CRASHDLG_MSG_NONE	"No crash files could be written."
+
+// $1 title, $2 heading, $3 headline, $4 message, $5 file, $6 folder, $7 file URI, $8 Discord invite.
+static const char s_szCrashDlgScript[] =
+	"t=$1; h=$2; c=$3; m=$4; f=$5; d=$6; u=$7; l=$8\n"
+	"body=\"$h\n\n$c\n\n$m\"\n"
+	"[ -n \"$f\" ] && body=\"$body\n\nFile: $f\"\n"
+	"body=\"$body\nDiscord: $l\"\n"
+	"open_folder() {\n"
+	"  if [ -n \"$u\" ] && command -v gdbus >/dev/null 2>&1 && gdbus call --session --dest org.freedesktop.FileManager1 "
+	"--object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems \"['$u']\" \"\" >/dev/null 2>&1; then return 0; fi\n"
+	"  [ -n \"$d\" ] && command -v xdg-open >/dev/null 2>&1 && { xdg-open \"$d\" >/dev/null 2>&1 & }\n"
+	"  return 0\n"
+	"}\n"
+	"ask() {\n"
+	"  case \"${XDG_CURRENT_DESKTOP:-}\" in *KDE*) order=\"kdialog zenity xmessage\" ;; *) order=\"zenity kdialog xmessage\" ;; esac\n"
+	"  for tool in $order; do\n"
+	"    command -v \"$tool\" >/dev/null 2>&1 || continue\n"
+	"    case $tool in\n"
+	"      zenity) zenity --question --title=\"$t\" --text=\"$body\" --ok-label=\"Open folder\" --cancel-label=\"Close\" --no-markup --width=560 2>/dev/null; r=$? ;;\n"
+	"      kdialog) kdialog --title \"$t\" --yes-label \"Open folder\" --no-label \"Close\" --warningyesno \"$body\" 2>/dev/null; r=$? ;;\n"
+	"      xmessage) xmessage -center -buttons \"Open folder:0,Close:1\" -default Close \"$body\" 2>/dev/null; r=$? ;;\n"
+	"    esac\n"
+	"    [ \"$r\" -le 1 ] && return \"$r\"\n"   // 0 Open folder, 1 Close; else the tool could not run: the next one
+	"  done\n"
+	"  command -v notify-send >/dev/null 2>&1 && notify-send -u critical \"$t\" \"$body\"\n"
+	"  return 1\n"
+	"}\n"
+	"while ask; do open_folder; done\n";
+
+static char s_szCrashDlgFolder[1200];
+static char s_szCrashDlgUri[4000];
+static char* s_apCrashDlgArgv[16];
+static char* s_apCrashDlgEnv[1024];
+
+void GhCrashDialog_Show(const char* headline, const char* txtPath, const char* dmpPath, const char* zipPath)
+{
+	if (getenv("GH_CRASH_NO_DIALOG"))
+		return;
+	if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY"))
+		return;	// no desktop: the report's path is on stderr
+	const bool bZip = zipPath && zipPath[0], bTxt = txtPath && txtPath[0], bDmp = dmpPath && dmpPath[0];
+	const char* file = bZip ? zipPath : bTxt ? txtPath : bDmp ? dmpPath : "";
+	const char* message = bZip ? GH_CRASHDLG_MSG_ZIP : bTxt ? GH_CRASHDLG_MSG_TXT : GH_CRASHDLG_MSG_NONE;
+
+	int n = 0;
+	while (file[n] && n < (int)sizeof(s_szCrashDlgFolder) - 1) { s_szCrashDlgFolder[n] = file[n]; ++n; }
+	s_szCrashDlgFolder[n] = 0;
+	char* slash = strrchr(s_szCrashDlgFolder, '/');
+	if (slash && slash != s_szCrashDlgFolder) *slash = 0;
+	else s_szCrashDlgFolder[0] = 0;
+	GhCrashPosix_FileUri(file, s_szCrashDlgUri, (int)sizeof(s_szCrashDlgUri));
+
+	int a = 0;
+	s_apCrashDlgArgv[a++] = (char*)"/bin/sh";
+	s_apCrashDlgArgv[a++] = (char*)"-c";
+	s_apCrashDlgArgv[a++] = (char*)s_szCrashDlgScript;
+	s_apCrashDlgArgv[a++] = (char*)"ghosting-crash-window";
+	s_apCrashDlgArgv[a++] = (char*)GH_CRASHDLG_TITLE;
+	s_apCrashDlgArgv[a++] = (char*)GH_CRASHDLG_HEADING;
+	s_apCrashDlgArgv[a++] = (char*)(headline ? headline : "");
+	s_apCrashDlgArgv[a++] = (char*)message;
+	s_apCrashDlgArgv[a++] = (char*)file;
+	s_apCrashDlgArgv[a++] = s_szCrashDlgFolder;
+	s_apCrashDlgArgv[a++] = s_szCrashDlgUri;
+	s_apCrashDlgArgv[a++] = (char*)GH_CRASH_DISCORD_URL;
+	s_apCrashDlgArgv[a] = NULL;
+
+	int e = 0;
+	for (char** p = environ; p && *p && e < (int)(sizeof(s_apCrashDlgEnv) / sizeof(s_apCrashDlgEnv[0])) - 1; ++p)
+		if (GhCrashPosix_KeepEnv(*p))
+			s_apCrashDlgEnv[e++] = *p;
+	s_apCrashDlgEnv[e] = NULL;
+
+	const long pid = syscall(SYS_fork);
+	if (pid == 0)
+	{
+		setsid();
+		execve("/bin/sh", s_apCrashDlgArgv, s_apCrashDlgEnv);
+		_exit(127);
+	}
+}
 #endif // _WIN32

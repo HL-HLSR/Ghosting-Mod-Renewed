@@ -2612,21 +2612,272 @@ CON_COMMAND_F(gh_crash_test, "Crashes the game on purpose to test the crash log 
 }
 #endif // GH_DEVELOPER_CRASH_TEST
 
-#else // !WIN32 (POSIX Linux crash handler + chat-mark interface)
-#include <signal.h>
-#include <execinfo.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <dlfcn.h>
-#include <time.h>
-#include <stdio.h>
+#else // !WIN32: the Linux crash handler (gh_crash_posix_handler.h) and the parts of the Windows half above
+      // that are no Win32: the memory journal, the console ring with its chat marks, gh_memory, GAME.
+// The game's parts of the report, defined below (gh_crash_posix_handler.h calls them).
+static void GhCrashGame_Summary();
+static void GhCrashGame_Game();
+static void GhCrashGame_Console();
+static void GhCrashGame_MemoryHistory();
+static void GhCrashGame_Build();
+// System headers first: Source's headers rename some libc names (strncpy, sprintf) by macro.
+#include "gh_crash_posix_handler.h"
+#include <link.h>
+#include "GhostEngine.h"
+#include "GhostRecord.h"
 #include "CrashHandler.h"
+#include "filesystem.h"
+#include "tier0/icommandline.h"
 #include "gh_crash_chat_mark.h"
+#include "gh_verify_api.h"
+#include "gh_memory_journal.h"
+#include "datacache/idatacache.h"
+#include "materialsystem/imaterialsystem.h"
+#include "materialsystem/idebugtextureinfo.h"
 #include "igamesystem.h"
 
-void GhCrash_ChatEchoBegin() {}
-void GhCrash_ChatEchoEnd() {}
-void GhMemJournal_RunEnd() {}
+extern IDataCache* datacache;	// gameinterface.cpp
+
+//---------------------------------------------------------------
+// The memory journal (gh_memory_journal.h), as on Windows. The process counters are /proc's: private =
+// the anonymous resident and swapped pages (what the game itself allocated), free = the 32-bit address
+// space (4 GB on a 64-bit kernel, 3 GB on a 32-bit one) less every mapping (VmSize).
+//---------------------------------------------------------------
+static GhMemJournal s_MemJournal;
+static double s_flMemStart = 0.0;
+static IMaterialSystem* s_pMemMaterials = NULL;
+static IDebugTextureInfo* s_pMemTextures = NULL;
+static bool s_bMemArmed = false;
+static char s_cMemKind = GH_MEM_NEW_MAP;
+static double s_flMemInGameSince = 0.0;
+static double s_flMemLastTakeMs = 0.0;
+
+static ConVar gh_memory_warn_mb("gh_memory_warn_mb", "600", FCVAR_ARCHIVE,
+	"A console warning after a level loads while less than this much of the game's address space (MB) is free: "
+	"the game may soon run out of memory. 0 turns the warning off.");
+
+static bool GhMem_ProcessCounters(unsigned& privateMB, unsigned& freeMB, unsigned& totalMB)
+{
+	char buf[4096];
+	const int n = GhCrashPosix_ReadFile("/proc/self/status", buf, (int)sizeof(buf));
+	if (n <= 0)
+		return false;
+	const long long vmSize = GhCrashPosix_Field(buf, n, "VmSize:");
+	const long long anon = GhCrashPosix_Field(buf, n, "RssAnon:");
+	const long long swap = GhCrashPosix_Field(buf, n, "VmSwap:");
+	if (vmSize < 0 || anon < 0)
+		return false;
+	struct utsname u;
+	totalMB = (uname(&u) == 0 && !strcmp(u.machine, "x86_64")) ? 4096u : 3072u;
+	const unsigned usedMB = (unsigned)(vmSize >> 10);
+	freeMB = usedMB < totalMB ? totalMB - usedMB : 0u;
+	privateMB = (unsigned)((anon + (swap > 0 ? swap : 0)) >> 10);
+	return true;
+}
+
+// The Linux engine is built without tier0's allocator (NO_MALLOC_OVERRIDE: glibc's malloc), so no failed
+// allocation is ever reported to it: 0, which the report reads as "none reported".
+static unsigned GhMem_FailedAllocation()
+{
+	return 0u;
+}
+
+static void GhMem_Take(GhMemSample& s, char kind)
+{
+	const double t0 = Plat_FloatTime();
+	memset(&s, 0, sizeof(s));
+	s.kind = kind;
+	GhMem_SetMap(s, gpGlobals ? STRING(gpGlobals->mapname) : "");
+	const double since = t0 - s_flMemStart;
+	s.seconds = since > 0.0 ? (unsigned)since : 0u;
+	GhMem_ProcessCounters(s.privateMB, s.freeMB, s.totalMB);
+	s.cacheMB = GH_MEM_UNKNOWN;
+	if (datacache)
+	{
+		DataCacheStatus_t status;
+		memset(&status, 0, sizeof(status));
+		datacache->GetStatus(&status);
+		s.cacheMB = (int)(status.nBytes >> 20);
+	}
+	s.textureMB = GH_MEM_UNKNOWN;
+	if (s_pMemTextures)
+	{
+		const int bytes = s_pMemTextures->GetTextureMemoryUsed(IDebugTextureInfo::MEMORY_TOTAL_LOADED);
+		if (bytes > 0)
+			s.textureMB = bytes >> 20;
+	}
+	s.materials = s_pMemMaterials ? s_pMemMaterials->GetNumMaterials() : GH_MEM_UNKNOWN;
+	s_flMemLastTakeMs = (Plat_FloatTime() - t0) * 1000.0;
+}
+
+static void GhMem_AddAndWarn(char kind)
+{
+	GhMemSample s;
+	GhMem_Take(s, kind);
+	s_MemJournal.Add(s);
+	if (GhMem_ShouldWarn(s, gh_memory_warn_mb.GetInt()))
+	{
+		char line[320];
+		GhMem_WarningLine(s, line, sizeof(line));
+		Warning("%s\n", line);
+	}
+}
+
+void GhMemJournal_RunEnd()
+{
+	GhMemSample s;
+	GhMem_Take(s, GH_MEM_RUN_END);
+	s_MemJournal.Add(s);
+	const GhMemSample& first = *s_MemJournal.First();
+	char line[320];
+	for (int i = 0; i < 3; i++)
+	{
+		if (!GhMem_RunEndLine(i, first, s, line, sizeof(line)))
+			continue;
+		if (i == 2)
+			Warning("%s\n", line);
+		else
+			Msg("%s\n", line);
+	}
+}
+
+// A module's CreateInterface by file name: the loader's own list (outside the crash path only).
+static CreateInterfaceFn GhCrash_PosixFactory(const char* pszFile)
+{
+	struct Find { const char* file; char path[1024]; };
+	Find find = { pszFile, "" };
+	dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void* ctx) -> int {
+		Find* f = (Find*)ctx;
+		const char* name = info->dlpi_name;
+		if (!name)
+			return 0;
+		const char* base = strrchr(name, '/');
+		base = base ? base + 1 : name;
+		if (strcmp(base, f->file) != 0)
+			return 0;
+		GhCrashPosix_Copy(f->path, (int)sizeof(f->path), name);
+		return 1;
+	}, &find);
+	if (!find.path[0])
+		return NULL;
+	void* h = dlopen(find.path, RTLD_NOW | RTLD_NOLOAD);
+	if (!h)
+		return NULL;
+	CreateInterfaceFn fn = (CreateInterfaceFn)dlsym(h, CREATEINTERFACE_PROCNAME);
+	dlclose(h);	// RTLD_NOLOAD took a reference of its own; the module stays loaded by the engine's
+	return fn;
+}
+
+class CGhMemoryJournalSystem : public CAutoGameSystemPerFrame
+{
+public:
+	CGhMemoryJournalSystem() : CAutoGameSystemPerFrame("GhMemoryJournal") {}
+	virtual bool Init()
+	{
+		s_flMemStart = Plat_FloatTime();
+		CreateInterfaceFn factory = GhCrash_PosixFactory("materialsystem.so");
+		if (factory)
+			s_pMemMaterials = (IMaterialSystem*)factory(MATERIAL_SYSTEM_INTERFACE_VERSION, NULL);
+		if (s_pMemMaterials)
+			s_pMemTextures = (IDebugTextureInfo*)s_pMemMaterials->QueryInterface(DEBUG_TEXTURE_INFO_VERSION);
+		if (!s_pMemTextures)
+		{
+			CreateInterfaceFn shaderApi = GhCrash_PosixFactory("shaderapidx9.so");
+			if (shaderApi)
+				s_pMemTextures = (IDebugTextureInfo*)shaderApi(DEBUG_TEXTURE_INFO_VERSION, NULL);
+		}
+		return true;
+	}
+	virtual void LevelInitPostEntity()
+	{
+		s_bMemArmed = gpGlobals && gpGlobals->eLoadType != MapLoad_Background;
+		s_cMemKind = !gpGlobals ? GH_MEM_NEW_MAP : gpGlobals->eLoadType == MapLoad_LoadGame ? GH_MEM_LOAD
+			: gpGlobals->eLoadType == MapLoad_Transition ? GH_MEM_TRANSITION : GH_MEM_NEW_MAP;
+		s_flMemInGameSince = 0.0;
+	}
+	virtual void FrameUpdatePostEntityThink()
+	{
+		if (!s_bMemArmed)
+			return;
+		if (!GhostEngine::IsClientInGame())
+		{
+			s_flMemInGameSince = 0.0;
+			return;
+		}
+		const double now = Plat_FloatTime();
+		if (s_flMemInGameSince == 0.0)
+		{
+			s_flMemInGameSince = now;
+			return;
+		}
+		if (now - s_flMemInGameSince < 1.0)
+			return;
+		s_bMemArmed = false;
+		GhMem_AddAndWarn(s_cMemKind);
+	}
+};
+static CGhMemoryJournalSystem s_GhMemoryJournalSystem;
+
+CON_COMMAND(gh_memory, "Shows the game's memory now and after each level of this session (the journal the crash log prints).")
+{
+	GhMemSample now;
+	GhMem_Take(now, 'C');
+	char line[320];
+	now.seq = s_MemJournal.total + 1;
+	GhMem_SampleLine(now, line, sizeof(line));
+	Msg("Memory now: %s\n", line);
+	const int count = s_MemJournal.Count();
+	if (s_MemJournal.total > (unsigned)count)
+	{
+		GhMem_SampleLine(s_MemJournal.first, line, sizeof(line));
+		Msg("  first: %s\n", line);
+	}
+	for (int i = 0; i < count; i++)
+	{
+		GhMem_SampleLine(s_MemJournal.At(i), line, sizeof(line));
+		Msg("  %s\n", line);
+	}
+	if (s_MemJournal.total)
+	{
+		GhMem_GrowthLine(s_MemJournal.first, now, line, sizeof(line));
+		Msg("Growth %s\n", line);
+		GhMem_CauseLine(s_MemJournal.first, now, line, sizeof(line));
+		Msg("Memory: %s.\n", line);
+	}
+	Msg("Warning below %d MB free (gh_memory_warn_mb). Counters: data cache %s, textures %s, materials %s; this sample took %.3f ms.\n",
+		gh_memory_warn_mb.GetInt(), datacache ? "yes" : "no", s_pMemTextures ? (now.textureMB >= 0 ? "yes" : "reported 0") : "no",
+		s_pMemMaterials ? "yes" : "no", s_flMemLastTakeMs);
+	if (s_pMemTextures && now.textureMB < 0)
+		Msg("Textures: the shader API does not count loaded texture memory (the last frame drew %d MB of textures).\n",
+			s_pMemTextures->GetTextureMemoryUsed(IDebugTextureInfo::MEMORY_BOUND_LAST_FRAME) >> 20);
+}
+
+//---------------------------------------------------------------
+// The console ring (ruling R6), as on Windows: tier0's spew chain, a fixed ring, chat echoes marked by
+// thread; the crash path only tries the lock. The DLL cannot pin itself on Linux (dlopen of itself with
+// RTLD_NODELETE does it instead).
+//---------------------------------------------------------------
+static GhCrashRing s_ConsoleRing;
+static GhCrashRing s_ConsoleRingCopy;
+static volatile int s_lConsoleRingLock = 0;
+static SpewOutputFunc_t s_pfnPrevSpew = NULL;
+static volatile int s_lSpewHooked = 0;
+static volatile int s_lSpewPassThrough = 0;
+static volatile int s_lSpewInFlight = 0;
+static SpewOutputFunc_t s_pfnPinnedTop = NULL;
+static volatile int s_lChatEchoThread = 0;
+static volatile int s_lChatEchoShown = 0;
+
+void GhCrash_ChatEchoBegin()
+{
+	__sync_lock_test_and_set(&s_lChatEchoShown, 1);
+	__sync_lock_test_and_set(&s_lChatEchoThread, GhCrashPosix_Tid());
+}
+
+void GhCrash_ChatEchoEnd()
+{
+	__sync_lock_test_and_set(&s_lChatEchoThread, 0);
+}
 
 class CGhCrashChatMark : public IGhCrashChatMark
 {
@@ -2636,6 +2887,414 @@ public:
 };
 EXPOSE_SINGLE_INTERFACE(CGhCrashChatMark, IGhCrashChatMark, GH_CRASH_CHAT_MARK_INTERFACE);
 
+static SpewRetval_t GhCrashSpew(SpewType_t spewType, const tchar* pMsg)
+{
+	__sync_fetch_and_add(&s_lSpewInFlight, 1);
+	SpewOutputFunc_t pfnPrev = s_pfnPrevSpew;
+	const SpewRetval_t ret = pfnPrev ? pfnPrev(spewType, pMsg) : DefaultSpewFunc(spewType, pMsg);
+	if (!s_lSpewPassThrough && !s_lCrashHandlerBusy && pMsg)
+	{
+		const bool bChatEcho = s_lChatEchoThread != 0 && s_lChatEchoThread == GhCrashPosix_Tid();
+		for (int k = 0; !__sync_bool_compare_and_swap(&s_lConsoleRingLock, 0, 1); k++)
+		{
+			if ((k % 100) == 99)
+				usleep(1000);
+			else
+				sched_yield();
+		}
+		s_ConsoleRing.Append(pMsg, bChatEcho);
+		__sync_lock_release(&s_lConsoleRingLock);
+	}
+	__sync_fetch_and_sub(&s_lSpewInFlight, 1);
+	return ret;
+}
+
+// R6: nothing may ever call into an unloaded server.so.
+static void GhCrash_PinSelf()
+{
+	Dl_info info;
+	if (dladdr((const void*)&GhCrashSpew, &info) && info.dli_fname)
+		dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE);
+}
+
+static const void* GhCrash_SpewAddr(SpewOutputFunc_t pfn)
+{
+	return reinterpret_cast<const void*>(pfn);
+}
+
+static void GhCrash_InstallSpew()
+{
+	SpewOutputFunc_t pfnCurrent = GetSpewOutputFunc();
+	if (s_lSpewHooked)
+	{
+		if (GhCrash_SpewReinitAction(GhCrash_SpewAddr(pfnCurrent), GhCrash_SpewAddr(GhCrashSpew),
+				GhCrash_SpewAddr(s_pfnPinnedTop)) == GH_CRASH_SPEW_REENABLE)
+		{
+			__sync_lock_test_and_set(&s_lSpewPassThrough, 0);
+			return;
+		}
+		__sync_lock_test_and_set(&s_lSpewHooked, 0);
+	}
+	if (pfnCurrent == GhCrashSpew)
+		return;
+	s_pfnPrevSpew = pfnCurrent;
+	s_pfnPinnedTop = NULL;
+	__sync_lock_test_and_set(&s_lSpewPassThrough, 0);
+	SpewOutputFunc(GhCrashSpew);
+	__sync_lock_test_and_set(&s_lSpewHooked, 1);
+}
+
+static void GhCrash_UninstallSpew()
+{
+	if (!s_lSpewHooked)
+		return;
+	SpewOutputFunc_t pfnCurrent = GetSpewOutputFunc();
+	const int action = GhCrash_SpewShutdownAction(GhCrash_SpewAddr(pfnCurrent), GhCrash_SpewAddr(GhCrashSpew),
+		GhCrash_SpewAddr(s_pfnPrevSpew), GhCrash_SpewAddr(DefaultSpewFunc), s_lCrashHandlerBusy != 0);
+	if (action == GH_CRASH_SPEW_PIN)
+	{
+		s_pfnPinnedTop = pfnCurrent;
+		__sync_lock_test_and_set(&s_lSpewPassThrough, 1);
+		GhCrash_PinSelf();
+		return;
+	}
+	if (action == GH_CRASH_SPEW_RESTORE)
+		SpewOutputFunc(s_pfnPrevSpew);
+	__sync_lock_test_and_set(&s_lSpewHooked, 0);
+	const double start = Plat_FloatTime();
+	while (s_lSpewInFlight > 0 && Plat_FloatTime() - start < 0.1)
+		usleep(1000);
+	if (s_lSpewInFlight > 0)
+		GhCrash_PinSelf();
+}
+
+// The pure-call handler (ruling R5): server.so's own. Hidden, so the static linker binds server.so's
+// vtables to it and not to libstdc++'s (which would only abort, with no report).
+extern "C" __attribute__((visibility("hidden"))) void __cxa_pure_virtual()
+{
+	GhCrashPosix_PureCall();
+}
+
+//---------------------------------------------------------------
+// The game's parts of the report (gh_crash_posix_handler.h calls them)
+//---------------------------------------------------------------
+static const ConCommandBase* s_aGhVars[512];
+static char s_szMasked[4096];
+static char s_szVerdict[8192];
+static char s_aLogTail[GhCrashRing::kLines * 120];
+
+static void GhCrashGame_Summary()
+{
+	GhCrashPosix_Line("map: %s", (gpGlobals && STRING(gpGlobals->mapname)[0]) ? STRING(gpGlobals->mapname) : "none");
+	GhCrashPosix_Line("client in game: %s", GhostEngine::IsClientInGame() ? "yes" : "no (loading, changing level or in the menu)");
+	GhCrashPosix_Line("load phase: not tracked by the mod");
+	unsigned privateMB = 0, freeMB = 0, totalMB = 0;
+	char memLine[256];
+	if (GhMem_ProcessCounters(privateMB, freeMB, totalMB))
+	{
+		GhMem_CrashSummaryLine(freeMB, totalMB, privateMB, GhMem_FailedAllocation(), memLine, sizeof(memLine));
+		GhCrashPosix_Line("%s", memLine);
+	}
+	else
+	{
+		GhCrashPosix_Line("memory: not known");
+	}
+}
+
+static bool GhCrash_HiddenCvar(const ConCommandBase* pVar)
+{
+	if (pVar->IsFlagSet(FCVAR_PROTECTED))
+		return true;
+	static const char* const s_aHidden[] = { "gh_online_ip", "gh_chat_channel", "gh_name", "gh_run_name" };
+	for (int k = 0; k < (int)ARRAYSIZE(s_aHidden); k++)
+		if (!V_stricmp(pVar->GetName(), s_aHidden[k]))
+			return true;
+	return false;
+}
+
+static void GhCrash_CvarLine(const ConVar* pVar)
+{
+	const char* pszName = pVar->GetName();
+	if (GhCrash_HiddenCvar(pVar))
+	{
+		GhCrashPosix_Line("%s = (hidden)", pszName);
+		return;
+	}
+	const char* pszValue = pVar->GetString();
+	const char* pszDefault = pVar->GetDefault();
+	if (!pszValue)
+		pszValue = "";
+	if (pszDefault && V_strcmp(pszValue, pszDefault) != 0)
+		GhCrashPosix_Line("%s = %s (default %s)", pszName, pszValue[0] ? pszValue : "(empty)", pszDefault[0] ? pszDefault : "(empty)");
+	else
+		GhCrashPosix_Line("%s = %s", pszName, pszValue[0] ? pszValue : "(empty)");
+}
+
+static void GhCrash_GameCvars()
+{
+	if (!g_pCVar)
+	{
+		GhCrashPosix_Line("gh cvars: not available (no cvar interface yet)");
+		return;
+	}
+	int n = 0, seen = 0;
+	bool bMore = false;
+	for (const ConCommandBase* p = g_pCVar->GetCommands(); p && seen < 50000; p = p->GetNext(), ++seen)
+	{
+		const char* pszName = p->GetName();
+		if (!pszName || (V_strnicmp(pszName, "gh_", 3) != 0 && V_strnicmp(pszName, "_gh_", 4) != 0) || p->IsCommand())
+			continue;
+		if (n >= (int)ARRAYSIZE(s_aGhVars))
+		{
+			bMore = true;
+			continue;
+		}
+		int k = n++;
+		while (k > 0 && V_stricmp(s_aGhVars[k - 1]->GetName(), pszName) > 0)
+		{
+			s_aGhVars[k] = s_aGhVars[k - 1];
+			--k;
+		}
+		s_aGhVars[k] = p;
+	}
+	GhCrashPosix_Line("gh cvars (gh_* and _gh_*): %d%s", n, bMore ? " (more not shown)" : "");
+	for (int k = 0; k < n; k++)
+		GhCrash_CvarLine(static_cast<const ConVar*>(s_aGhVars[k]));
+}
+
+static void GhCrashGame_Game()
+{
+	char dir[1024];
+	dir[0] = 0;
+	if (engine)
+		engine->GetGameDir(dir, sizeof(dir));
+	GhCrashPosix_Line("game dir: %s", dir[0] ? dir : "not known");
+	if (gpGlobals)
+	{
+		GhCrashPosix_Line("map: %s", STRING(gpGlobals->mapname)[0] ? STRING(gpGlobals->mapname) : "none");
+		GhCrashPosix_Line("game time: %.3f", gpGlobals->curtime);
+		GhCrashPosix_Line("maxclients: %d", gpGlobals->maxClients);
+	}
+	else
+	{
+		GhCrashPosix_Line("map: not known (no globals yet)");
+	}
+	GhCrashPosix_Line("run recording: %s", GhostRecord::shouldRecord ? "yes" : "no");
+	GhCrashPosix_Line("demo recording: %s", GhostRecord::demoRecording ? "yes" : "no");
+	const char* pszCmd = CommandLine() ? CommandLine()->GetCmdLine() : "";
+	const int nCmd = GhCrash_MaskPrivate(pszCmd ? pszCmd : "", GH_CRASH_MASK_COMMAND_LINE, s_szMasked, sizeof(s_szMasked));
+	GhCrashPosix_Line("command line: %.1900s%s", s_szMasked, nCmd > 1900 ? " (cut)" : "");
+
+	if (!GhCrashPosix_Guard([] { GhCrash_GameCvars(); }))
+		GhCrashPosix_Line("gh cvars failed: signal %d", s_nCrashGuardSig);
+
+	static const char* const s_aEngineVars[] = {
+		"sv_cheats", "host_timescale", "fps_max", "mat_queue_mode", "mat_hdr_level", "mat_dxlevel", "r_radiosity",
+	};
+	for (int k = 0; k < (int)ARRAYSIZE(s_aEngineVars); k++)
+	{
+		const ConVar* pVar = g_pCVar ? g_pCVar->FindVar(s_aEngineVars[k]) : NULL;
+		if (pVar)
+			GhCrash_CvarLine(pVar);
+		else
+			GhCrashPosix_Line("%s = (not registered)", s_aEngineVars[k]);
+	}
+
+	if (!GhCrashPosix_Guard([] {
+			s_szVerdict[0] = 0;
+			GhVerify()->CrashLogText(s_szVerdict, sizeof(s_szVerdict));
+			if (s_szVerdict[0])
+				GhCrashPosix_Line("%s", s_szVerdict);
+		}))
+		GhCrashPosix_Line("verify module text failed: signal %d", s_nCrashGuardSig);
+}
+
+static bool GhCrash_ReadConsoleLogTail()
+{
+	if (!s_szCrashModDir[0])
+		return false;
+	char path[1200];
+	Q_snprintf(path, sizeof(path), "%s/console.log", s_szCrashModDir);
+	const int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	const off_t size = lseek(fd, 0, SEEK_END);
+	const off_t tail = (off_t)(sizeof(s_aLogTail) - 1);
+	const off_t from = size > tail ? size - tail : 0;
+	int got = 0;
+	if (size >= 0 && lseek(fd, from, SEEK_SET) == from)
+	{
+		for (;;)
+		{
+			const ssize_t r = read(fd, s_aLogTail + got, (size_t)(tail - got));
+			if (r < 0 && errno == EINTR)
+				continue;
+			if (r <= 0)
+				break;
+			got += (int)r;
+		}
+	}
+	close(fd);
+	if (size < 0)
+		return false;
+	s_aLogTail[got] = 0;
+	const char* pszStart = s_aLogTail;
+	if (from > 0)
+	{
+		const char* pszNewline = strchr(s_aLogTail, '\n');
+		pszStart = pszNewline ? pszNewline + 1 : s_aLogTail + got;
+	}
+	s_ConsoleRingCopy.Clear();
+	s_ConsoleRingCopy.Append(pszStart);
+	return true;
+}
+
+static void GhCrashGame_Console()
+{
+	const bool bCondebug = CommandLine() && CommandLine()->FindParm("-condebug") != 0;
+	bool bLocked = false;
+	int lines = 0;
+	if (s_lSpewHooked && !s_lSpewPassThrough)
+	{
+		for (int k = 0; k < 1000; k++)
+		{
+			if (__sync_bool_compare_and_swap(&s_lConsoleRingLock, 0, 1))
+			{
+				bLocked = true;
+				break;
+			}
+			if ((k % 100) == 99)
+				usleep(1000);
+			else
+				sched_yield();
+		}
+		s_ConsoleRingCopy = s_ConsoleRing;
+		if (bLocked)
+			__sync_lock_release(&s_lConsoleRingLock);
+		lines = s_ConsoleRingCopy.Count();
+	}
+
+	const int nSource = GhCrash_ConsoleSource(lines > 0, bCondebug, s_lChatEchoShown != 0);
+	if (nSource == GH_CRASH_CONSOLE_RING)
+	{
+		GhCrashPosix_Line("source: spew ring%s", bLocked ? "" : " (read without lock)");
+	}
+	else if (nSource == GH_CRASH_CONSOLE_LOG_TAIL && GhCrash_ReadConsoleLogTail())
+	{
+		GhCrashPosix_Line("source: console.log tail (%s)", s_lSpewHooked ? "the ring is empty" : "the console hook was not installed");
+	}
+	else if (nSource == GH_CRASH_CONSOLE_NONE_CHAT)
+	{
+		GhCrashPosix_Line("source: none (console.log carries chat lines without marks)");
+		return;
+	}
+	else
+	{
+		GhCrashPosix_Line("source: none (%s, %s)", !s_lSpewHooked ? "the console hook was not installed" : "the ring is empty",
+			bCondebug ? "console.log could not be read" : "-condebug is off");
+		return;
+	}
+	lines = s_ConsoleRingCopy.Count();
+	GhCrashPosix_Line("lines: %d (oldest first, each indented by two spaces)", lines);
+	for (int k = 0; k < lines; k++)
+	{
+		GhCrash_RingLineOut(s_ConsoleRingCopy, k, s_szMasked, sizeof(s_szMasked));
+		Q_snprintf(s_CrashTxt.raw, sizeof(s_CrashTxt.raw), "  %s", s_szMasked);
+		GhCrashPosix_Text(s_CrashTxt.raw);
+	}
+}
+
+static void GhCrashGame_MemoryHistory()
+{
+	const GhMemJournal& j = s_MemJournal;
+	char line[320];
+	GhCrashPosix_Line("samples: %u this session (one about 1 s after each level is in game, one at each run end)", j.total);
+	const GhMemSample* pLast = j.Last();
+	if (!pLast)
+	{
+		GhCrashPosix_Line("none: the crash came before a level of this session was in game");
+	}
+	else
+	{
+		GhMem_SampleLine(j.first, line, sizeof(line));
+		GhCrashPosix_Line("first: %s", line);
+		const int count = j.Count();
+		GhCrashPosix_Line("latest %d:", count);
+		for (int i = 0; i < count; i++)
+		{
+			GhMem_SampleLine(j.At(i), line, sizeof(line));
+			GhCrashPosix_Line("  %s", line);
+		}
+		GhMem_GrowthLine(j.first, *pLast, line, sizeof(line));
+		GhCrashPosix_Line("growth %s", line);
+		GhMem_CauseLine(j.first, *pLast, line, sizeof(line));
+		GhCrashPosix_Line("cause: %s", line);
+	}
+	unsigned privateMB = 0, freeMB = 0, totalMB = 0;
+	if (GhMem_ProcessCounters(privateMB, freeMB, totalMB))
+	{
+		GhMem_AtCrashLine(pLast, privateMB, freeMB, totalMB, line, sizeof(line));
+		GhCrashPosix_Line("%s", line);
+	}
+	const unsigned failed = GhMem_FailedAllocation();
+	if (failed)
+		GhCrashPosix_Line("failed allocation: %u bytes (tier0's last)", failed);
+	GhCrashPosix_Line("console warning below: %d MB free (gh_memory_warn_mb)", gh_memory_warn_mb.GetInt());
+}
+
+static void GhCrashGame_Build()
+{
+#ifdef _DEBUG
+	GhCrashPosix_Line("configuration: Debug");
+#else
+	GhCrashPosix_Line("configuration: Release");
+#endif
+#ifdef HL2_EPISODIC
+	GhCrashPosix_Line("server.so variant: episodic");
+#else
+	GhCrashPosix_Line("server.so variant: hl2");
+#endif
+}
+
+// The mod folder: the engine's game dir (com_gamedir, the folder with gameinfo.txt), else - before the
+// engine is there - the folder above server.so's own bin/.
+static void GhCrash_PosixModDir(char* pszOut, int nOutSize)
+{
+	pszOut[0] = 0;
+	if (engine)
+	{
+		engine->GetGameDir(pszOut, nOutSize);
+		Q_StripTrailingSlash(pszOut);
+		if (pszOut[0])
+			return;
+	}
+	Dl_info info;
+	if (dladdr((const void*)&GhCrash_PosixModDir, &info) && info.dli_fname)
+		GhCrash_ModDirFromModulePath(info.dli_fname, pszOut, nOutSize);
+}
+
+// The handlers go in at DLLInit and out at DLLShutdown (both on the main thread), as on Windows.
+class CCrashReporterSystem : public CAutoGameSystem
+{
+public:
+	CCrashReporterSystem() : CAutoGameSystem("CrashReporterSystem") {}
+	virtual bool Init()
+	{
+		char dir[1024];
+		GhCrash_PosixModDir(dir, sizeof(dir));
+		GhCrashPosix_Install(dir);
+		GhCrash_InstallSpew();
+		return true;
+	}
+	virtual void Shutdown()
+	{
+		GhCrash_UninstallSpew();
+		GhCrashPosix_Uninstall();
+	}
+};
+static CCrashReporterSystem s_CrashReporterSystem;
+
+// CrashHandler.h names the Windows class; Linux has its handler in gh_crash_posix_handler.h.
 class CWindowsCrashHandler
 {
 public:
@@ -2643,70 +3302,70 @@ public:
 };
 CWindowsCrashHandler s_CrashHandler;
 
-namespace {
-struct sigaction s_prevSegv, s_prevAbrt, s_prevFpe, s_prevIll, s_prevBus;
-bool s_posixCrashInstalled = false;
-char s_crashDir[512] = "";
-
-void PosixSignalHandler(int sig)
+#if defined(GH_DEVELOPER_CRASH_TEST)
+//-------------------------------------------------------------------
+// gh_crash_test <kind>: crashes on purpose, to test the crash log and window (as on Windows).
+//-------------------------------------------------------------------
+static volatile size_t s_GhCrashTestAddress = 0;
+static volatile int s_GhCrashTestZero = 0;
+__attribute__((noinline, optimize("O0"))) static void GhCrashTest_AvRead() { volatile int v = *(volatile int*)s_GhCrashTestAddress; (void)v; }
+__attribute__((noinline, optimize("O0"))) static void GhCrashTest_AvWrite() { *(volatile int*)s_GhCrashTestAddress = 1; }
+__attribute__((noinline, optimize("O0"))) static void GhCrashTest_Div0() { volatile int v = 1 / s_GhCrashTestZero; (void)v; }
+__attribute__((noinline, optimize("O0"))) static int GhCrashTest_Recurse(int depth)
 {
-	char path[640];
-	if (s_crashDir[0]) {
-		struct timespec ts;
-		clock_gettime(CLOCK_REALTIME, &ts);
-		snprintf(path, sizeof(path), "%s/crash_linux_%ld.txt", s_crashDir, (long)ts.tv_sec);
-		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-		if (fd >= 0) {
-			char hdr[128];
-			int n = snprintf(hdr, sizeof(hdr),
-				"Ghosting Mod: Renewed (Linux) fatal signal %d\nBacktrace:\n", sig);
-			if (n > 0) { ssize_t ig = write(fd, hdr, (size_t)n); (void)ig; }
-			void* frames[64];
-			int count = backtrace(frames, 64);
-			backtrace_symbols_fd(frames, count, fd);
-			close(fd);
+	volatile char pad[4096];
+	pad[0] = (char)depth;
+	return GhCrashTest_Recurse(depth + 1) + pad[0];
+}
+struct CGhCrashTestPure;
+static void GhCrashTest_CallPure(CGhCrashTestPure* p);
+struct CGhCrashTestPure
+{
+	CGhCrashTestPure() { GhCrashTest_CallPure(this); }
+	virtual ~CGhCrashTestPure() {}
+	virtual void Pure() = 0;
+};
+__attribute__((noinline)) static void GhCrashTest_CallPure(CGhCrashTestPure* p) { p->Pure(); }
+struct CGhCrashTestPureDerived : CGhCrashTestPure { virtual void Pure() {} };
+__attribute__((noinline)) static void GhCrashTest_PureCall() { CGhCrashTestPureDerived d; }
+static void GhCrashTest_OutOfMemory()
+{
+	static const size_t sizes[] = { (size_t)64 << 20, (size_t)4 << 20, (size_t)256 << 10 };
+	int n = 0;
+	for (int k = 0; k < 3; k++)
+		while (void* p = malloc(sizes[k]))
+		{
+			memset(p, 1, 4096);
+			n++;
 		}
-	}
-	signal(sig, SIG_DFL);
-	raise(sig);
+	Msg("gh_crash_test: %d blocks taken\n", n);
+	*(volatile int*)s_GhCrashTestAddress = n;
 }
 
-class CPosixCrashSystem : public CAutoGameSystem
+CON_COMMAND_F(gh_crash_test, "Crashes the game on purpose to test the crash log and window. Needs sv_cheats 1. Kinds: av_read, av_write, div0, stack_overflow, pure_call, out_of_memory.", FCVAR_CHEAT)
 {
-public:
-	CPosixCrashSystem() : CAutoGameSystem("CPosixCrashSystem") {}
-	virtual bool Init()
+	const ConVar* pCheats = g_pCVar ? g_pCVar->FindVar("sv_cheats") : NULL;
+	if (!pCheats || !pCheats->GetBool())
 	{
-		if (s_posixCrashInstalled) return true;
-		Dl_info di;
-		if (dladdr((const void*)&PosixSignalHandler, &di) && di.dli_fname) {
-			Q_strncpy(s_crashDir, di.dli_fname, sizeof(s_crashDir));
-			char* s1 = strrchr(s_crashDir, '/'); // .../bin/server.so
-			if (s1) { *s1 = 0; char* s2 = strrchr(s_crashDir, '/'); if (s2) *s2 = 0; }
-		}
-		struct sigaction sa;
-		memset(&sa, 0, sizeof(sa));
-		sa.sa_handler = PosixSignalHandler;
-		sa.sa_flags = SA_RESETHAND;
-		sigaction(SIGSEGV, &sa, &s_prevSegv);
-		sigaction(SIGABRT, &sa, &s_prevAbrt);
-		sigaction(SIGFPE,  &sa, &s_prevFpe);
-		sigaction(SIGILL,  &sa, &s_prevIll);
-		sigaction(SIGBUS,  &sa, &s_prevBus);
-		s_posixCrashInstalled = true;
-		return true;
+		Msg("gh_crash_test: needs sv_cheats 1 (this command crashes the game on purpose)\n");
+		return;
 	}
-	virtual void Shutdown()
-	{
-		if (!s_posixCrashInstalled) return;
-		sigaction(SIGSEGV, &s_prevSegv, NULL);
-		sigaction(SIGABRT, &s_prevAbrt, NULL);
-		sigaction(SIGFPE,  &s_prevFpe,  NULL);
-		sigaction(SIGILL,  &s_prevIll,  NULL);
-		sigaction(SIGBUS,  &s_prevBus,  NULL);
-		s_posixCrashInstalled = false;
-	}
-};
-static CPosixCrashSystem s_PosixCrashSystem;
-} // namespace
+	const char* pszKind = args.ArgC() > 1 ? args.Arg(1) : "";
+	Msg("gh_crash_test: crashing the game on purpose (%s)\n", pszKind);
+	if (!V_stricmp(pszKind, "av_read"))
+		GhCrashTest_AvRead();
+	else if (!V_stricmp(pszKind, "av_write"))
+		GhCrashTest_AvWrite();
+	else if (!V_stricmp(pszKind, "div0"))
+		GhCrashTest_Div0();
+	else if (!V_stricmp(pszKind, "stack_overflow"))
+		GhCrashTest_Recurse(0);
+	else if (!V_stricmp(pszKind, "pure_call"))
+		GhCrashTest_PureCall();
+	else if (!V_stricmp(pszKind, "out_of_memory"))
+		GhCrashTest_OutOfMemory();
+	else
+		Msg("gh_crash_test: unknown kind \"%s\". Kinds: av_read, av_write, div0, stack_overflow, pure_call, out_of_memory.\n", pszKind);
+}
+#endif // GH_DEVELOPER_CRASH_TEST
 #endif // WIN32

@@ -125,6 +125,10 @@ linux/tests/run_tests.sh                              # тесты платфо�
 через экспортируемый блок `GhostingLiveSplitAttach` (`sp/src/game/shared/gh_livesplit_attach.h`). LiveSplit сам
 открывает канал `CoreFxPipe_LiveSplit`, через который игровой таймер берёт время LiveSplit (`gh_timer_mirror`).
 
+После краша игра на Linux, как и на Windows, пишет `ghosting_crash-<время>-<pid>.txt` и `.zip` в папку мода и
+показывает окно с файлом и кнопкой «Open folder» (zenity, kdialog или xmessage). Вместо минидампа остаётся core dump
+системы (`coredumpctl`); краш-обработчик Steam (breakpad) срабатывает после отчёта мода, как на Windows.
+
 ## Авторы
 
 - **Gocnak** и HL2 Ghosting Team (YaLTeR, Margen67, natehak, Trek32): оригинальный
