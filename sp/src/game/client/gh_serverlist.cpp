@@ -794,6 +794,8 @@ void CGhServerBrowser::LoadTab( int tab )
 				list.AddToTail( e );
 			}
 		}
+		else if ( tab == GHSL_PAGE_FAV )
+			m_nDefaultsSeen = GHSL_DEFAULTS_VERSION;	// unreadable: never overwrite the player's file with a seed
 		kv->deleteThis();
 		return;
 	}
