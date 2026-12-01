@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Linux unit tests of the game's platform code (LiveSplit detector, attach handshake, pipe transport, crash handler).
+# Linux unit tests of the game's platform code (LiveSplit detector, attach handshake, pipe transport, crash handler,
+# the LiveSplit overlay of libtogl.so).
 # Built 32-bit like server.so (-m32) when multilib is present, else native; both must pass.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,4 +43,16 @@ for arch in 32 64; do
     echo "== crash_posix_tests (-m$arch)"
     "$exe" || status=1
 done
+# The LiveSplit overlay of libtogl.so: its worker stops before the process exits (32-bit, as the game).
+TOGL="$HERE/../togl_dxvk"
+exe="$OUT/livesplit_overlay_tests.32"
+if g++ -m32 -std=c++17 -O2 -g -DLIVESPLIT_OVERLAY_TESTS -I"$TOGL" -I"$TOGL/dxvk_include" -pthread \
+        "$HERE/livesplit_overlay_tests.cpp" "$TOGL/livesplit_overlay.cpp" -o "$exe" 2>"$OUT/build.overlay.log"; then
+    echo "== livesplit_overlay_tests (-m32)"
+    "$exe" || status=1
+elif grep -q -E "cannot find|skipping incompatible|bits/" "$OUT/build.overlay.log"; then
+    echo "[skip] overlay: no multilib"
+else
+    cat "$OUT/build.overlay.log"; exit 1
+fi
 exit $status

@@ -370,6 +370,15 @@ struct Resampler {
 
 struct SharedState {
     std::atomic<int> ready{0}; // 0=new, 1=starting, 2=running, 3=off
+
+    // The worker: stopped and joined at exit (stop_worker, registered with atexit when it starts).
+    // Detached, it outlived this object: its destructor freed `frame`, the worker swapped the freed
+    // buffer in and wrote the next frame into it (SIGSEGV after "Quit", the launcher saw a crash).
+    pthread_t worker{};
+    bool workerRunning = false;
+    bool stopping = false;
+    pthread_mutex_t stopLock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t stopCond = PTHREAD_COND_INITIALIZER;
     char overlayDir[1024]{};
     char framePath[1024]{};
     FILE* logFile = nullptr;
@@ -532,6 +541,25 @@ static void reload_config(struct timespec& lastMtime) {
              cfg.enabled ? "enabled" : "disabled", (int)cfg.height, (int)cfg.x, (int)cfg.y, cfg.key);
 }
 
+// Sleeps up to `ms`; false once the worker must stop.
+static bool worker_wait(int ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += ms / 1000;
+    until.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&g_s.stopLock);
+    while (!g_s.stopping) {
+        if (pthread_cond_timedwait(&g_s.stopCond, &g_s.stopLock, &until) != 0) break;
+    }
+    bool go = !g_s.stopping;
+    pthread_mutex_unlock(&g_s.stopLock);
+    return go;
+}
+
 static void* worker_main(void*) {
     ShmView shm;
     std::vector<uint32_t> raw;
@@ -545,6 +573,10 @@ static void* worker_main(void*) {
     bool hadFrames = false;
 
     for (;;) {
+        pthread_mutex_lock(&g_s.stopLock);
+        bool stop = g_s.stopping;
+        pthread_mutex_unlock(&g_s.stopLock);
+        if (stop) break;
         uint64_t now = now_mono_ms();
         if (!lastConfig || now - lastConfig >= 500) {
             lastConfig = now;
@@ -557,7 +589,7 @@ static void* worker_main(void*) {
             cfg = g_s.config;
         }
         if (!cfg.enabled) {
-            usleep(250 * 1000);
+            if (!worker_wait(250)) break;
             continue;
         }
 
@@ -602,9 +634,24 @@ static void* worker_main(void*) {
                 g_s.frameTickMs = now_mono_ms();
             }
         }
-        usleep(33 * 1000);
+        if (!worker_wait(33)) break;
     }
+    shm.close_view();
     return nullptr;
+}
+
+// atexit: runs before the static destructors of this library (registered after g_s was built) and
+// before the libraries' own teardown (_dl_fini), so the worker never sees them.
+static void stop_worker() {
+    pthread_mutex_lock(&g_s.stopLock);
+    g_s.stopping = true;
+    pthread_cond_broadcast(&g_s.stopCond);
+    pthread_mutex_unlock(&g_s.stopLock);
+    if (g_s.workerRunning) {
+        pthread_join(g_s.worker, nullptr);
+        g_s.workerRunning = false;
+    }
+    g_s.ready.store(3, std::memory_order_release);
 }
 
 static void ensure_started() {
@@ -633,11 +680,14 @@ static void ensure_started() {
     g_s.logFile = fopen(logPath, "w");
     log_line("togl_dxvk native livesplit overlay started (pid %u, frame %s)", (unsigned)getpid(), g_s.framePath);
 
-    g_s.ready.store(2, std::memory_order_release);
-    pthread_t th;
-    if (pthread_create(&th, nullptr, worker_main, nullptr) == 0) {
-        pthread_detach(th);
+    if (pthread_create(&g_s.worker, nullptr, worker_main, nullptr) != 0) {
+        log_line("worker thread not started");
+        g_s.ready.store(3, std::memory_order_release);
+        return;
     }
+    g_s.workerRunning = true;
+    atexit(stop_worker);
+    g_s.ready.store(2, std::memory_order_release);
 }
 
 static void d3d_release() {
@@ -714,6 +764,14 @@ static bool d3d_upload(IDirect3DDevice9* dev, int width, int height, int32_t seq
 }
 
 } // namespace
+
+#ifdef LIVESPLIT_OVERLAY_TESTS
+// Tests: the worker without a device (OnPresent starts it on the first frame).
+bool StartForTests() {
+    ensure_started();
+    return g_s.ready.load(std::memory_order_acquire) == 2;
+}
+#endif
 
 void OnBeforeReset(IDirect3DDevice9* device) {
     if (device && device == g_s.d3dDevice) {
