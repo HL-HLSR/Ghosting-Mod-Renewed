@@ -67,6 +67,12 @@ using namespace vgui;
 
 static const int GHSL_MAX_SERVERS = 64;
 static const int GHSL_DEFAULT_PORT = 22228;		// gh_online_port's default, ghserver's PORT
+// Built-in Favorites (owner 2026-12-02): put in once per player, the file's "defaults" key remembers that, so a
+// server the player removed stays removed. Raise GHSL_DEFAULTS_VERSION when an entry is added here.
+static const struct { const char *pszAddress; const char *pszName; } s_DefaultFavorites[] = {
+	{ "104.252.89.164:22228", "HLSR France" },
+};
+static const int GHSL_DEFAULTS_VERSION = 1;
 static const double GHSL_RETRY_SECONDS = 1.0;	// per try, three tries per step
 static const int GHSL_TRIES = 3;
 static const double GHSL_CONNECT_GUARD = 5.0;	// server.dll's own gh_online_connect cooldown
@@ -599,6 +605,8 @@ private:
 	CUtlVector<GhSlEntry> m_Entries[GHSL_PAGE_COUNT];
 	bool m_bAsked[GHSL_PAGE_COUNT];
 	bool m_bDirty[GHSL_PAGE_COUNT];	// a name learned since the file was written
+	int m_nDefaultsSeen;		// GHSL_DEFAULTS_VERSION already put into Favorites (the file's "defaults")
+	void AddDefaultFavorites();
 	int m_nRefreshTab;			// the tab a whole refresh runs for (-1: single servers only)
 	bool m_bRefreshing;
 	double m_flLastConnect;
@@ -689,10 +697,33 @@ CGhServerBrowser::CGhServerBrowser( VPANEL parent )
 
 	ivgui()->AddTickSignal( GetVPanel(), 50 );
 
+	m_nDefaultsSeen = 0;
 	LoadTab( GHSL_PAGE_FAV );
+	AddDefaultFavorites();
 	LoadTab( GHSL_PAGE_HISTORY );
 	for ( int t = 0; t < GHSL_PAGE_COUNT; ++t )
 		RebuildRows( t );
+}
+
+void CGhServerBrowser::AddDefaultFavorites()
+{
+	if ( m_nDefaultsSeen >= GHSL_DEFAULTS_VERSION )
+		return;
+	CUtlVector<GhSlEntry> &fav = m_Entries[GHSL_PAGE_FAV];
+	for ( int i = ARRAYSIZE( s_DefaultFavorites ) - 1; i >= 0; --i )
+	{
+		GhSlEntry e;
+		memset( &e, 0, sizeof( e ) );
+		if ( !GhServerList_ParseAddress( s_DefaultFavorites[i].pszAddress, e.ip, e.port, GHSL_DEFAULT_PORT )
+			|| Find( GHSL_PAGE_FAV, e.ip, e.port ) >= 0 || fav.Count() >= GHSL_MAX_SERVERS )
+			continue;
+		GhServerList_FormatAddress( e.ip, e.port, e.szAddress, sizeof( e.szAddress ) );
+		GhSl_CleanName( s_DefaultFavorites[i].pszName, e.szSavedName, sizeof( e.szSavedName ) );
+		e.state = GHSL_S_IDLE;
+		fav.InsertBefore( 0, e );
+	}
+	m_nDefaultsSeen = GHSL_DEFAULTS_VERSION;
+	SaveTab( GHSL_PAGE_FAV );
 }
 
 // The socket is the module's, closed by the game system's Shutdown: a dialog made again (the lab's
@@ -747,6 +778,8 @@ void CGhServerBrowser::LoadTab( int tab )
 		KeyValues *kv = new KeyValues( "GhServerList" );
 		if ( kv->LoadFromFile( g_pFullFileSystem, pszFile, "MOD" ) )
 		{
+			if ( tab == GHSL_PAGE_FAV )
+				m_nDefaultsSeen = kv->GetInt( "defaults", 0 );
 			for ( KeyValues *s = kv->GetFirstTrueSubKey(); s && list.Count() < nMax; s = s->GetNextTrueSubKey() )
 			{
 				GhSlEntry e;
@@ -792,6 +825,8 @@ void CGhServerBrowser::SaveTab( int tab )
 	if ( !s_pszTabFile[tab] )
 		return;
 	KeyValues *kv = new KeyValues( "GhServerList" );
+	if ( tab == GHSL_PAGE_FAV )
+		kv->SetInt( "defaults", m_nDefaultsSeen );	// a build before this reads only the server subkeys
 	for ( int i = 0; i < m_Entries[tab].Count(); ++i )
 	{
 		KeyValues *s = new KeyValues( "server" );
