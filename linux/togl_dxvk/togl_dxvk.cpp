@@ -1742,6 +1742,9 @@ IDirect3DDevice9::IDirect3DDevice9() {
 
 IDirect3DDevice9::~IDirect3DDevice9() {
     if (g_activeDevice == this) g_activeDevice = nullptr;
+    if (m_dxvkDev) {
+        dxvk_bridge::Dev_BeforeDestroy(m_dxvkDev);
+    }
     ReleaseDefaultSurfaces();
     if (m_dxvkNullRT) {
         dxvk_bridge::ReleaseObj(m_dxvkNullRT);

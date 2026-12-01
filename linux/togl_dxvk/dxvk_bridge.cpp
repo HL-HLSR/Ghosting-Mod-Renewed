@@ -15,6 +15,18 @@ typedef IDirect3D9* (__stdcall *PFN_Direct3DCreate9)(UINT);
 
 static void* s_dxvkHandle = nullptr;
 static PFN_Direct3DCreate9 s_pfnDirect3DCreate9 = nullptr;
+static bool s_cleanExitRegistered = false;
+
+static void OnCleanProcessExit(int status, void*) {
+    // Runs only during normal exit() (never on fatal signals like SIGSEGV/SIGABRT),
+    // after LauncherMain() has flushed configs/demos/runs and unloaded all game DLLs,
+    // and after livesplit_overlay's atexit(stop_worker) (glibc LIFO order).
+    // Prevents 32-bit NVIDIA libGLX_nvidia.so.0::_fini from hitting heap corruption
+    // ("corrupted double-linked list" -> abort -> SIGSEGV) while DXVK/CEF/Miles worker
+    // threads are still alive during _dl_fini().
+    fflush(nullptr);
+    _exit(status);
+}
 
 static void FillCaps(const D3DCAPS9& src, CapsInfo* dst) {
     memset(dst, 0, sizeof(*dst));
@@ -125,6 +137,10 @@ bool InitLibrary() {
     }
     fprintf(stderr, "[togl_dxvk] Loaded DXVK-Native from %s (DXVK_WSI_DRIVER=%s)\n",
             libPath, getenv("DXVK_WSI_DRIVER") ? getenv("DXVK_WSI_DRIVER") : "(null)");
+    if (!s_cleanExitRegistered) {
+        s_cleanExitRegistered = true;
+        on_exit(OnCleanProcessExit, nullptr);
+    }
     return true;
 }
 
@@ -257,6 +273,11 @@ int32_t D3D9_CreateDevice(void* d3d9, uint32_t adapter, uint32_t devType, void* 
     }
     *outDev = dev;
     return (int32_t)hr;
+}
+
+void Dev_BeforeDestroy(void* dev) {
+    if (!dev) return;
+    dxvk_livesplit_overlay::OnBeforeReset(static_cast<IDirect3DDevice9*>(dev));
 }
 
 int32_t Dev_Reset(void* dev, PresentParams* pp) {

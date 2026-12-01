@@ -152,6 +152,7 @@ int32_t  D3D9_CheckDeviceMultiSampleType(void* d3d9, uint32_t adapter, uint32_t 
 int32_t  D3D9_CreateDevice(void* d3d9, uint32_t adapter, uint32_t devType, void* focusWnd, uint32_t behaviorFlags, PresentParams* pp, void** outDev);
 
 // IDirect3DDevice9
+void    Dev_BeforeDestroy(void* dev);
 int32_t Dev_Reset(void* dev, PresentParams* pp);
 int32_t Dev_TestCooperativeLevel(void* dev);
 int32_t Dev_EvictManagedResources(void* dev);
