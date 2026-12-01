@@ -305,9 +305,23 @@ static unsigned long long GhInterruptTime100ns() {
         if (high1 == p[2]) return ((unsigned long long)high1 << 32) | low;
     }
 #else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned long long)ts.tv_sec * 10000000ULL + (unsigned long long)(ts.tv_nsec / 100);
+    enum { kClockMonotonicRaw = 4 };
+#if defined(__i386__)
+    struct { long sec; long nsec; } ts = { 0, 0 };
+    long ret;
+    __asm__ volatile ("int $0x80" : "=a"(ret) : "0"(265L), "b"((long)kClockMonotonicRaw), "c"(&ts) : "memory");
+    if (ret == 0)
+        return (unsigned long long)ts.sec * 10000000ULL + (unsigned long long)ts.nsec / 100ULL;
+#elif defined(__x86_64__)
+    struct { long long sec; long long nsec; } ts = { 0, 0 };
+    long ret;
+    __asm__ volatile ("syscall" : "=a"(ret) : "0"(228L), "D"((long)kClockMonotonicRaw), "S"(&ts) : "rcx", "r11", "memory");
+    if (ret == 0)
+        return (unsigned long long)ts.sec * 10000000ULL + (unsigned long long)ts.nsec / 100ULL;
+#endif
+    struct timespec fallback;
+    clock_gettime(CLOCK_MONOTONIC_RAW, &fallback);
+    return (unsigned long long)fallback.tv_sec * 10000000ULL + (unsigned long long)(fallback.tv_nsec / 100);
 #endif
 }
 

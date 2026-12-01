@@ -32,6 +32,7 @@
 struct GhLsdProbe {
 	bool sourceSplitDll;		// the SourceSplit file exists beside the attached (else any running) LiveSplit
 	unsigned attachedPid;		// the LiveSplit whose heartbeat counted, 0 = none
+	char attachedDir[GH_LSD_PATH];	// validated lsDir of the attached claim (avoids second read TOCTOU)
 	char ssPath[GH_LSD_PATH];	// that SourceSplit file, "" = none
 	char procRoot[64];			// "/proc"; the tests point it elsewhere ("" = "/proc")
 #if GH_LSD_SS_HASH_GATE
@@ -159,10 +160,50 @@ inline void GhLsdProbe_HashSourceSplit(GhLsdProbe& p) {
 }
 #endif
 
+// /proc/<pid>/exe target when readable; returns >0 length, 0 if unreadable/missing (e.g. cap_sys_ptrace or fake proc).
+inline int GhLsdProbe_Exe(const GhLsdProbe& p, unsigned pid, char* buf, int size) {
+	if (!buf || size <= 1)
+		return 0;
+	buf[0] = 0;
+	char path[128];
+	snprintf(path, sizeof(path), "%s/%u/exe", GhLsdProbe_ProcRoot(p), pid);
+	const ssize_t n = readlink(path, buf, (size_t)(size - 1));
+	if (n <= 0)
+		return 0;
+	buf[n] = 0;
+	return (int)n;
+}
+
+// Verify /proc/<pid>/exe (when readable) matches LiveSplit or dotnet and, for apphost LiveSplit, matches claimDir.
+inline bool GhLsdProbe_ExeMatchesClaim(const GhLsdProbe& p, unsigned pid, const char* claimDir) {
+	char exe[GH_LSD_PATH];
+	if (GhLsdProbe_Exe(p, pid, exe, sizeof(exe)) <= 0)
+		return true;	// unreadable (cap_sys_ptrace) or synthetic /proc test without exe symlink
+	const size_t elen = strlen(exe);
+	if (elen > 10 && !strcmp(exe + elen - 10, " (deleted)"))
+		return false;	// deleted binary: reject
+	const char* base = GhLsAttach_Base(exe);
+	if (!strcmp(base, "LiveSplit")) {
+		const char* slash = strrchr(exe, '/');
+		if (!slash)
+			return false;
+		char dir[GH_LSD_PATH];
+		int len = (int)(slash - exe);
+		if (len == 0) len = 1;
+		if (len >= (int)sizeof(dir))
+			return false;
+		memcpy(dir, exe, (size_t)len);
+		dir[len] = 0;
+		return !claimDir || !claimDir[0] || GhLsAttach_SameDir(dir, claimDir);
+	}
+	return !strcmp(base, "dotnet") || !strncmp(base, "dotnet-", 7);
+}
+
 // One look. block: this process's GhostingLiveSplitAttach; selfPid: this process's pid; nowMs: wall time.
 inline int GhLsdProbe_RunLinux(GhLsdProbe& p, const volatile GhLiveSplitAttach* block, unsigned selfPid, unsigned long long nowMs) {
 	p.sourceSplitDll = false;
 	p.attachedPid = 0;
+	p.attachedDir[0] = 0;
 	p.ssPath[0] = 0;
 
 	GhLiveSplitAttach claim;
@@ -173,11 +214,13 @@ inline int GhLsdProbe_RunLinux(GhLsdProbe& p, const volatile GhLiveSplitAttach* 
 		if (size == -1)
 			return GH_LSD_UNCHECKED;	// the writer lives, but /proc does not show who it is
 		char dir[GH_LSD_PATH];
-		// The claim counts from a running LiveSplit whose command line, where it names its folder, names the
-		// folder the claim gives (a stale heartbeat of a pid since reused by another program does not count).
+		// The claim counts from a running LiveSplit whose command line (and /proc/<pid>/exe when readable)
+		// matches LiveSplit and the folder the claim gives.
 		if (size > 0 && GhLsAttach_IsLiveSplitCmdline(cmd, size, dir, sizeof(dir))
-			&& (!dir[0] || GhLsAttach_SameDir(dir, claim.lsDir))) {
+			&& (!dir[0] || GhLsAttach_SameDir(dir, claim.lsDir))
+			&& GhLsdProbe_ExeMatchesClaim(p, claim.lsPid, claim.lsDir)) {
 			p.attachedPid = claim.lsPid;
+			snprintf(p.attachedDir, sizeof(p.attachedDir), "%s", claim.lsDir);
 			p.sourceSplitDll = GhLsdProbe_FindSourceSplit(claim.lsDir, p.ssPath);
 #if GH_LSD_SS_HASH_GATE
 			GhLsdProbe_HashSourceSplit(p);

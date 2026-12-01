@@ -336,7 +336,9 @@ void TryAutoload() {
         s_autoloadPathChecked=true;
         Dl_info info;
         if(dladdr((const void*)&TryAutoload,&info)&&info.dli_fname&&info.dli_fname[0]){
-            Q_strncpy(s_siblingPath,info.dli_fname,sizeof(s_siblingPath));
+            char resolved[PATH_MAX];
+            const char* selfPath = realpath(info.dli_fname, resolved) ? resolved : info.dli_fname;
+            Q_strncpy(s_siblingPath,selfPath,sizeof(s_siblingPath));
             char* last=strrchr(s_siblingPath,'/');
             static const char kSo[]="sourceoptimizetool.so";
             if(last&&size_t(last+1-s_siblingPath)+sizeof(kSo)<=sizeof(s_siblingPath)){

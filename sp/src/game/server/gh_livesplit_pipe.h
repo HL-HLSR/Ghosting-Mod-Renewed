@@ -194,8 +194,19 @@ inline int GhLsPipe_OpenUnix(const char* path, bool* denied) {
 	const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 	if (fd < 0)
 		return -1;
-	if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0)
+	if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
+#ifdef SO_PEERCRED
+		struct ucred cred;
+		socklen_t clen = sizeof(cred);
+		if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0 && cred.uid != geteuid()) {
+			if (denied)
+				*denied = true;
+			close(fd);
+			return -1;
+		}
+#endif
 		return fd;
+	}
 	if (denied && (errno == EACCES || errno == EPERM))
 		*denied = true;
 	close(fd);

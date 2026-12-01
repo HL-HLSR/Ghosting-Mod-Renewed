@@ -19,9 +19,10 @@ gcc -m32 -O2 -fPIC -c "$LINUX_DIR/math_finite_compat.c" -o "$OUT_DIR/math_finite
 echo "=== [2/5] Building Vulkan DXVK ToGL bridge (libtogl.so) & tcmalloc/locale shim ==="
 make -C "$LINUX_DIR/togl_dxvk" -j"$JOBS"
 cp -f "$LINUX_DIR/togl_dxvk/libtogl.so" "$OUT_DIR/bin/libtogl.so"
-gcc -m32 -O2 -fPIC -shared "$LINUX_DIR/togl_dxvk/tcmalloc_stub.c" -ldl -o "$OUT_DIR/bin/libtcmalloc_minimal.so.4"
+gcc -m32 -O2 -fPIC -shared -Wl,-z,relro,-z,now "$LINUX_DIR/togl_dxvk/tcmalloc_stub.c" -ldl -o "$OUT_DIR/bin/libtcmalloc_minimal.so.4"
 
 COMMON_EXTRA_CFLAGS="-D_GLIBCXX_USE_CXX11_ABI=0 -fno-lifetime-dse -fno-delete-null-pointer-checks -Wno-narrowing -Wno-format-security -Wno-register -Wno-class-memaccess -Wno-nonnull-compare -Wno-deprecated-declarations -Wno-address"
+COMMON_EXTRA_LDFLAGS="$OUT_DIR/math_finite_compat.o -Wl,-z,relro,-z,now"
 COMMON_CC="gcc -std=gnu99 -Wno-incompatible-pointer-types"
 
 echo "=== [3/5] Generating makefiles via vpc_linux & building vgui_controls.a ==="
@@ -38,14 +39,14 @@ rm -f "$OUT_DIR/bin/client.so" "$OUT_DIR/bin/client_srv.so"
 make -C "$SP_SRC/game/client" -j"$JOBS" -f client_linux32_hl2.mak \
     CC="$COMMON_CC" CXX=g++ \
     GCC_ExtraCompilerFlags="$COMMON_EXTRA_CFLAGS" \
-    GCC_ExtraLinkerFlags="$OUT_DIR/math_finite_compat.o"
+    GCC_ExtraLinkerFlags="$COMMON_EXTRA_LDFLAGS"
 
 echo "=== [5/5] Building server.so ==="
 rm -f "$OUT_DIR/bin/server.so" "$OUT_DIR/bin/server_srv.so"
 make -C "$SP_SRC/game/server" -j"$JOBS" -f server_linux32_hl2.mak \
     CC="$COMMON_CC" CXX=g++ \
     GCC_ExtraCompilerFlags="$COMMON_EXTRA_CFLAGS" \
-    GCC_ExtraLinkerFlags="$OUT_DIR/math_finite_compat.o"
+    GCC_ExtraLinkerFlags="$COMMON_EXTRA_LDFLAGS"
 
 if [ "${BUILD_EPISODIC:-0}" = "1" ]; then
     echo "=== [Extra] Building episodic client.so & server.so ==="
@@ -63,12 +64,12 @@ if [ "${BUILD_EPISODIC:-0}" = "1" ]; then
     make -C "$SP_SRC/game/client" -j"$JOBS" -f client_linux32_episodic.mak \
         CC="$COMMON_CC" CXX=g++ \
         GCC_ExtraCompilerFlags="$COMMON_EXTRA_CFLAGS" \
-        GCC_ExtraLinkerFlags="$OUT_DIR/math_finite_compat.o"
+        GCC_ExtraLinkerFlags="$COMMON_EXTRA_LDFLAGS"
     cp -f "$OUT_DIR/bin/client.so" "$OUT_DIR/bin/client.so.dbg" "$OUT_DIR/episodic/bin/"
     make -C "$SP_SRC/game/server" -j"$JOBS" -f server_linux32_episodic.mak \
         CC="$COMMON_CC" CXX=g++ \
         GCC_ExtraCompilerFlags="$COMMON_EXTRA_CFLAGS" \
-        GCC_ExtraLinkerFlags="$OUT_DIR/math_finite_compat.o"
+        GCC_ExtraLinkerFlags="$COMMON_EXTRA_LDFLAGS"
     cp -f "$OUT_DIR/bin/server.so" "$OUT_DIR/bin/server.so.dbg" "$OUT_DIR/episodic/bin/"
     # Restore stripped HL2 outputs into $OUT_DIR/bin so default outputs stay HL2.
     cp -f "$OUT_DIR/.hl2_backup/client.so" "$OUT_DIR/bin/client.so"
