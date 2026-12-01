@@ -1,0 +1,23 @@
+// load the base configuration
+//exec default.cfg
+
+// Setup custom controller
+exec joystick.cfg
+
+// run a user script file if present
+exec autoexec.cfg
+
+// Ghosting: the optimization profile for everyone, after config.cfg and autoexec.cfg (owner 2026-12-02).
+// Before stuffcmds, so a +gh_optimize_... launch option still wins.
+exec sourceoptimizetool_fast.cfg
+
+//
+// stuff command line statements
+//
+stuffcmds
+
+// display the startup level
+startupmenu
+
+// FOR XBOX CERT
+//sv_unlockedchapters 99
