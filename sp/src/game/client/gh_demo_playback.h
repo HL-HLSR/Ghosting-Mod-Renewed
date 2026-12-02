@@ -89,8 +89,8 @@ public:
         m_hudResetGeneration(0),m_hudPaintGeneration(0),m_inputGeneration(0),
         m_restoreSpeed(false), m_restoreFocusSleep(false), m_restoringScale(false),
         m_end(NULL), m_endIndex(0), m_checkCode("SEGMENT_CHANGED"),
-        m_last(0), m_rangeFirst(0), m_rangeLast((size_t)-1) {
-        m_runName[0] = 0;
+        m_last(0), m_rangeFirst(0), m_rangeLast((size_t)-1), m_menuSeen(false), m_launchAt(0) {
+        m_runName[0] = 0; m_launchRun[0] = 0;
     }
 
     bool InternalCommand() const { return m_internal; }
@@ -162,6 +162,7 @@ public:
     void DispatchQueued(unsigned generation,unsigned token) { if(ThreadInMainThread())m_gate.Consume(generation,token); }
     bool ExternalCommand(const CCommand& command) {
         if (m_internal) return false;
+        if (!Q_stricmp(command.Arg(0),"startupmenu")) m_menuSeen=true; // startup is over (Request)
         if (GhDemoRenderSwallow(command)) return true;
         // The engine queues gameui_activate for Esc: the viewer interrupted the
         // current transition. The console only pauses the hold while it is open.
@@ -301,6 +302,14 @@ public:
         }
     }
 
+    // gh_playdemo. One from the launch line (+gh_playdemo) runs before valve.rc's startupmenu, and that
+    // startupmenu and its map_background would cancel the playlist (ExternalCommand): it starts from Update
+    // once the background map is up, or 10 s later without one, as -ghrender starts after startupmenu.
+    void Request(const char* name) {
+        if (m_menuSeen) { m_launchRun[0] = 0; Load(name); return; }
+        Q_strncpy(m_launchRun, name, sizeof(m_launchRun)); m_launchAt = Plat_FloatTime();
+        Msg("[GH demos] %s plays once the game has started.\n", name);
+    }
     bool Load(const char* name) {
         if (g_GhDemoRecorder.ReportPending() || engine->IsRecordingDemo()) {
             Warning("[GH demos] Finish recording with gh_demo_stop first.\n"); return false;
@@ -559,7 +568,7 @@ public:
     }
     void Stop() {
         const bool recording = g_GhDemoRecorder.Active() || g_GhDemoRecorder.ReportPending();
-        Cancel();
+        m_launchRun[0] = 0; Cancel();
         if (!recording && !m_restoreAutorecord) return; // only cancelled a playback
         char command[96];
         if (m_restoreAutorecord) {
@@ -592,6 +601,9 @@ public:
     }
     void Update() {
         if (!ThreadInMainThread()) return;
+        if (m_launchRun[0] && !engine->IsDrawingLoadingImage() && (engine->IsInGame() || Plat_FloatTime() > m_launchAt + 10)) {
+            char run[MAX_PATH]; Q_strncpy(run, m_launchRun, sizeof(run)); m_launchRun[0] = 0; Load(run);
+        }
         if(m_active) {
             const unsigned generation=(unsigned)GhPbLoad(&m_segmentGeneration);
             const unsigned world=(unsigned)GhPbLoad(&m_readyGeneration);
@@ -1207,6 +1219,9 @@ private:
     const char* volatile m_checkCode;     // the hash worker's error code
     size_t m_last;                        // the last entry to play (the playlist's unless SetRange)
     size_t m_rangeFirst, m_rangeLast;     // the next load's range
+    bool m_menuSeen;                      // valve.rc's startupmenu has run (Request)
+    char m_launchRun[MAX_PATH];           // a launch-line gh_playdemo waiting for it; Load refuses longer names
+    double m_launchAt;
     void End(const char* code, size_t index) { if (!m_end) { m_end = code; m_endIndex = index; } }
 };
 static CGhDemoPlayback g_GhDemoPlayback;
@@ -1235,7 +1250,7 @@ static int GhDemoFolderCompletion(const char* partial,char commands[COMMAND_COMP
 
 CON_COMMAND_F_COMPLETION(gh_playdemo, "Play a whole run: gh_playdemo <run folder | name.run | name.ghplaylist | old name.ghmeta>.", FCVAR_DONTRECORD, GhDemoFolderCompletion) {
     if (args.ArgC() != 2) { Msg("Usage: gh_playdemo <run name | name.run | name.ghplaylist | old name.ghmeta>\n"); return; }
-    g_GhDemoPlayback.Load(args.Arg(1));
+    g_GhDemoPlayback.Request(args.Arg(1));
 }
 CON_COMMAND_F(gh_demo_start, "Start native recording from gh_demo_save or gh_demo_map; optional base name.", FCVAR_DONTRECORD) {
     if (args.ArgC() > 2) return; g_GhDemoPlayback.Start(args.ArgC() == 2 ? args.Arg(1) : "");
