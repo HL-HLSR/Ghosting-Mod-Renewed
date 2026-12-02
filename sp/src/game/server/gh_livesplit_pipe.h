@@ -305,7 +305,8 @@ inline bool GhLsPipe_Line(const char* buf, int size, char* out, int outSize) {
 }
 
 // Does a change of LiveSplit's split index give a row in the run's split list? lastRun: our run number when the
-// index last changed. Not the first sample after a connect (lastIndex -9999); not index 0 reached from -1
+// index last changed. Not a sample with no known index before it (lastIndex -9999: the worker's first, or the first
+// after a misaligned round; a lost link keeps the index, so a split made while it was down is a row); not index 0 reached from -1
 // (LiveSplit's timer started, no split done yet); and not the reset (-1) or the start (0) that a new attempt of ours
 // brings: SourceSplit resets and starts LiveSplit's timer inside one poll, so the worker sees N -> 0 (or N -> -1)
 // under our new run number, whichever came first. Index 0 or -1 reached inside one run (an undo back to the start,

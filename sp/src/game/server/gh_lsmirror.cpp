@@ -539,11 +539,12 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				s_flLastSeconds = -1.0f;
 				s_szDelta[0] = 0;	// a stale delta is worse than none
 				// The gold state goes with it. Reconnecting to a different run
-				// with a remembered split index would read the first sample as
-				// a split and could paint a gold that never happened.
+				// with a remembered gold base could paint a gold that never
+				// happened. The split index is kept: a split made while the link
+				// was down is then a row on the first round back (GhLsSplitRow
+				// still makes none for a new run's start), where -9999 lost it.
 				s_bLastSplitGold = false;
 				s_bHaveGoldBase = false;
-				s_nLastSplitIndex = -9999;
 			}
 			continue;
 		}
@@ -554,8 +555,9 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 			// step and GhLsMirror_GetSeconds keeps it good for a second anyway.
 			dNextAttempt = Plat_FloatTime() + 0.25;
 			if (bDropState) {
-				// Same reset as a lost link: what was read this round may have
-				// been some other command's answer.
+				// The lost link's reset, the split index too: what was read this
+				// round, and maybe in the rounds before, may have been some other
+				// command's answer.
 				AUTO_LOCK(s_Mutex);
 				s_szDelta[0] = 0;
 				s_bLastSplitGold = false;
