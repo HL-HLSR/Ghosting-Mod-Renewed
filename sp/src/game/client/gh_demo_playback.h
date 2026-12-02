@@ -162,7 +162,12 @@ public:
     void DispatchQueued(unsigned generation,unsigned token) { if(ThreadInMainThread())m_gate.Consume(generation,token); }
     bool ExternalCommand(const CCommand& command) {
         if (m_internal) return false;
-        if (!Q_stricmp(command.Arg(0),"startupmenu")) m_menuSeen=true; // startup is over (Request)
+        // Startup is over (Request). The player's own map, load or demo drops a launch run still waiting;
+        // disconnect does not: it starts no game, and the engine's startup may dispatch one (not checked).
+        if (!Q_stricmp(command.Arg(0),"startupmenu")) { m_menuSeen=true; m_launchAt=Plat_FloatTime(); }
+        else if (Q_stricmp(command.Arg(0),"map_background")&&Q_stricmp(command.Arg(0),"gameui_activate")&&
+            Q_stricmp(command.Arg(0),"toggleconsole")&&Q_stricmp(command.Arg(0),"showconsole")&&
+            Q_stricmp(command.Arg(0),"disconnect")) m_launchRun[0]=0;
         if (GhDemoRenderSwallow(command)) return true;
         // The engine queues gameui_activate for Esc: the viewer interrupted the
         // current transition. The console only pauses the hold while it is open.
@@ -304,10 +309,11 @@ public:
 
     // gh_playdemo. One from the launch line (+gh_playdemo) runs before valve.rc's startupmenu, and that
     // startupmenu and its map_background would cancel the playlist (ExternalCommand): it starts from Update
-    // once the background map is up, or 10 s later without one, as -ghrender starts after startupmenu.
+    // once the background map is up, or 10 s after startupmenu without one, as -ghrender starts after it.
     void Request(const char* name) {
-        if (m_menuSeen) { m_launchRun[0] = 0; Load(name); return; }
-        Q_strncpy(m_launchRun, name, sizeof(m_launchRun)); m_launchAt = Plat_FloatTime();
+        // A name too long to keep is Load's to refuse, now.
+        if (m_menuSeen || Q_strlen(name) >= (int)sizeof(m_launchRun)) { m_launchRun[0] = 0; Load(name); return; }
+        Q_strncpy(m_launchRun, name, sizeof(m_launchRun));
         Msg("[GH demos] %s plays once the game has started.\n", name);
     }
     bool Load(const char* name) {
@@ -601,7 +607,8 @@ public:
     }
     void Update() {
         if (!ThreadInMainThread()) return;
-        if (m_launchRun[0] && !engine->IsDrawingLoadingImage() && (engine->IsInGame() || Plat_FloatTime() > m_launchAt + 10)) {
+        if (m_launchRun[0] && m_menuSeen && !engine->IsDrawingLoadingImage() &&
+            (engine->IsInGame() || Plat_FloatTime() > m_launchAt + 10)) {
             char run[MAX_PATH]; Q_strncpy(run, m_launchRun, sizeof(run)); m_launchRun[0] = 0; Load(run);
         }
         if(m_active) {
@@ -1220,8 +1227,8 @@ private:
     size_t m_last;                        // the last entry to play (the playlist's unless SetRange)
     size_t m_rangeFirst, m_rangeLast;     // the next load's range
     bool m_menuSeen;                      // valve.rc's startupmenu has run (Request)
-    char m_launchRun[MAX_PATH];           // a launch-line gh_playdemo waiting for it; Load refuses longer names
-    double m_launchAt;
+    char m_launchRun[MAX_PATH];           // a launch-line gh_playdemo waiting for it
+    double m_launchAt;                    // when startupmenu ran
     void End(const char* code, size_t index) { if (!m_end) { m_end = code; m_endIndex = index; } }
 };
 static CGhDemoPlayback g_GhDemoPlayback;
