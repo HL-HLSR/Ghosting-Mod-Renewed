@@ -354,7 +354,8 @@ inline int GhCrash_Steam3At(const char* s) {
 // Ruling C7: gh_name (the ghost name, shown to everyone online) only counts on the command line.
 inline int GhCrash_PrivateCommandAt(const char* s, bool consoleLine) {
     static const char* const names[] = {
-        "gh_online_ip", "gh_chat_channel", "gh_chat_connect", "_gh_chat_twitch", "gh_run_name", "connect", "gh_name",
+        "gh_online_ip", "gh_chat_channel", "gh_chat_connect", "_gh_chat_twitch", "gh_run_name", "gh_demo_name",
+        "gh_demo_start", "connect", "gh_name",
     };
     const int count = (int)(sizeof(names) / sizeof(names[0])) - (consoleLine ? 1 : 0);
     for (int k = 0; k < count; ++k) {
@@ -467,8 +468,8 @@ inline bool GhCrash_HiddenSpan(const char* in, int& start, int& end, int& start2
 // STEAM_X:Y:Z and every [U:x:y(:z)] as <steamid> (an address or SteamID64 not next to a digit; an
 // address not after "digit."); in a console line the spans of
 // GhCrash_HiddenSpan as (hidden); in the command line the value after +gh_online_ip,
-// +gh_chat_channel, +gh_chat_connect, +_gh_chat_twitch, +gh_run_name, +connect, +gh_name (a
-// "quoted value" whole) as (hidden).
+// +gh_chat_channel, +gh_chat_connect, +_gh_chat_twitch, +gh_run_name, +gh_demo_name, +gh_demo_start,
+// +connect, +gh_name (a "quoted value" whole) as (hidden).
 inline int GhCrash_MaskPrivate(const char* in, int kind, char* out, int outLen) {
     GhCrashWriter w;
     if (!GhCrash_Writer(out, outLen, w)) return 0;

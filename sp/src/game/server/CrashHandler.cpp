@@ -1783,7 +1783,7 @@ public:
 	{
 		if (pVar->IsFlagSet(FCVAR_PROTECTED))
 			return true;
-		static const char* const s_aHidden[] = { "gh_online_ip", "gh_chat_channel", "gh_name", "gh_run_name" };
+		static const char* const s_aHidden[] = { "gh_online_ip", "gh_chat_channel", "gh_name", "gh_run_name", "gh_demo_name" };
 		for (int k = 0; k < (int)ARRAYSIZE(s_aHidden); k++)
 			if (!V_stricmp(pVar->GetName(), s_aHidden[k]))
 				return true;
@@ -3005,7 +3005,7 @@ static bool GhCrash_HiddenCvar(const ConCommandBase* pVar)
 {
 	if (pVar->IsFlagSet(FCVAR_PROTECTED))
 		return true;
-	static const char* const s_aHidden[] = { "gh_online_ip", "gh_chat_channel", "gh_name", "gh_run_name" };
+	static const char* const s_aHidden[] = { "gh_online_ip", "gh_chat_channel", "gh_name", "gh_run_name", "gh_demo_name" };
 	for (int k = 0; k < (int)ARRAYSIZE(s_aHidden); k++)
 		if (!V_stricmp(pVar->GetName(), s_aHidden[k]))
 			return true;
