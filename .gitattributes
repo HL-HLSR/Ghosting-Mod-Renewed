@@ -49,3 +49,6 @@ ccache binary
 
 gtest_output_test_golden_lin.txt binary
 mod_*_english.txt binary
+
+# UTF-16 localization (2026-12-02): a text rule inserted a 0D byte into every UTF-16 newline and garbled the files
+sp/game/*/resource/gh_vgui_*.txt -text
