@@ -739,8 +739,10 @@ void GhostOnlineEngine::processEvents() {
 	syncHandshake();
 
 	// Entities are being torn down / rebuilt during a transition; keep events queued
-	// (bounded above) and apply them once the new level is up.
-	if (inTransition) return;
+	// (bounded above) and apply them once the new level is up and the client is in
+	// game: a chat line, join, force map or sound sent to it in the signon window
+	// is discarded (or a Host_Error).
+	if (inTransition || !GhostEngine::IsClientInGame()) return;
 
 	CUtlVector<OnlineEvent> local;
 	m_eventMutex.Lock();
@@ -945,7 +947,9 @@ void GhostOnlineEngine::displayChatMessage(const char* name, const char* text, i
 	GhCrash_ChatEchoBegin();
 	Msg("%s: %s\n", name, text);
 	GhCrash_ChatEchoEnd();
-	CBasePlayer* player = UTIL_GetLocalPlayer();
+	// In game only: outside processEvents and GhChat_Think (which hold their lines
+	// until then) a caller in the signon window gets the console line above alone.
+	CBasePlayer* player = GhostHud::Recipient();
 	if (!player) return;
 
 	int r = 255, g = 220, b = 70;
@@ -1012,7 +1016,7 @@ void GhostOnlineEngine::displayChatMessage(const char* name, const char* text, i
 void GhostOnlineEngine::displaySystemMessage(const char* text) {
 	if (!text || Q_strlen(text) == 0) return;
 	Msg("%s\n", text);
-	CBasePlayer* player = UTIL_GetLocalPlayer();
+	CBasePlayer* player = GhostHud::Recipient();	// as displayChatMessage
 	if (!player) return;
 	CSingleUserRecipientFilter user(player);
 	user.MakeReliable();
@@ -1117,7 +1121,7 @@ void GhostOnlineEngine::applyForceMap(const OnlineEvent& ev) {
 		if (m_savedPausable == -999) m_savedPausable = pausable.GetInt();
 		pausable.SetValue(0);
 	}
-	CBasePlayer* player = UTIL_GetLocalPlayer();
+	CBasePlayer* player = GhostHud::Recipient();	// processEvents runs in game only
 	if (!player) return;
 	CSingleUserRecipientFilter user(player);
 	user.MakeReliable();
@@ -1252,7 +1256,7 @@ void GhostOnlineEngine::sendSpectateHud(GhostOnlineRun* run) {
 // server hears the same beat.
 void GhostOnlineEngine::applyPlaySound(const OnlineEvent& ev) {
 	if (Q_strlen(ev.label) == 0) return;
-	CBasePlayer* player = UTIL_GetLocalPlayer();
+	CBasePlayer* player = GhostHud::Recipient();	// processEvents runs in game only
 	if (!player) return;
 	CSingleUserRecipientFilter user(player);
 	user.MakeReliable();
@@ -1386,6 +1390,10 @@ GhostOnlineRun* GhostOnlineEngine::pickRaceSpectateTarget() {
 // чтобы передумать и написать /ready, и утаскивать его в наблюдение в этот
 // момент значило бы отнимать у него эту минуту.
 void GhostOnlineEngine::syncRaceSpectate() {
+	// Starting or stopping a spectate prints to the chat (ClientPrint, a reliable
+	// message): not in the load/signon window. The first in-game frame decides.
+	if (!GhostEngine::IsClientInGame()) return;
+
 	// The forced spectate is already over (gh_spectate_stop, the load/disconnect
 	// hook, level teardown). Whatever spectate starts from now on is the
 	// player's own, and the race ending must not stop it. Runs after

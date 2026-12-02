@@ -9,6 +9,7 @@
 #include "cbase.h"
 #include "gh_chatbridge.h"
 #include "GhostOnlineEngine.h"
+#include "GhostEngine.h"
 #include "gh_chatsource.h"
 #include "tier0/threadtools.h"
 
@@ -967,6 +968,11 @@ bool GhChat_Connect(const char* pszUrl)
 void GhChat_Think()
 {
 	if (!s_hThread)
+		return;
+	// Nothing goes to the client in the load/signon window: a reliable message
+	// there is discarded or a Host_Error (client.cpp, CC_Player_Use). The room id,
+	// pairs and lines stay queued, in order, until the client is in game.
+	if (!GhostEngine::IsClientInGame())
 		return;
 
 	// Hand the channel id to the client, which is where the launcher pipe and
