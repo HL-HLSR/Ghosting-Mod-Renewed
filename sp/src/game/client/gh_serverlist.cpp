@@ -793,6 +793,10 @@ void CGhServerBrowser::LoadTab( int tab )
 				e.state = GHSL_S_IDLE;
 				list.AddToTail( e );
 			}
+			// Read, yet no server and no "defaults" key (a UTF-8 BOM file KeyValues cannot parse returns true
+			// with nothing in it): the same as unreadable below, the player's file is not seeded or rewritten.
+			if ( tab == GHSL_PAGE_FAV && !list.Count() && !kv->FindKey( "defaults" ) )
+				m_nDefaultsSeen = GHSL_DEFAULTS_VERSION;
 		}
 		else if ( tab == GHSL_PAGE_FAV )
 			m_nDefaultsSeen = GHSL_DEFAULTS_VERSION;	// unreadable: never overwrite the player's file with a seed
