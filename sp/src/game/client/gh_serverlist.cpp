@@ -55,6 +55,7 @@
 #include "igamesystem.h"
 #include "tier1/strtools.h"
 #include "tier1/utlvector.h"
+#include "tier1/utlbuffer.h"
 #include "tier1/interface.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -606,6 +607,7 @@ private:
 	bool m_bAsked[GHSL_PAGE_COUNT];
 	bool m_bDirty[GHSL_PAGE_COUNT];	// a name learned since the file was written
 	int m_nDefaultsSeen;		// GHSL_DEFAULTS_VERSION already put into Favorites (the file's "defaults")
+	bool m_bBackupFav;			// the Favorites file was unreadable: its first rewrite keeps a .bak
 	void AddDefaultFavorites();
 	int m_nRefreshTab;			// the tab a whole refresh runs for (-1: single servers only)
 	bool m_bRefreshing;
@@ -698,6 +700,7 @@ CGhServerBrowser::CGhServerBrowser( VPANEL parent )
 	ivgui()->AddTickSignal( GetVPanel(), 50 );
 
 	m_nDefaultsSeen = 0;
+	m_bBackupFav = false;
 	LoadTab( GHSL_PAGE_FAV );
 	AddDefaultFavorites();
 	LoadTab( GHSL_PAGE_HISTORY );
@@ -797,10 +800,16 @@ void CGhServerBrowser::LoadTab( int tab )
 			// empty: the same as unreadable below, not seeded or rewritten. Every build writes the root
 			// "GhServerList", so an older build's file the player emptied keeps it and gets the seed once.
 			if ( tab == GHSL_PAGE_FAV && Q_stricmp( kv->GetName(), "GhServerList" ) != 0 )
+			{
 				m_nDefaultsSeen = GHSL_DEFAULTS_VERSION;
+				m_bBackupFav = true;
+			}
 		}
 		else if ( tab == GHSL_PAGE_FAV )
+		{
 			m_nDefaultsSeen = GHSL_DEFAULTS_VERSION;	// unreadable: never overwrite the player's file with a seed
+			m_bBackupFav = true;
+		}
 		kv->deleteThis();
 		return;
 	}
@@ -831,6 +840,16 @@ void CGhServerBrowser::SaveTab( int tab )
 	m_bDirty[tab] = false;
 	if ( !s_pszTabFile[tab] )
 		return;
+	// The first rewrite of an unreadable Favorites file (add, remove, a learned name) copies the original to
+	// .bak first, never over an existing .bak: it may hold servers the player could not see here.
+	if ( tab == GHSL_PAGE_FAV && m_bBackupFav )
+	{
+		m_bBackupFav = false;
+		CUtlBuffer buf;
+		if ( !g_pFullFileSystem->FileExists( GHSL_FILE ".bak", "MOD" ) && g_pFullFileSystem->ReadFile( GHSL_FILE, "MOD", buf )
+			&& !g_pFullFileSystem->WriteFile( GHSL_FILE ".bak", "MOD", buf ) )
+			Warning( GHSL_PREFIX "could not copy %s to %s.bak\n", GHSL_FILE, GHSL_FILE );
+	}
 	KeyValues *kv = new KeyValues( "GhServerList" );
 	if ( tab == GHSL_PAGE_FAV )
 		kv->SetInt( "defaults", m_nDefaultsSeen );	// a build before this reads only the server subkeys
