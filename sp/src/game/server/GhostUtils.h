@@ -12,6 +12,7 @@
 #include "Color.h"
 #include "tier1/utlbuffer.h"
 #include "gh_input_validation.h"
+#include "gh_demo_paths.h"
 
 
 class GhostUtils {
@@ -483,13 +484,16 @@ public:
 	// runs/<name>_NNN.run, the first free number. The ".run" is appended, not
 	// set with V_SetExtension: that treated a '.' in the player's name as an
 	// extension and replaced everything after it, producing the same existing
-	// name forever (the game hung on record).
+	// name forever (the game hung on record). The name is made a Windows file
+	// name first (GhDemoPath::RunKey); the shown gh_name is not changed.
 	static void generateFileName(const char* nameKey, char* into) {
-		int count = GhostUtils::getFileCount(nameKey);
+		char key[128];
+		GhDemoPath::RunKey(nameKey, key, sizeof(key));
+		int count = GhostUtils::getFileCount(key);
 		char fileName[MAX_PATH];
 		for (int attempt = 0; attempt < 100000; ++attempt) {
 			++count;
-			Q_snprintf(fileName, sizeof(fileName), "runs/%s_%03d.run", nameKey, count);
+			Q_snprintf(fileName, sizeof(fileName), "runs/%s_%03d.run", key, count);
 			if (!filesystem->FileExists(fileName, "MOD")) break;
 		}
 		Q_strncpy(into, fileName, MAX_PATH);

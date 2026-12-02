@@ -87,6 +87,58 @@ inline bool DeviceName(const char* p) {
     return (LowerAscii(p[0])=='c'&&LowerAscii(p[1])=='o'&&LowerAscii(p[2])=='m')||
         (LowerAscii(p[0])=='l'&&LowerAscii(p[1])=='p'&&LowerAscii(p[2])=='t');
 }
+// Bytes of the UTF-8 character at s (1..4), 0 when it is not valid UTF-8.
+inline size_t Utf8Length(const unsigned char* s,size_t left) {
+    const unsigned char c=s[0];size_t n;unsigned least;
+    if(c<0x80)return 1;
+    if(c>=0xc2&&c<=0xdf){n=2;least=0x80;}
+    else if(c>=0xe0&&c<=0xef){n=3;least=0x800;}
+    else if(c>=0xf0&&c<=0xf4){n=4;least=0x10000;}
+    else return 0;
+    if(n>left)return 0;
+    unsigned cp=c&(0x7fu>>n);
+    for(size_t i=1;i<n;++i){if((s[i]&0xc0)!=0x80)return 0;cp=cp<<6|(s[i]&0x3f);}
+    return cp<least||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff)?0:n;
+}
+// The part before the first '.' is a Windows device: DeviceName, or COM/LPT
+// with a superscript 1, 2 or 3 (U+00B9, U+00B2, U+00B3), reserved as well.
+inline bool DeviceHead(const char* p) {
+    char head[6];size_t n=0;
+    for(;p[n]&&p[n]!='.';++n){if(n>=5)return false;head[n]=p[n];}
+    head[n]=0;
+    if(DeviceName(head))return true;
+    if(n!=5||(unsigned char)head[3]!=0xc2)return false;
+    const unsigned char sign=(unsigned char)head[4];
+    return (sign==0xb9||sign==0xb2||sign==0xb3)&&
+        ((LowerAscii(head[0])=='c'&&LowerAscii(head[1])=='o'&&LowerAscii(head[2])=='m')||
+         (LowerAscii(head[0])=='l'&&LowerAscii(head[1])=='p'&&LowerAscii(head[2])=='t'));
+}
+// The <key> of runs/<key>_NNN.run for gh_name / gh_run_name, by the rules of the
+// run zip's name label (module zip_name.h): space, control characters (C0, C1),
+// bidi marks, <>:"/\|?* and bytes that are not UTF-8 become '_', no leading
+// '.', a device name gets a leading '_', any alphabet kept. A name Windows
+// refused left the run with no .run while the timer ran. No 32-character cap
+// (gh_demo_start names reach 40); cut on a character boundary to fit `out`.
+inline void RunKey(const char* name,char* out,size_t capacity) {
+    if(!out||!capacity)return;out[0]=0;
+    const unsigned char* p=(const unsigned char*)(name?name:"");
+    size_t left=strlen((const char*)p),w=0;
+    while(left) {
+        size_t n=Utf8Length(p,left);
+        const bool bad=!n||*p<0x20||*p==0x7f||strchr(" <>:\"/\\|?*",*p);
+        if(bad)n=1;
+        const unsigned cp=n==3&&p[0]==0xe2?0x2000u|(p[1]&0x3fu)<<6|(p[2]&0x3fu):0;
+        const bool hidden=(n==2&&p[0]==0xc2&&p[1]<=0x9f)||cp==0x200e||cp==0x200f||
+            (cp>=0x202a&&cp<=0x202e)||(cp>=0x2066&&cp<=0x2069);
+        const size_t put=bad||hidden?1:n;
+        if(w+put+2>capacity)break; // room for the NUL and a device '_'
+        if(bad||hidden)out[w++]='_';else{memcpy(out+w,p,n);w+=n;}
+        p+=n;left-=n;
+    }
+    out[w]=0;
+    if(out[0]=='.')out[0]='_';
+    if(DeviceHead(out)){memmove(out+1,out,w+1);out[0]='_';}
+}
 inline bool CustomToken(const char* p,size_t limit) {
     if(!p||!*p||strlen(p)>limit||DeviceName(p))return false;
     for(const char* q=p;*q;++q)if(!((*q>='a'&&*q<='z')||(*q>='A'&&*q<='Z')||(*q>='0'&&*q<='9')||*q=='_'||*q=='-'))return false;
