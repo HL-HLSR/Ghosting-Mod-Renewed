@@ -841,14 +841,20 @@ void CGhServerBrowser::SaveTab( int tab )
 	if ( !s_pszTabFile[tab] )
 		return;
 	// The first rewrite of an unreadable Favorites file (add, remove, a learned name) copies the original to
-	// .bak first, never over an existing .bak: it may hold servers the player could not see here.
+	// .bak first, never over an existing .bak: it may hold servers the player could not see here. An original
+	// with bytes that could not be copied is not rewritten (the next save tries again); an empty one has nothing to lose.
 	if ( tab == GHSL_PAGE_FAV && m_bBackupFav )
 	{
+		if ( !g_pFullFileSystem->FileExists( GHSL_FILE ".bak", "MOD" ) && g_pFullFileSystem->Size( GHSL_FILE, "MOD" ) > 0 )
+		{
+			CUtlBuffer buf;
+			if ( !g_pFullFileSystem->ReadFile( GHSL_FILE, "MOD", buf ) || !g_pFullFileSystem->WriteFile( GHSL_FILE ".bak", "MOD", buf ) )
+			{
+				Warning( GHSL_PREFIX "could not copy %s to %s.bak - not rewriting it\n", GHSL_FILE, GHSL_FILE );
+				return;
+			}
+		}
 		m_bBackupFav = false;
-		CUtlBuffer buf;
-		if ( !g_pFullFileSystem->FileExists( GHSL_FILE ".bak", "MOD" ) && g_pFullFileSystem->ReadFile( GHSL_FILE, "MOD", buf )
-			&& !g_pFullFileSystem->WriteFile( GHSL_FILE ".bak", "MOD", buf ) )
-			Warning( GHSL_PREFIX "could not copy %s to %s.bak\n", GHSL_FILE, GHSL_FILE );
 	}
 	KeyValues *kv = new KeyValues( "GhServerList" );
 	if ( tab == GHSL_PAGE_FAV )
