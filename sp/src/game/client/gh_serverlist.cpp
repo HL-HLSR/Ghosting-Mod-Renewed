@@ -793,9 +793,10 @@ void CGhServerBrowser::LoadTab( int tab )
 				e.state = GHSL_S_IDLE;
 				list.AddToTail( e );
 			}
-			// Read, yet no server and no "defaults" key (a UTF-8 BOM file KeyValues cannot parse returns true
-			// with nothing in it): the same as unreadable below, the player's file is not seeded or rewritten.
-			if ( tab == GHSL_PAGE_FAV && !list.Count() && !kv->FindKey( "defaults" ) )
+			// A UTF-8 BOM file KeyValues cannot parse still returns true, its root named by the BOM token and
+			// empty: the same as unreadable below, not seeded or rewritten. Every build writes the root
+			// "GhServerList", so an older build's file the player emptied keeps it and gets the seed once.
+			if ( tab == GHSL_PAGE_FAV && Q_stricmp( kv->GetName(), "GhServerList" ) != 0 )
 				m_nDefaultsSeen = GHSL_DEFAULTS_VERSION;
 		}
 		else if ( tab == GHSL_PAGE_FAV )
