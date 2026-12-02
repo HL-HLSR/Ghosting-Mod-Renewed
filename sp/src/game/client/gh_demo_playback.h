@@ -1061,7 +1061,10 @@ private:
             // past the demo's end, where its quit would be taken for the viewer's own
             "gamemenucommand", "_restart", "startupmenu", "map_background", "map_commentary", "map_edit", "stopdemo", "wait",
             // ends the demo through the engine's Host_EndGame; in the lab the console ran nothing after it
-            "nextdemo" };
+            "nextdemo",
+            // a picture per frame on the viewer's disk until it is full, or the end of the viewer's own movie
+            // (-ghrender, the F12 picture: both start theirs directly, never from a demo); takes the game down
+            "startmovie", "endmovie", "crash" };
         CCommand args;
         bool found = false;
         // Cut into commands the way the command buffer cuts the text (GhViewer::NextCommand).
