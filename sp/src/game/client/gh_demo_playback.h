@@ -728,12 +728,14 @@ private:
     static bool NewestRun(const char* base, char* out, size_t capacity, int* found) {
         out[0] = 0; *found = 0;
         if (!GhInput::SafeIdentifier(base, 149)) return false;
-        char pattern[200];
-        Q_snprintf(pattern, sizeof(pattern), "runs/%s_*.run", base);
+        // The file name generateFileName wrote: con -> _con (same buffer size, same cut).
+        char key[128], pattern[200];
+        GhDemoPath::RunKey(base, key, sizeof(key));
+        Q_snprintf(pattern, sizeof(pattern), "runs/%s_*.run", key);
         std::vector<RunName> runs; std::vector<long> numbers;
         FileFindHandle_t find;
         for (const char* name = filesystem->FindFirstEx(pattern, "MOD", &find); name && runs.size() < 4096; name = filesystem->FindNext(find)) {
-            RunName run; run.number = GhViewer::RunNumber(name, base);
+            RunName run; run.number = GhViewer::RunNumber(name, key);
             if (run.number < 0 || Q_strlen(name) + 5 >= (int)sizeof(run.file)) continue;
             Q_snprintf(run.file, sizeof(run.file), "runs/%s", name);
             runs.push_back(run); numbers.push_back(run.number);
