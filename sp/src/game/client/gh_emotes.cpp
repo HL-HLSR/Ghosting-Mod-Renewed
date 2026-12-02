@@ -293,7 +293,12 @@ bool GhEmotes_Register( const char *pszName, const unsigned char *pRGBA, int nWi
 
 	int nPadWide = 0, nPadTall = 0;
 	if ( !GhTex_UploadPadded( nId, pRGBA, nWide, nTall, nFrames, pszName, &nPadWide, &nPadTall ) )
+	{
+		// A new id is not left behind (as GhBadges_Register); an existing one stays the emote's.
+		if ( !pExisting )
+			vgui::surface()->DeleteTextureByID( nId );
 		return false;
+	}
 
 	if ( pExisting )
 	{
