@@ -1,6 +1,6 @@
 CXX ?= g++
-CXXFLAGS = -m32 -O2 -fPIC -fvisibility=hidden -std=c++17 -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing
-LDFLAGS = -m32 -shared -Wl,-z,relro,-z,now,-z,nodelete -Wl,-soname,libtogl.so -ldl -lm -lpthread
+CXXFLAGS = -m32 -O2 -march=pentium4 -mtune=generic -fPIC -fvisibility=hidden -std=c++17 -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing
+LDFLAGS = -m32 -shared -shared-libgcc -Wl,-z,relro,-z,now,-z,nodelete -Wl,-soname,libtogl.so -ldl -lm -lpthread
 
 all: libtogl.so
 

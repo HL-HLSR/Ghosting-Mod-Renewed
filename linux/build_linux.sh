@@ -14,15 +14,15 @@ JOBS="${JOBS:-$(nproc)}"
 mkdir -p "$OUT_DIR/bin"
 
 echo "=== [1/5] Building glibc __*_finite math compatibility object ==="
-gcc -m32 -O2 -fPIC -c "$LINUX_DIR/math_finite_compat.c" -o "$OUT_DIR/math_finite_compat.o"
+gcc -m32 -O2 -march=pentium4 -mtune=generic -fPIC -c "$LINUX_DIR/math_finite_compat.c" -o "$OUT_DIR/math_finite_compat.o"
 
 echo "=== [2/5] Building Vulkan DXVK ToGL bridge (libtogl.so) & tcmalloc/locale shim ==="
 make -C "$LINUX_DIR/togl_dxvk" -j"$JOBS"
 cp -f "$LINUX_DIR/togl_dxvk/libtogl.so" "$OUT_DIR/bin/libtogl.so"
-gcc -m32 -O2 -fPIC -shared -Wl,-z,relro,-z,now "$LINUX_DIR/togl_dxvk/tcmalloc_stub.c" -ldl -o "$OUT_DIR/bin/libtcmalloc_minimal.so.4"
+gcc -m32 -O2 -march=pentium4 -mtune=generic -fPIC -shared -shared-libgcc -Wl,-z,relro,-z,now "$LINUX_DIR/togl_dxvk/tcmalloc_stub.c" -ldl -o "$OUT_DIR/bin/libtcmalloc_minimal.so.4"
 
-COMMON_EXTRA_CFLAGS="-D_GLIBCXX_USE_CXX11_ABI=0 -fno-lifetime-dse -fno-delete-null-pointer-checks -Wno-narrowing -Wno-format-security -Wno-register -Wno-class-memaccess -Wno-nonnull-compare -Wno-deprecated-declarations -Wno-address"
-COMMON_EXTRA_LDFLAGS="$OUT_DIR/math_finite_compat.o -Wl,-z,relro,-z,now"
+COMMON_EXTRA_CFLAGS="-march=pentium4 -mtune=generic -D_GLIBCXX_USE_CXX11_ABI=0 -fno-lifetime-dse -fno-delete-null-pointer-checks -Wno-narrowing -Wno-format-security -Wno-register -Wno-class-memaccess -Wno-nonnull-compare -Wno-deprecated-declarations -Wno-address"
+COMMON_EXTRA_LDFLAGS="$OUT_DIR/math_finite_compat.o -shared-libgcc -Wl,-z,relro,-z,now"
 COMMON_CC="gcc -std=gnu99 -Wno-incompatible-pointer-types"
 
 echo "=== [3/5] Generating makefiles via vpc_linux & building vgui_controls.a ==="
