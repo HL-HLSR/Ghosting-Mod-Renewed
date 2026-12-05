@@ -180,20 +180,27 @@ bool PrepareAutoloadCommand(bool enabled) {
 }
 
 bool s_archivedAutoloadRead=false;
+bool ReadAutoloadFromCfg(IFileSystem* fs, const char* path, int& value) {
+    FileHandle_t file=fs->Open(path,"rb","MOD");if(file==FILESYSTEM_INVALID_HANDLE)return false;
+    const unsigned bytes=fs->Size(file);
+    if(!bytes||bytes>256u*1024u){fs->Close(file);return false;}
+    char* data=new char[bytes];const int got=fs->Read(data,bytes,file);fs->Close(file);
+    const bool found=got==(int)bytes&&GhArchived::Integer(data,bytes,"gh_optimize_autoload",value);
+    delete[] data;
+    return found;
+}
 void ReadArchivedAutoload() {
     if(s_archivedAutoloadRead||!s_filesystem||!g_pCVar)return;
     s_archivedAutoloadRead=true;
     IFileSystem* fs=static_cast<IFileSystem*>(s_filesystem);
-    FileHandle_t file=fs->Open("cfg/config.cfg","rb","MOD");if(file==FILESYSTEM_INVALID_HANDLE)return;
-    const unsigned bytes=fs->Size(file);
-    if(!bytes||bytes>256u*1024u){fs->Close(file);return;}
-    char* data=new char[bytes];const int got=fs->Read(data,bytes,file);fs->Close(file);int value=1;
-    if(got==(int)bytes&&GhArchived::Integer(data,bytes,"gh_optimize_autoload",value)){
+    int value=1;
+    bool found=ReadAutoloadFromCfg(fs,"cfg/config.cfg",value);
+    if(ReadAutoloadFromCfg(fs,"cfg/autoexec.cfg",value))found=true;
+    if(found){
         s_archivedAutoload=value;
         // With a launch option the cvar is left alone: the launch decides, AutoloadChanged undoes it.
         if(!g_pCVar->GetCommandLineValue("gh_optimize_autoload"))s_autoload.SetValue(value);
     }
-    delete[] data;
 }
 void TryAutoload(){
     ReadArchivedAutoload();
@@ -302,19 +309,26 @@ bool PrepareAutoloadCommand(bool enabled) {
 }
 
 bool s_archivedAutoloadRead=false;
+bool ReadAutoloadFromCfg(IFileSystem* fs, const char* path, int& value) {
+    FileHandle_t file=fs->Open(path,"rb","MOD");if(file==FILESYSTEM_INVALID_HANDLE)return false;
+    const unsigned bytes=fs->Size(file);
+    if(!bytes||bytes>256u*1024u){fs->Close(file);return false;}
+    char* data=new char[bytes];const int got=fs->Read(data,bytes,file);fs->Close(file);
+    const bool found=got==(int)bytes&&GhArchived::Integer(data,bytes,"gh_optimize_autoload",value);
+    delete[] data;
+    return found;
+}
 void ReadArchivedAutoload() {
     if(s_archivedAutoloadRead||!s_filesystem||!g_pCVar)return;
     s_archivedAutoloadRead=true;
     IFileSystem* fs=static_cast<IFileSystem*>(s_filesystem);
-    FileHandle_t file=fs->Open("cfg/config.cfg","rb","MOD");if(file==FILESYSTEM_INVALID_HANDLE)return;
-    const unsigned bytes=fs->Size(file);
-    if(!bytes||bytes>256u*1024u){fs->Close(file);return;}
-    char* data=new char[bytes];const int got=fs->Read(data,bytes,file);fs->Close(file);int value=1;
-    if(got==(int)bytes&&GhArchived::Integer(data,bytes,"gh_optimize_autoload",value)){
+    int value=1;
+    bool found=ReadAutoloadFromCfg(fs,"cfg/config.cfg",value);
+    if(ReadAutoloadFromCfg(fs,"cfg/autoexec.cfg",value))found=true;
+    if(found){
         s_archivedAutoload=value;
         if(!g_pCVar->GetCommandLineValue("gh_optimize_autoload"))s_autoload.SetValue(value);
     }
-    delete[] data;
 }
 
 void TryAutoload() {
