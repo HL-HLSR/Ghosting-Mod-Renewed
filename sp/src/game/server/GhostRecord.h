@@ -26,6 +26,8 @@ public:
     static void PrepareDemoMapLoad(const char* map, bool loadGame, bool background);
     static void ServiceDemoRestart();
     static bool DemoRestartNeedsRecording();
+    // The run belongs to a gh_demo_start session (until gh_stop).
+    static bool DemoStartSession();
     // DLLShutdown: no dispatch hook of ours may outlive server.dll.
     static void ReleaseCommandHooksAtShutdown();
     // Our load/reload/cheat command hooks are installed (a run's or a restart's).

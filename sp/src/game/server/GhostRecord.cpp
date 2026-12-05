@@ -1540,6 +1540,7 @@ void GhostRecord::ServiceDemoRestart() {
 }
 
 bool GhostRecord::DemoRestartNeedsRecording() { return s_GhDemoRestartRecordAtStart; }
+bool GhostRecord::DemoStartSession() { return s_GhDemoStartSession; }
 
 void GhostRecord::OnMapChanged(const char* newMap) {
 	if (shouldRecord && newMap && newMap[0])

@@ -32,6 +32,7 @@ extern IEngineTool *enginetools;
 
 #include "gh_load_profile.h"
 #include "gh_livesplit_detect.h"	// GhLsd_StartAllowed: no run without LiveSplit attached
+#include "gh_demo_restart_policy.h"	// GhRun_StartsAtStartPoint
 #include "tier0/memdbgon.h"
 
 unsigned char GhostEngine::ghostRed = 237;
@@ -1773,6 +1774,7 @@ bool GhostEngine::shouldDrawTrails() {
 // A restart ends the previous run like gh_stop does (GH_VERIFY_END_STOP).
 void GhChapterRun_RunArmed();	// gameinterface.cpp (gh_chapter_run.h): chapter runs
 void GhChapterRun_RunBegins();
+int GhChapterRun_Level();
 
 void GhostEngine::ArmRun() {
     // An observer is not running. The map's start relay fires for whoever
@@ -1814,6 +1816,12 @@ bool GhostEngine::BeginRun() {
 	// had nothing to play. Ghosts that race the run come from gh_autoplay below.
 	GhChapterRun_RunBegins();	// before the timer and the recording: the run knows whether it is a chapter run
 	BlaTimer::timer()->Start();
+	// SourceSplit starts LiveSplit's timer only at a new game; a chapter run of levels 2-14 and a gh_demo_start
+	// session begin where it sees nothing, so the mod starts it (owner 2026-12-05). A session's flag outlives its
+	// run until gh_stop, and a session never starts on a new game's start map: there SourceSplit's start stands alone.
+	if (GhChapterRun_Level() > 1
+		|| (GhostRecord::DemoStartSession() && !GhRun_StartsAtStartPoint(STRING(gpGlobals->mapname))))
+		GhLsMirror_StartLiveSplitTimer();
 	if (GhostEngine::getEngine()->shouldAutoRecord() || GhostRecord::DemoRestartNeedsRecording())
 	{
 		// Give recording and ghost playback the same run-start anchor.

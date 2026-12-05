@@ -186,6 +186,7 @@ static CInterlockedInt s_bThreadRun;
 static CInterlockedInt s_nThreadAlive;
 static ThreadHandle_t s_LsMirrorThread = NULL;
 static CInterlockedInt s_nPipeDenied;	// the last open: the pipe refused the game (LiveSplit as administrator)
+static CInterlockedInt s_nStartAskMs;	// GhLsMirror_StartLiveSplitTimer's moment (ms, never 0); 0 = no ask
 
 static bool GhLsBlock_ReadRun(unsigned& runId, bool& running, double& seconds);	// by the block, below
 static bool GhLsBlock_ReadPos(unsigned& runId, int& ticks, char* map, int mapSize);	// by the block, below
@@ -334,8 +335,13 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 	int nPipeMisses = 0;	// failed opens in a row while attached (GhLsd_PipeMissed)
 
 	while (s_bThreadRun) {
+		// A start ask the link could not take within a second is dropped: LiveSplit started that late would lag
+		// the run clock past the verifier's bound anyway; the idle hint below then tells the runner.
+		const int nAsk = s_nStartAskMs;
+		if (nAsk && (GhLsMs)(GhLsPipe_NowMs() - (GhLsMs)nAsk) > 1000 && s_nStartAskMs.AssignIf(nAsk, 0))
+			DevMsg("gh_timer_mirror: no link to LiveSplit within 1 s of the run's start - its timer was not started.\n");
 		if (!GhLsPipe_IsOpen(pipe)) {
-			if (Plat_FloatTime() < dNextAttempt) { ThreadSleep(50); continue; }
+			if (Plat_FloatTime() < dNextAttempt && !s_nStartAskMs) { ThreadSleep(50); continue; }
 			bool bDenied = false;
 			char szLink[8];
 			if (!GhLsPipe_Open(pipe, GH_LS_NAME(szLink), 1000, &bDenied)) {
@@ -353,6 +359,7 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 					s_bDeniedHinted = true;
 					Msg("%s", GhLsd_PipeDeniedText());
 				}
+				if (s_nStartAskMs) ThreadSleep(50);	// a start ask waits: tried again soon, not in a spin
 				continue;
 			}
 			s_nPipeDenied = 0;
@@ -361,6 +368,19 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 				Msg("gh_timer_mirror: connected to LiveSplit - gh_timer now shows LiveSplit time.\n");
 				bAnnounced = true;
 			}
+		}
+
+		// GhLsMirror_StartLiveSplitTimer: reset and start, as SourceSplit does at a new game. No replies come, so
+		// the queries below stay in step; a half-written pair is asked again on the next link.
+		const int nStart = s_nStartAskMs;
+		if (nStart && s_nStartAskMs.AssignIf(nStart, 0)) {
+			if (!GhLsPipe_Send(pipe, "reset\r\n", 200) || !GhLsPipe_Send(pipe, "starttimer\r\n", 200)) {
+				s_nStartAskMs.AssignIf(0, nStart);
+				GhLsPipe_Close(pipe);
+				continue;
+			}
+			DevMsg("gh_timer_mirror: LiveSplit's timer reset and started, %u ms after the run's start.\n",
+				(unsigned)(GhLsMs)(GhLsPipe_NowMs() - (GhLsMs)nStart));
 		}
 
 		// Replies are matched to commands purely by order. A command that got no
@@ -623,6 +643,11 @@ bool GhLsMirror_IsEnabled() {
 
 bool GhLsMirror_PipeDenied() {
 	return s_nPipeDenied != 0;
+}
+
+void GhLsMirror_StartLiveSplitTimer() {
+	const int ms = (int)GhLsPipe_NowMs();
+	s_nStartAskMs = ms ? ms : 1;
 }
 
 // offset (optional): LiveSplit's game time minus the played ticks at the worker's last sample, in ticks.

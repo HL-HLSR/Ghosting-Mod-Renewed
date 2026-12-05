@@ -368,6 +368,16 @@ inline int GhLsPipe_Query(GhLsPipe& p, const char* cmd, char* out, int outSize, 
 	return out[0] ? GH_LSQ_OK : GH_LSQ_EMPTY;
 }
 
+// Commands LiveSplit gives no reply to (reset, starttimer), with their line ends: written whole within timeoutMs,
+// so the replies to later queries stay in step.
+inline bool GhLsPipe_Send(GhLsPipe& p, const char* cmd, int timeoutMs) {
+	if (!GhLsPipe_IsOpen(p))
+		return false;
+	const GhLsMs len = (GhLsMs)strlen(cmd);
+	GhLsMs done = 0;
+	return GhLsPipe_Transfer(p, true, (void*)cmd, len, done, (GhLsMs)timeoutMs) && done == len;
+}
+
 // The finish's one reading of LiveSplit (GhLsMirror_QueryFinal), on a connection of its own. The game thread
 // waits for it, so every step - the open, each query - draws on the one budgetMs.
 // The time is LiveSplit's GAME time, whatever timing method its window shows (owner 2026-11-29): getcurrentgametime.
