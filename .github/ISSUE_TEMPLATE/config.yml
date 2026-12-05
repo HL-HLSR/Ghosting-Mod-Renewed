@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 💬 Question or idea
+    url: https://discord.com/invite/8Np6brWBuz
+    about: Ask in Discord how to set something up, or talk an idea over before you write it down
+  - name: 🔒 A way to fake a run or to break verification
+    url: https://github.com/prolert/Ghosting-Mod-Renewed/blob/renewed/SECURITY.md
+    about: Do not post it in public, follow SECURITY.md
