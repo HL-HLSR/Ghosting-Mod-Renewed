@@ -466,18 +466,16 @@ public:
 	}
 
 	static int getFileCount(const char* searchkey) {
-		char fileName[256];
-		Q_strcpy(fileName, "runs/");
-		Q_strcat(fileName, searchkey, sizeof(fileName));
-		Q_strcat(fileName, "_*.run", sizeof(fileName));
+		const int keyLen = Q_strlen(searchkey);
 		int toReturn = 0;
-		FileFindHandle_t findHandle; // note: FileFINDHandle
-		const char *pFilename = filesystem->FindFirstEx(fileName, "MOD", &findHandle );
-		for(int i = 0; pFilename; i++) {
-			pFilename = filesystem->FindNext(findHandle);
-			toReturn = i + 1;
+		FileFindHandle_t findHandle = FILESYSTEM_INVALID_FIND_HANDLE; // note: FileFINDHandle
+		const char *pFilename = filesystem->FindFirstEx("runs/*.run", "MOD", &findHandle );
+		for (; pFilename; pFilename = filesystem->FindNext(findHandle)) {
+			if (Q_strnicmp(pFilename, searchkey, keyLen) == 0 && pFilename[keyLen] == '_')
+				++toReturn;
 		}
-		filesystem->FindClose(findHandle);
+		if (findHandle != FILESYSTEM_INVALID_FIND_HANDLE)
+			filesystem->FindClose(findHandle);
 		return toReturn; // number of entries
 	}
 

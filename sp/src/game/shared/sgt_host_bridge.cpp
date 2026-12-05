@@ -20,6 +20,7 @@
 #else
 #include "sgt_autoload_policy.h"
 #include <dlfcn.h>
+#include <limits.h>
 #include <link.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -343,6 +344,9 @@ void TryAutoload() {
             static const char kSo[]="sourceoptimizetool.so";
             if(last&&size_t(last+1-s_siblingPath)+sizeof(kSo)<=sizeof(s_siblingPath)){
                 Q_strncpy(last+1,kSo,sizeof(s_siblingPath)-size_t(last+1-s_siblingPath));
+                char resolvedSo[PATH_MAX];
+                if (realpath(s_siblingPath, resolvedSo))
+                    Q_strncpy(s_siblingPath, resolvedSo, sizeof(s_siblingPath));
                 struct stat st;
                 s_autoloadFile=(stat(s_siblingPath,&st)==0&&!S_ISDIR(st.st_mode))&&PrepareAutoloadCommand(enabled);
             }

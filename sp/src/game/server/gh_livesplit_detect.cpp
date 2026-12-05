@@ -58,7 +58,7 @@ static unsigned GhLsdWorker(void*) {
 #endif
 	while (s_nRun) {
 #ifdef WIN32
-		const int looked = GhLsdProbe_Run(probe, &GhostingLiveSplitAttach);
+		const int looked = GhLsdProbe_RunWithAttach(probe, &GhostingLiveSplitAttach);
 #else
 		const int looked = GhLsdProbe_RunLinux(probe, &GhostingLiveSplitAttach, (unsigned)getpid(), GhLsdProbe_NowMs());
 #endif

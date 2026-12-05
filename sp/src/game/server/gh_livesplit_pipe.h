@@ -183,34 +183,58 @@ inline int GhLsPipe_Poll(int fd, short events, GhLsMs timeoutMs) {
 }
 
 // LiveSplit's pipe as a Unix socket at path: the connected socket, or -1 (denied: the socket refused us -
-// EACCES, a LiveSplit run as another user). A local stream socket connects at once or not at all.
-inline int GhLsPipe_OpenUnix(const char* path, bool* denied) {
+// EACCES, a LiveSplit run as another user). Retries transient EAGAIN/EINPROGRESS up to timeoutMs (WaitNamedPipe parity).
+inline int GhLsPipe_OpenUnix(const char* path, int timeoutMs, bool* denied) {
 	struct sockaddr_un addr;
 	memset(&addr, 0, sizeof(addr));
 	addr.sun_family = AF_UNIX;
 	if (!path || !path[0] || strlen(path) >= sizeof(addr.sun_path))
 		return -1;
 	strcpy(addr.sun_path, path);
-	const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-	if (fd < 0)
-		return -1;
-	if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
+	const GhLsMs start = GhLsPipe_NowMs();
+	const GhLsMs limit = timeoutMs > 0 ? (GhLsMs)timeoutMs : 0;
+	for (;;) {
+		const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+		if (fd < 0)
+			return -1;
+		int rc = connect(fd, (struct sockaddr*)&addr, sizeof(addr));
+		int err = rc == 0 ? 0 : errno;
+		if (rc < 0 && err == EINPROGRESS) {
+			const GhLsMs spent = GhLsPipe_NowMs() - start;
+			const GhLsMs left = spent < limit ? (limit - spent) : 0;
+			if (GhLsPipe_Poll(fd, POLLOUT, left) == 1) {
+				socklen_t elen = sizeof(err);
+				if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 && err == 0)
+					rc = 0;
+			}
+		}
+		if (rc == 0) {
 #ifdef SO_PEERCRED
-		struct ucred cred;
-		socklen_t clen = sizeof(cred);
-		if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0 && cred.uid != geteuid()) {
+			struct ucred cred;
+			socklen_t clen = sizeof(cred);
+			if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0 && cred.uid != geteuid()) {
+				if (denied)
+					*denied = true;
+				close(fd);
+				return -1;
+			}
+#endif
+			if (denied)
+				*denied = false;
+			return fd;
+		}
+		close(fd);
+		if (err == EACCES || err == EPERM) {
 			if (denied)
 				*denied = true;
-			close(fd);
 			return -1;
 		}
-#endif
-		return fd;
+		if ((err == EAGAIN || err == EINTR) && (GhLsPipe_NowMs() - start) < limit) {
+			GhLsPipe_SleepMs(5);
+			continue;
+		}
+		return -1;
 	}
-	if (denied && (errno == EACCES || errno == EPERM))
-		*denied = true;
-	close(fd);
-	return -1;
 }
 
 // name: the TCP port of LiveSplit's server on 127.0.0.1, as text - tried after LiveSplit's own pipe
@@ -222,22 +246,24 @@ inline bool GhLsPipe_Open(GhLsPipe& p, const char* name, int timeoutMs, bool* de
 		*denied = false;
 	GhLsPipe_Close(p);
 	{
-		char path[108];
+		char path[108] = "";
 		const char* tmp = getenv("TMPDIR");
 		if (tmp && tmp[0] == '/' && strlen(tmp) + sizeof("/CoreFxPipe_LiveSplit") < sizeof(path)) {
 			strcpy(path, tmp);
 			const size_t len = strlen(path);
 			strcpy(path + len - (len > 1 && path[len - 1] == '/' ? 1 : 0), "/CoreFxPipe_LiveSplit");
-			const int fd = GhLsPipe_OpenUnix(path, denied);
+			const int fd = GhLsPipe_OpenUnix(path, timeoutMs, denied);
 			if (fd >= 0) {
 				p.h = fd;
 				return true;
 			}
 		}
-		const int fd = GhLsPipe_OpenUnix("/tmp/CoreFxPipe_LiveSplit", denied);
-		if (fd >= 0) {
-			p.h = fd;
-			return true;
+		if (strcmp(path, "/tmp/CoreFxPipe_LiveSplit") != 0) {
+			const int fd = GhLsPipe_OpenUnix("/tmp/CoreFxPipe_LiveSplit", timeoutMs, denied);
+			if (fd >= 0) {
+				p.h = fd;
+				return true;
+			}
 		}
 	}
 	const int port = atoi(name);

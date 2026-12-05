@@ -409,7 +409,7 @@ inline bool GhLsdWine_NativeLiveSplitRunning(unsigned selfPid) {
 }
 
 // GhLsdProbe_Run, and under Wine, when no LiveSplit.exe was found, the native LiveSplit through the attach block.
-inline int GhLsdProbe_Run(GhLsdProbe& p, const volatile GhLiveSplitAttach* attach) {
+inline int GhLsdProbe_RunWithAttach(GhLsdProbe& p, const volatile GhLiveSplitAttach* attach) {
 	const int status = GhLsdProbe_Run(p);
 	if (status != GH_LSD_NONE || !attach || !GhLsdWine_Is())
 		return status;

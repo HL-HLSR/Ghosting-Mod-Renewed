@@ -94,14 +94,17 @@ if [ -n "${INSTALL_DIR:-}" ]; then
     cp -v "$OUT_DIR/bin/client.so" "$INSTALL_DIR/ghostingmod/bin/client.so"
     cp -v "$OUT_DIR/bin/server.so" "$INSTALL_DIR/ghostingmod/bin/server.so"
 
-    echo "=== Installing 20th Anniversary VGUI assets to $INSTALL_DIR/ghostingmod ==="
-    mkdir -p "$INSTALL_DIR/ghostingmod/resource/ui" "$INSTALL_DIR/ghostingmod/scripts" "$INSTALL_DIR/ghostingmod/materials/vgui"
+    echo "=== Installing 20th Anniversary VGUI assets & mod cfgs to $INSTALL_DIR/ghostingmod ==="
+    mkdir -p "$INSTALL_DIR/ghostingmod/resource/ui" "$INSTALL_DIR/ghostingmod/scripts" "$INSTALL_DIR/ghostingmod/materials/vgui" "$INSTALL_DIR/ghostingmod/cfg"
     cp -rf "$REPO_ROOT/sp/game/mod_hl2/resource/"* "$INSTALL_DIR/ghostingmod/resource/"
     cp -f  "$REPO_ROOT/sp/game/mod_hl2/scripts/HudLayout.res" \
            "$REPO_ROOT/sp/game/mod_hl2/scripts/HudAnimations.txt" \
            "$REPO_ROOT/sp/game/mod_hl2/scripts/hud_textures.txt" \
            "$INSTALL_DIR/ghostingmod/scripts/"
     cp -rf "$REPO_ROOT/sp/game/mod_hl2/materials/vgui/"* "$INSTALL_DIR/ghostingmod/materials/vgui/"
+    for cfg in valve.rc sourceoptimizetool_autoload.cfg sourceoptimizetool_fast.cfg sourceghostingtool_autoload.cfg sourceghostingtool_fast.cfg; do
+        [ -f "$REPO_ROOT/sp/game/mod_hl2/cfg/$cfg" ] && cp -f "$REPO_ROOT/sp/game/mod_hl2/cfg/$cfg" "$INSTALL_DIR/ghostingmod/cfg/$cfg"
+    done
 
     if [ -f "$OUT_DIR/episodic/bin/client.so" ] || [ -f "$OUT_DIR/episodic/bin/server.so" ]; then
         mkdir -p "$INSTALL_DIR/bin/episodic"
@@ -116,15 +119,19 @@ if [ -n "${INSTALL_DIR:-}" ]; then
 
     for EP_DIR in episodic ep2; do
         if [ -d "$INSTALL_DIR/$EP_DIR" ]; then
-            echo "=== Installing VGUI assets to $INSTALL_DIR/$EP_DIR ==="
+            echo "=== Installing VGUI assets & mod cfgs to $INSTALL_DIR/$EP_DIR ==="
             mkdir -p "$INSTALL_DIR/$EP_DIR/resource/ui" "$INSTALL_DIR/$EP_DIR/scripts" \
-                     "$INSTALL_DIR/$EP_DIR/materials/vgui/chapters" "$INSTALL_DIR/$EP_DIR/materials/vgui/resource"
+                     "$INSTALL_DIR/$EP_DIR/materials/vgui/chapters" "$INSTALL_DIR/$EP_DIR/materials/vgui/resource" \
+                     "$INSTALL_DIR/$EP_DIR/cfg"
             cp -rf "$REPO_ROOT/sp/game/mod_episodic/resource/"* "$INSTALL_DIR/$EP_DIR/resource/"
             cp -f  "$REPO_ROOT/sp/game/mod_episodic/scripts/HudLayout.res" \
                    "$REPO_ROOT/sp/game/mod_episodic/scripts/HudAnimations.txt" \
                    "$REPO_ROOT/sp/game/mod_episodic/scripts/hud_textures.txt" \
                    "$INSTALL_DIR/$EP_DIR/scripts/"
             cp -rf "$REPO_ROOT/sp/game/mod_episodic/materials/vgui/resource/"* "$INSTALL_DIR/$EP_DIR/materials/vgui/resource/"
+            for cfg in valve.rc sourceoptimizetool_autoload.cfg sourceoptimizetool_fast.cfg sourceghostingtool_autoload.cfg sourceghostingtool_fast.cfg; do
+                [ -f "$REPO_ROOT/sp/game/mod_episodic/cfg/$cfg" ] && cp -f "$REPO_ROOT/sp/game/mod_episodic/cfg/$cfg" "$INSTALL_DIR/$EP_DIR/cfg/$cfg"
+            done
             if [ "$EP_DIR" = "ep2" ]; then
                 cp -rf "$REPO_ROOT/sp/game/mod_episodic/materials/vgui/ep2/chapters/"* "$INSTALL_DIR/$EP_DIR/materials/vgui/chapters/"
             else

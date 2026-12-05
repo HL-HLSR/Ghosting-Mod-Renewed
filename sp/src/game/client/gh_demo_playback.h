@@ -369,8 +369,11 @@ public:
         else {
             if(!GhDemoPath::PlaylistName(stem,file,sizeof(file)))return false;
             char nested[180];
-            if(GhDemoPath::PlaylistName(stem,nested,sizeof(nested),true)&&filesystem->FileExists(nested,"MOD"))
-                Q_strncpy(file,nested,sizeof(file));
+            if (GhDemoPath::PlaylistName(stem, nested, sizeof(nested), true)) {
+                Q_strlower(nested);
+                if (filesystem->FileExists(nested, "MOD"))
+                    Q_strncpy(file, nested, sizeof(file));
+            }
             Q_strlower(file);
             if(GhDemoPath::SessionFolder(stem)&&!filesystem->FileExists(file,"MOD")) {
                 char legacy[180];Q_snprintf(legacy,sizeof(legacy),"demos/%s.ghplaylist",stem);Q_strlower(legacy);
@@ -390,11 +393,12 @@ public:
                 char run[180]; int runs = 0;
                 if (NewestRun(stem, run, sizeof(run), &runs)) return LoadFile(run, NULL);
                 // Recordings from before dated folders: demos/myrun_NNN.ghplaylist.
-                char pattern[200], newest[160] = "";
-                Q_snprintf(pattern, sizeof(pattern), "demos/%s_*.ghplaylist", stem);
-                FileFindHandle_t find;
-                for (const char* found = filesystem->FindFirstEx(pattern, "MOD", &find); found; found = filesystem->FindNext(find))
-                    if (Q_stricmp(found, newest) > 0) Q_strncpy(newest, found, sizeof(newest));
+                char newest[160] = "";
+                const int stemLen = Q_strlen(stem);
+                FileFindHandle_t find = FILESYSTEM_INVALID_FIND_HANDLE;
+                for (const char* found = filesystem->FindFirstEx("demos/*.ghplaylist", "MOD", &find); found; found = filesystem->FindNext(find))
+                    if (Q_strnicmp(found, stem, stemLen) == 0 && found[stemLen] == '_' && Q_stricmp(found, newest) > 0)
+                        Q_strncpy(newest, found, sizeof(newest));
                 if (find != FILESYSTEM_INVALID_FIND_HANDLE) filesystem->FindClose(find);
                 if (newest[0]) Q_snprintf(file, sizeof(file), "demos/%s", newest);
                 else if (runs) {
@@ -748,12 +752,11 @@ private:
         out[0] = 0; *found = 0;
         if (!GhInput::SafeIdentifier(base, 149)) return false;
         // The file name generateFileName wrote: con -> _con (same buffer size, same cut).
-        char key[128], pattern[200];
+        char key[128];
         GhDemoPath::RunKey(base, key, sizeof(key));
-        Q_snprintf(pattern, sizeof(pattern), "runs/%s_*.run", key);
         std::vector<RunName> runs; std::vector<long> numbers;
-        FileFindHandle_t find;
-        for (const char* name = filesystem->FindFirstEx(pattern, "MOD", &find); name && runs.size() < 4096; name = filesystem->FindNext(find)) {
+        FileFindHandle_t find = FILESYSTEM_INVALID_FIND_HANDLE;
+        for (const char* name = filesystem->FindFirstEx("runs/*.run", "MOD", &find); name && runs.size() < 4096; name = filesystem->FindNext(find)) {
             RunName run; run.number = GhViewer::RunNumber(name, key);
             if (run.number < 0 || Q_strlen(name) + 5 >= (int)sizeof(run.file)) continue;
             Q_snprintf(run.file, sizeof(run.file), "runs/%s", name);

@@ -14,6 +14,7 @@
 //=============================================================================
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -175,6 +176,17 @@ inline int GhLsdProbe_Exe(const GhLsdProbe& p, unsigned pid, char* buf, int size
 }
 
 // Verify /proc/<pid>/exe (when readable) matches LiveSplit or dotnet and, for apphost LiveSplit, matches claimDir.
+inline bool GhLsdProbe_SameRealDir(const char* a, const char* b) {
+	if (GhLsAttach_SameDir(a, b))
+		return true;
+	if (!a || !b || !a[0] || !b[0])
+		return false;
+	char ra[PATH_MAX], rb[PATH_MAX];
+	if (realpath(a, ra) && realpath(b, rb))
+		return GhLsAttach_SameDir(ra, rb);
+	return false;
+}
+
 inline bool GhLsdProbe_ExeMatchesClaim(const GhLsdProbe& p, unsigned pid, const char* claimDir) {
 	char exe[GH_LSD_PATH];
 	if (GhLsdProbe_Exe(p, pid, exe, sizeof(exe)) <= 0)
@@ -194,7 +206,7 @@ inline bool GhLsdProbe_ExeMatchesClaim(const GhLsdProbe& p, unsigned pid, const 
 			return false;
 		memcpy(dir, exe, (size_t)len);
 		dir[len] = 0;
-		return !claimDir || !claimDir[0] || GhLsAttach_SameDir(dir, claimDir);
+		return !claimDir || !claimDir[0] || GhLsdProbe_SameRealDir(dir, claimDir);
 	}
 	return !strcmp(base, "dotnet") || !strncmp(base, "dotnet-", 7);
 }
@@ -217,7 +229,7 @@ inline int GhLsdProbe_RunLinux(GhLsdProbe& p, const volatile GhLiveSplitAttach* 
 		// The claim counts from a running LiveSplit whose command line (and /proc/<pid>/exe when readable)
 		// matches LiveSplit and the folder the claim gives.
 		if (size > 0 && GhLsAttach_IsLiveSplitCmdline(cmd, size, dir, sizeof(dir))
-			&& (!dir[0] || GhLsAttach_SameDir(dir, claim.lsDir))
+			&& (!dir[0] || GhLsdProbe_SameRealDir(dir, claim.lsDir))
 			&& GhLsdProbe_ExeMatchesClaim(p, claim.lsPid, claim.lsDir)) {
 			p.attachedPid = claim.lsPid;
 			snprintf(p.attachedDir, sizeof(p.attachedDir), "%s", claim.lsDir);

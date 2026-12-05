@@ -65,22 +65,22 @@ inline const char* GhLsd_RefusedText() {
 // The console text of a status: an English line, then a Russian one. The start
 // hint prints it as it is, a refused start after GhLsd_RefusedText.
 #ifndef _WIN32
-// Linux (2026-11-30): the same statuses, told with the native LiveSplit's names and causes. UTF-8 as it is:
-// gcc reads the source as UTF-8 (the octal escapes above are for VS2013's code page).
+// Linux (2026-11-30): the same statuses, told with the native LiveSplit's names and causes.
+// Octal UTF-8 escapes keep the header pure ASCII so VS2013 /W4 /WX never hits C4819 on DBCS locales.
 inline const char* GhLsd_ConsoleTextLinux(int status, bool sourceSplitDll) {
 	switch (status) {
 	case GH_LSD_NONE:
 		return "[LiveSplit] LiveSplit is not running. Start LiveSplit for Linux (github.com/kanoyo-git/LiveSplitLinux) with the SourceSplit component - runs will not start without it.\n"
-			"[LiveSplit] LiveSplit не запущен. Запустите LiveSplit для Linux (github.com/kanoyo-git/LiveSplitLinux) с компонентом SourceSplit - без него ран не начнётся.\n";
+			"[LiveSplit] LiveSplit \320\275\320\265 \320\267\320\260\320\277\321\203\321\211\320\265\320\275. \320\227\320\260\320\277\321\203\321\201\321\202\320\270\321\202\320\265 LiveSplit \320\264\320\273\321\217 Linux (github.com/kanoyo-git/LiveSplitLinux) \321\201 \320\272\320\276\320\274\320\277\320\276\320\275\320\265\320\275\321\202\320\276\320\274 SourceSplit - \320\261\320\265\320\267 \320\275\320\265\320\263\320\276 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
 	case GH_LSD_RUNNING:
 		if (!sourceSplitDll)
 			return "[LiveSplit] LiveSplit is running, but SourceSplit is not installed (no Components/LiveSplit.SourceSplit.Linux.dll next to LiveSplit). Install LiveSplit for Linux with its SourceSplit and add SourceSplit to the layout - runs will not start without it.\n"
-				"[LiveSplit] LiveSplit запущен, но SourceSplit не установлен (рядом с LiveSplit нет Components/LiveSplit.SourceSplit.Linux.dll). Установите LiveSplit для Linux с его SourceSplit и добавьте SourceSplit в макет - без него ран не начнётся.\n";
+				"[LiveSplit] LiveSplit \320\267\320\260\320\277\321\203\321\211\320\265\320\275, \320\275\320\276 SourceSplit \320\275\320\265 \321\203\321\201\321\202\320\260\320\275\320\276\320\262\320\273\320\265\320\275 (\321\200\321\217\320\264\320\276\320\274 \321\201 LiveSplit \320\275\320\265\321\202 Components/LiveSplit.SourceSplit.Linux.dll). \320\243\321\201\321\202\320\260\320\275\320\276\320\262\320\270\321\202\320\265 LiveSplit \320\264\320\273\321\217 Linux \321\201 \320\265\320\263\320\276 SourceSplit \320\270 \320\264\320\276\320\261\320\260\320\262\321\214\321\202\320\265 SourceSplit \320\262 \320\274\320\260\320\272\320\265\321\202 - \320\261\320\265\320\267 \320\275\320\265\320\263\320\276 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
 		return "[LiveSplit] LiveSplit is running, but SourceSplit is not attached to the game. Add SourceSplit to the LiveSplit layout and wait until it hooks the game (LiveSplit needs the right to read the game: right click > Auto-Splitter > Process & Module Inspector) - runs will not start without it.\n"
-			"[LiveSplit] LiveSplit запущен, но SourceSplit не подключён к игре. Добавьте SourceSplit в макет LiveSplit и дождитесь, пока он подключится к игре (LiveSplit нужно право читать игру: ПКМ > Auto-Splitter > Process & Module Inspector) - без него ран не начнётся.\n";
+			"[LiveSplit] LiveSplit \320\267\320\260\320\277\321\203\321\211\320\265\320\275, \320\275\320\276 SourceSplit \320\275\320\265 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275 \320\272 \320\270\320\263\321\200\320\265. \320\224\320\276\320\261\320\260\320\262\321\214\321\202\320\265 SourceSplit \320\262 \320\274\320\260\320\272\320\265\321\202 LiveSplit \320\270 \320\264\320\276\320\266\320\264\320\270\321\202\320\265\321\201\321\214, \320\277\320\276\320\272\320\260 \320\276\320\275 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\320\270\321\202\321\201\321\217 \320\272 \320\270\320\263\321\200\320\265 (LiveSplit \320\275\321\203\320\266\320\275\320\276 \320\277\321\200\320\260\320\262\320\276 \321\207\320\270\321\202\320\260\321\202\321\214 \320\270\320\263\321\200\321\203: \320\237\320\232\320\234 > Auto-Splitter > Process & Module Inspector) - \320\261\320\265\320\267 \320\275\320\265\320\263\320\276 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
 	case GH_LSD_UNCHECKED:
 		return "[LiveSplit] Could not check LiveSplit: /proc does not show its process (mounted with hidepid?). Run LiveSplit and the game as the same user - runs will not start until it can be checked.\n"
-			"[LiveSplit] Не удалось проверить LiveSplit: /proc не показывает его процесс (смонтирован с hidepid?). Запускайте LiveSplit и игру от одного пользователя - без проверки ран не начнётся.\n";
+			"[LiveSplit] \320\235\320\265 \321\203\320\264\320\260\320\273\320\276\321\201\321\214 \320\277\321\200\320\276\320\262\320\265\321\200\320\270\321\202\321\214 LiveSplit: /proc \320\275\320\265 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\320\265\321\202 \320\265\320\263\320\276 \320\277\321\200\320\276\321\206\320\265\321\201\321\201 (\321\201\320\274\320\276\320\275\321\202\320\270\321\200\320\276\320\262\320\260\320\275 \321\201 hidepid?). \320\227\320\260\320\277\321\203\321\201\320\272\320\260\320\271\321\202\320\265 LiveSplit \320\270 \320\270\320\263\321\200\321\203 \320\276\321\202 \320\276\320\264\320\275\320\276\320\263\320\276 \320\277\320\276\320\273\321\214\320\267\320\276\320\262\320\260\321\202\320\265\320\273\321\217 - \320\261\320\265\320\267 \320\277\321\200\320\276\320\262\320\265\321\200\320\272\320\270 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
 	default:
 		return 0;
 	}
@@ -185,10 +185,11 @@ inline bool GhLsd_PipeMissed(int& misses, bool attached, bool denied = false) {
 inline const char* GhLsd_PipeDeniedText() {
 #ifndef _WIN32
 	return "[LiveSplit] LiveSplit's pipe refuses the game (LiveSplit runs as another user?) - run both as the same user so the in-game timer can show LiveSplit's time.\n"
-		"[LiveSplit] Канал LiveSplit не пускает игру (LiveSplit запущен от другого пользователя?) - запускайте их от одного пользователя, чтобы игровой таймер мог показывать время LiveSplit.\n";
-#endif
+		"[LiveSplit] \320\232\320\260\320\275\320\260\320\273 LiveSplit \320\275\320\265 \320\277\321\203\321\201\320\272\320\260\320\265\321\202 \320\270\320\263\321\200\321\203 (LiveSplit \320\267\320\260\320\277\321\203\321\211\320\265\320\275 \320\276\321\202 \320\264\321\200\321\203\320\263\320\276\320\263\320\276 \320\277\320\276\320\273\321\214\320\267\320\276\320\262\320\260\321\202\320\265\320\273\321\217?) - \320\267\320\260\320\277\321\203\321\201\320\272\320\260\320\271\321\202\320\265 \320\270\321\205 \320\276\321\202 \320\276\320\264\320\275\320\276\320\263\320\276 \320\277\320\276\320\273\321\214\320\267\320\276\320\262\320\260\321\202\320\265\320\273\321\217, \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\274\320\276\320\263 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\321\202\321\214 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
+#else
 	return "[LiveSplit] LiveSplit runs as administrator and the game does not - run both the same way so the in-game timer can show LiveSplit's time.\n"
 		"[LiveSplit] LiveSplit \320\267\320\260\320\277\321\203\321\211\320\265\320\275 \320\276\321\202 \320\270\320\274\320\265\320\275\320\270 \320\260\320\264\320\274\320\270\320\275\320\270\321\201\321\202\321\200\320\260\321\202\320\276\321\200\320\260, \320\260 \320\270\320\263\321\200\320\260 \320\275\320\265\321\202 - \320\267\320\260\320\277\321\203\321\201\320\272\320\260\320\271\321\202\320\265 \320\270\321\205 \320\276\320\264\320\270\320\275\320\260\320\272\320\276\320\262\320\276, \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\274\320\276\320\263 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\321\202\321\214 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
+#endif
 }
 
 // gh_timer_mirror's hint, once a run: LiveSplit is attached and answers, our run has run 5 s (its own
@@ -217,10 +218,11 @@ inline const char* GhLsd_TimerIdleText() {
 inline const char* GhLsd_PipeHintText() {
 #ifndef _WIN32
 	return "[LiveSplit] LiveSplit is attached, but neither its pipe (CoreFxPipe_LiveSplit) nor its TCP server answers - update LiveSplit for Linux so the in-game timer shows LiveSplit's time.\n"
-		"[LiveSplit] LiveSplit подключён, но ни его канал (CoreFxPipe_LiveSplit), ни TCP-сервер не отвечают - обновите LiveSplit для Linux, чтобы игровой таймер показывал время LiveSplit.\n";
-#endif
+		"[LiveSplit] LiveSplit \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275, \320\275\320\276 \320\275\320\270 \320\265\320\263\320\276 \320\272\320\260\320\275\320\260\320\273 (CoreFxPipe_LiveSplit), \320\275\320\270 TCP-\321\201\320\265\321\200\320\262\320\265\321\200 \320\275\320\265 \320\276\321\202\320\262\320\265\321\207\320\260\321\216\321\202 - \320\276\320\261\320\275\320\276\320\262\320\270\321\202\320\265 LiveSplit \320\264\320\273\321\217 Linux, \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\320\273 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
+#else
 	return "[LiveSplit] LiveSplit is attached, but its pipe \\\\.\\pipe\\LiveSplit does not answer - update LiveSplit to the current version so the in-game timer shows LiveSplit's time.\n"
 		"[LiveSplit] LiveSplit \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275, \320\275\320\276 \320\265\320\263\320\276 \320\272\320\260\320\275\320\260\320\273 \\\\.\\pipe\\LiveSplit \320\275\320\265 \320\276\321\202\320\262\320\265\321\207\320\260\320\265\321\202 - \320\276\320\261\320\275\320\276\320\262\320\270\321\202\320\265 LiveSplit \320\264\320\276 \321\202\320\265\320\272\321\203\321\211\320\265\320\271 \320\262\320\265\321\200\321\201\320\270\320\270, \321\207\321\202\320\276\320\261\321\213 \320\270\320\263\321\200\320\276\320\262\320\276\320\271 \321\202\320\260\320\271\320\274\320\265\321\200 \320\277\320\276\320\272\320\260\320\267\321\213\320\262\320\260\320\273 \320\262\321\200\320\265\320\274\321\217 LiveSplit.\n";
+#endif
 }
 
 //=============================================================================
