@@ -816,6 +816,17 @@ static ConCommand gh_keyshud_reset("gh_keyshud_reset", GhKeysHudReset_f,
 static ConVar gh_keyshud_ver("gh_keyshud_ver", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE | FCVAR_HIDDEN),
 	"Internal: layout revision the keystroke display cvars were written by.");
 
+// The one-time update itself (see CHudKeystrokes::Paint for when). -ghrender runs it
+// before it pins the HUD settings (gh_demo_render.h).
+void GhKeysHud_MigrateLayout()
+{
+	if (gh_keyshud_ver.GetInt() < GH_KEYSHUD_LAYOUT_VERSION)
+	{
+		GhKeysHudReset_f();
+		gh_keyshud_ver.SetValue(GH_KEYSHUD_LAYOUT_VERSION);
+	}
+}
+
 //-----------------------------------------------------------------------------
 // Full keyboard view (gh_keyshud_full).
 //
@@ -1205,11 +1216,7 @@ void CHudKeystrokes::Paint()
 	// with the stale ones a moment later, and the version stamp stayed new - so
 	// the migration silently did nothing and never ran again. By the time
 	// anything paints, config.cfg is long since executed.
-	if (gh_keyshud_ver.GetInt() < GH_KEYSHUD_LAYOUT_VERSION)
-	{
-		GhKeysHudReset_f();
-		gh_keyshud_ver.SetValue(GH_KEYSHUD_LAYOUT_VERSION);
-	}
+	GhKeysHud_MigrateLayout();
 
 	// Watching a ghost in first person draws ITS keys. Before this the panel
 	// kept showing the spectator's own input - which while spectating only

@@ -1252,6 +1252,7 @@ void CHLClient::PostInit()
 void CHLClient::Shutdown( void )
 {
     g_GhDemoPlayback.Shutdown();
+    g_GhDemoRender.Shutdown();
     g_GhDemoRecorder.End(true);
     g_GhDemoRecorder.SetClock(NULL);
     g_GhDemoRecorder.ShutdownAddon();

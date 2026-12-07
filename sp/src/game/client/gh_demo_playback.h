@@ -6,6 +6,7 @@
 #include "gh_demo_viewer_state.h"
 #include "gh_demo_run_playlist.h"
 #include "gh_demo_restart_policy.h" // GhRun_StartsAtStartPoint
+#include "gh_hud_color.h" // GH_IsHudSettingName
 #ifdef WIN32
 #include <wincrypt.h>
 #pragma comment(lib, "advapi32.lib")
@@ -55,6 +56,8 @@ static ConVar gh_demo_align_view("gh_demo_align_view", "1", FCVAR_ARCHIVE | FCVA
     "Align local demo camera and viewmodel timing; restore engine settings after playback.");
 static bool GhDemoPlaylistFileExists(const char* file) { return filesystem->FileExists(file,"MOD"); }
 bool GhDemoRenderSwallow(const CCommand& command); // gh_demo_render.h
+bool GhDemoRenderPinning(); // gh_demo_render.h
+bool GhDemoViewSettling(); // prediction.cpp
 class CGhDemoRunReader {
 public:
     explicit CGhDemoRunReader(FileHandle_t file) : m_file(file),m_size(filesystem->Size(file)),m_position(0),m_at(0),m_count(0) {}
@@ -108,7 +111,7 @@ public:
     // Every presentation condition of this segment holds for the frame just drawn.
     bool FrameReady() const {
         return GhViewer::PresentationReady((unsigned)m_segmentGeneration,(unsigned)m_hudResetGeneration,
-            (unsigned)m_inputGeneration,(unsigned)m_hudPaintGeneration,(unsigned)m_readyGeneration);
+            (unsigned)m_inputGeneration,(unsigned)m_hudPaintGeneration,(unsigned)m_readyGeneration)&&!GhDemoViewSettling();
     }
     bool HashPending() const { return m_thread != NULL; }
     void Execute(const char* command) {
@@ -620,9 +623,10 @@ public:
             const unsigned world=(unsigned)GhPbLoad(&m_readyGeneration);
             // Without a decoded recorded usercmd the hold still ends after about
             // a second of this segment's rendered world (demos M5).
+            // The engine's opening view sweep (prediction.cpp) is not the segment's view yet.
             m_presentation.Observe(GhViewer::PresentationReady(generation,
                 (unsigned)GhPbLoad(&m_hudResetGeneration),(unsigned)GhPbLoad(&m_inputGeneration),
-                (unsigned)GhPbLoad(&m_hudPaintGeneration),world),generation&&world==generation,Plat_FloatTime());
+                (unsigned)GhPbLoad(&m_hudPaintGeneration),world)&&!GhDemoViewSettling(),generation&&world==generation,Plat_FloatTime());
         }
         if(m_active)ApplyAlignment();
         if(m_transition)m_transition->OwnerFrame(m_active&&m_presentation.Ready()&&engine->IsInGame()&&
@@ -1108,6 +1112,10 @@ private:
                 }
             }
             bool bad = (!Q_strnicmp(name, "gh_", 3) || !Q_strnicmp(name, "_gh", 3)) && Q_stricmp(name, "_ghrd");
+            // A HUD look setting (a config the runner executed while recording): -ghrender puts it back the
+            // moment a recording changes it (gh_demo_render.h, PinChanged), so there it changes nothing.
+            // A viewer's game still refuses it.
+            if (bad && GH_IsHudSettingName(name) && GhDemoRenderPinning()) bad = false;
             for (int i = 0; !bad && i < ARRAYSIZE(deny); ++i) bad = !Q_stricmp(name, deny[i]);
             if (!Q_stricmp(name, "exec") && args.ArgC() > 1) {
                 // the engine's own map-load configs are harmless

@@ -1764,27 +1764,48 @@ void CPrediction::GetViewOrigin( Vector& org )
 // Purpose: 
 // Input  : org - 
 //-----------------------------------------------------------------------------
+// gh: this frame's demo view is still the engine's sweep from the world origin (SetViewOrigin), not
+// the runner's: the viewer keeps its transition over it and -ghrender does not take the frame.
+static bool s_bGhDemoViewSettling = false;
+bool GhDemoViewSettling() { return s_bGhDemoViewSettling && engine->IsPlayingDemo(); }
+
 void CPrediction::SetViewOrigin( Vector& org )
 {
 	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
 	if ( !player )
 		return;
 
-	// gh: a demo segment recorded at a load has signon frames with an empty cmdinfo (origin
-	// 0,0,0) whose ticks fall between its first packets, and the engine's demo view
-	// interpolation then moves the player out of the world origin for ~0.1 s. Such a point
-	// lies on the line from 0,0,0 to where the network puts the player: keep that position.
+	// gh: a demo segment recorded at a load opens with signon frames whose cmdinfo is empty (origin
+	// and angles 0,0,0), and the engine's demo view interpolation then sweeps the view from the world
+	// origin to the first real packet for ~0.15 s. Such a point lies on the line from 0,0,0 to where
+	// the network puts the player: keep that position.
 	if ( engine->IsPlayingDemo() )
 	{
+		static Vector s_vecLast( 0, 0, 0 ); // the engine's sample before this one
+		const Vector last = s_vecLast;
+		s_vecLast = org;
+		bool bSweep = false;
 		const Vector net = player->GetNetworkOrigin();
 		const float flNet2 = net.LengthSqr();
 		if ( flNet2 > 64.0f * 64.0f )
 		{
 			const float s = DotProduct( org, net ) / flNet2;
-			if ( s > -0.01f && s < 0.98f && ( org - net ).Length() > 32.0f &&
-				( org - net * s ).Length() < 0.02f * sqrtf( flNet2 ) + 1.0f )
-				return;
+			bSweep = s > -0.01f && s < 0.98f && ( org - net ).Length() > 32.0f &&
+				( org - net * s ).Length() < 0.02f * sqrtf( flNet2 ) + 1.0f;
 		}
+		// The sweep's last sample can be within 2% of its end, too close to the player for the test
+		// above and still tens of units off. It follows a sweep sample and is that sample times a
+		// number, to float rounding; the runner's own movement is not.
+		if ( !bSweep && s_bGhDemoViewSettling && engine->GetDemoPlaybackTick() < 66 && ( org - last ).LengthSqr() > 0.01f )
+		{
+			const double x = (double)org.y * last.z - (double)org.z * last.y;
+			const double y = (double)org.z * last.x - (double)org.x * last.z;
+			const double z = (double)org.x * last.y - (double)org.y * last.x;
+			bSweep = x * x + y * y + z * z < 1e-10 * (double)org.LengthSqr() * (double)last.LengthSqr();
+		}
+		s_bGhDemoViewSettling = bSweep;
+		if ( bSweep )
+			return;
 	}
 
 	player->SetLocalOrigin( org );

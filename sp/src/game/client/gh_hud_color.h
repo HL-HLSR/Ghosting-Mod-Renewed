@@ -72,4 +72,8 @@ bool GH_ShouldPaintHudLabels();
 // word is redundant with the number, the icon is not.
 bool GH_ShouldPaintHudIcons();
 
+// True for the name of a HUD look or layout setting (the gh_hud_reset list).
+// Only compares names: safe on any thread.
+bool GH_IsHudSettingName( const char *pszName );
+
 #endif // GH_HUD_COLOR_H

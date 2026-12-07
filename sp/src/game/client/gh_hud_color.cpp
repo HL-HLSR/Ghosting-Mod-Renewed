@@ -525,6 +525,16 @@ static const char *s_pszHudConVars[] =
 	"gh_keyshud_wheel", "gh_keyshud_mouse", "gh_keyshud_mouse_scale",
 };
 
+bool GH_IsHudSettingName( const char *pszName )
+{
+	for ( int i = 0; pszName && i < ARRAYSIZE( s_pszHudConVars ); i++ )
+	{
+		if ( !Q_stricmp( pszName, s_pszHudConVars[i] ) )
+			return true;
+	}
+	return false;
+}
+
 static void GhHud_Reset_f( void )
 {
 	int nChanged = 0;

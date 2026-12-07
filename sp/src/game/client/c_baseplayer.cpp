@@ -1007,9 +1007,12 @@ void C_BasePlayer::OnDataChanged( DataUpdateType_t updateType )
 		render->SetAreaState( m_Local.m_chAreaBits, m_Local.m_chAreaPortalBits );
 
 		// Check for Ammo pickups.
+		// gh: the update that creates a demo's player carries the ammo the runner already had; a real load
+		// puts those counts in m_iOldAmmo first (OnRestore), a demo has no such step. Not pickups.
+		const bool bDemoBaseline = updateType == DATA_UPDATE_CREATED && engine->IsPlayingDemo();
 		for ( int i = 0; i < MAX_AMMO_TYPES; i++ )
 		{
-			if ( GetAmmoCount(i) > m_iOldAmmo[i] )
+			if ( GetAmmoCount(i) > m_iOldAmmo[i] && !bDemoBaseline )
 			{
 				// Don't add to ammo pickup if the ammo doesn't do it
 				const FileWeaponInfo_t *pWeaponData = gWR.GetWeaponFromAmmo(i);

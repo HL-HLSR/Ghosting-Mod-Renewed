@@ -83,6 +83,43 @@ private:
     float m_low;
 };
 
+// After a load the runner's game drew its first frames many ticks apart (the load's hitches): the demo
+// has no view between them, and playback holds or slides one across the gap and then jumps. The local
+// player's tick base tells: it stays through such a gap and steps at its end. The segment is at the
+// run's pace from the second step on (the first is the first packet after the signon data), or from a
+// step no longer than a frame's.
+class SegmentPace {
+public:
+    SegmentPace() { Reset(); }
+    void Reset() { m_tick=-1;m_steps=0;m_paced=false; }
+    bool Paced(int tickBase) {
+        if(!m_paced&&m_tick>=0&&tickBase>m_tick)m_paced=tickBase-m_tick<=3||++m_steps>=2;
+        m_tick=tickBase;
+        return m_paced;
+    }
+private:
+    int m_tick,m_steps;bool m_paced;
+};
+
+// The runner's game can also stop for a moment a few frames after a load: the run timer steps by far more
+// than a frame's time, and the view comes back turned by what the mouse did meanwhile. Stopped() is true
+// for the frame with such a step and for the one after it: a segment that has only begun starts after them.
+class SegmentStop {
+public:
+    SegmentStop() { Reset(); }
+    void Reset() { m_known=false;m_timer=0;m_skip=0; }
+    bool Stopped(bool known,float timer,int fps) {
+        if(known) {
+            if(m_known&&timer-m_timer>0.2f+1.0f/fps)m_skip=2;
+            m_known=true;m_timer=timer;
+        }
+        if(!m_skip)return false;
+        --m_skip;return true;
+    }
+private:
+    bool m_known;float m_timer;int m_skip;
+};
+
 // Output frame k lasts [Boundary(k), Boundary(k+1)) samples.
 inline long long Boundary(long long frame,int rate,int fps) { return frame*rate/fps; }
 
