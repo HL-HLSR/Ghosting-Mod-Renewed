@@ -206,6 +206,9 @@ static void GhNotice_OpenUrl(int url)
 #endif
 }
 
+// The main menu's link marks (gh_mainmenu.cpp) open theirs the same way.
+void GhNotice_OpenLink(int url) { GhNotice_OpenUrl(url); }
+
 //-----------------------------------------------------------------------------
 // The environment the HLSR launcher gives the game. Both values stay in this
 // function's buffers and are wiped; neither is logged or stored.

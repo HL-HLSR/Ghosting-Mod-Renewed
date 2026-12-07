@@ -30,10 +30,12 @@
 #define GH_NOTICE_ID_MAX			64		// characters in an id
 #define GH_NOTICE_SEEN_HEADER		"// Ghosting Mod Renewed: notices the player chose not to see again, one id per line.\n"
 
-// The links the notice can open. Nothing else is ever opened.
+// The links the game can open. Nothing else is ever opened. The notice's text holds the first
+// GH_NOTICE_URL_COUNT of them; the repository is the main menu's (its Discord and GitHub marks).
 #define GH_NOTICE_URL_HLSR_INDEX	0
 #define GH_NOTICE_URL_DISCORD_INDEX	1
 #define GH_NOTICE_URL_COUNT			2
+#define GH_NOTICE_URL_GITHUB_INDEX	2
 
 // Font sizes the fit chooses from (pixels, Tahoma).
 #define GH_NOTICE_FONT_MIN			10
@@ -43,6 +45,7 @@ inline const char* GhNotice_Url(int index) {
 	switch (index) {
 	case GH_NOTICE_URL_HLSR_INDEX: return "https://hlsr.pro";
 	case GH_NOTICE_URL_DISCORD_INDEX: return "https://discord.com/invite/8Np6brWBuz";
+	case GH_NOTICE_URL_GITHUB_INDEX: return "https://github.com/prolert/Ghosting-Mod-Renewed";
 	default: return NULL;
 	}
 }

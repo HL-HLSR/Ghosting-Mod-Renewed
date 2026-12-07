@@ -20,6 +20,8 @@
 #include "gh_mainmenu.h"
 #include "gh_episodes.h"
 #include "gh_serverlist.h"
+#include "gh_notice_logic.h"	// the links the game opens (GhNotice_Url)
+#include "gh_social_icons.h"
 
 #include "GameUI/IGameUI.h"
 #include "ienginevgui.h"
@@ -441,6 +443,63 @@ private:
 };
 
 //-----------------------------------------------------------------------------
+// A link mark under the menu (Discord, GitHub): the bitmap of gh_social_icons.h,
+// amber under the cursor, its link opened with a left click.
+//-----------------------------------------------------------------------------
+void GhNotice_OpenLink( int url );	// gh_notice.cpp
+
+class CGhSocialIcon : public Panel
+{
+	DECLARE_CLASS_SIMPLE( CGhSocialIcon, Panel );
+public:
+	CGhSocialIcon( Panel *pParent, const char *pszName, const unsigned char *pAlpha, int nUrl )
+		: BaseClass( pParent, pszName ), m_pAlpha( pAlpha ), m_nUrl( nUrl ), m_nTexture( -1 ), m_bHover( false )
+	{
+		SetPaintBackgroundEnabled( false );
+		SetPaintBorderEnabled( false );
+		SetKeyBoardInputEnabled( false );
+		SetMouseInputEnabled( true );
+		SetCursor( dc_hand );
+	}
+
+	virtual void Paint()
+	{
+		if ( m_nTexture < 0 )
+		{
+			// White, the glyph's coverage as alpha: the draw colour tints it.
+			static unsigned char rgba[GH_SOCIAL_ICON_SIZE * GH_SOCIAL_ICON_SIZE * 4];
+			for ( int i = 0; i < GH_SOCIAL_ICON_SIZE * GH_SOCIAL_ICON_SIZE; ++i )
+			{
+				rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = 255;
+				rgba[i * 4 + 3] = m_pAlpha[i];
+			}
+			m_nTexture = surface()->CreateNewTextureID( true /*procedural*/ );
+			surface()->DrawSetTextureRGBA( m_nTexture, rgba, GH_SOCIAL_ICON_SIZE, GH_SOCIAL_ICON_SIZE, 1 /*hardwareFilter*/, true /*forceReload*/ );
+		}
+		surface()->DrawSetTexture( m_nTexture );
+		if ( m_bHover && IsCursorOver() )	// the menu can hide under the cursor, and no exit comes then
+			surface()->DrawSetColor( 255, 192, 64, 255 );
+		else
+			surface()->DrawSetColor( 255, 255, 255, 190 );
+		surface()->DrawTexturedRect( 0, 0, GetWide(), GetTall() );
+	}
+
+	virtual void OnCursorEntered() { m_bHover = true; Repaint(); }
+	virtual void OnCursorExited() { m_bHover = false; Repaint(); }
+	virtual void OnMousePressed( MouseCode code )
+	{
+		if ( code == MOUSE_LEFT )
+			GhNotice_OpenLink( m_nUrl );
+	}
+
+private:
+	const unsigned char *m_pAlpha;
+	int m_nUrl;
+	int m_nTexture;
+	bool m_bHover;
+};
+
+//-----------------------------------------------------------------------------
 // Main Menu & Pause Menu panel (20th Anniversary Desktop VGUI)
 //-----------------------------------------------------------------------------
 class CGhMainMenuPanel : public EditablePanel
@@ -511,6 +570,8 @@ public:
 		}
 
 		GhEpisodes_Query( m_Avail );
+		m_pSocial[0] = new CGhSocialIcon( this, "GhMenuDiscord", g_GhSocialIconDiscord, GH_NOTICE_URL_DISCORD_INDEX );
+		m_pSocial[1] = new CGhSocialIcon( this, "GhMenuGitHub", g_GhSocialIconGitHub, GH_NOTICE_URL_GITHUB_INDEX );
 		RebuildItems();
 		UpdateBoundsAndVisibility();
 	}
@@ -1194,6 +1255,11 @@ private:
 			pBtn->SetBounds( x, y, itemW, itemH );
 			y += itemH;
 		}
+
+		// The link marks: in the stack's column, inside the margin under it.
+		const int iconSize = Scale( 13 );
+		for ( int i = 0; i < ARRAYSIZE( m_pSocial ); ++i )
+			m_pSocial[i]->SetBounds( x + i * ( iconSize + Scale( 8 ) ), screenH - bottomMargin + ( bottomMargin - iconSize ) / 2, iconSize, iconSize );
 	}
 
 	void MoveSelection( int delta )
@@ -1225,6 +1291,8 @@ private:
 			if ( m_Items[i].pButton )
 				m_Items[i].pButton->SetAlpha( nAlpha );
 		}
+		for ( int i = 0; i < ARRAYSIZE( m_pSocial ); ++i )
+			m_pSocial[i]->SetAlpha( nAlpha );
 	}
 
 	void ResetFade( float flDuration )
@@ -1403,6 +1471,7 @@ private:
 	int m_nLastScreenH;
 
 	CUtlVector<MenuEntry_t> m_Items;
+	CGhSocialIcon *m_pSocial[2];	// Discord, GitHub
 	DHANDLE<QueryBox> m_hConfirmMainMenu;
 };
 
