@@ -92,7 +92,7 @@ public:
         m_restoreAutorecord(false), m_previousAutorecord(0), m_allowCommands(false),
         m_stopObserved(false), m_playedAny(false), m_segmentGeneration(0),m_readyGeneration(0),
         m_hudResetGeneration(0),m_hudPaintGeneration(0),m_inputGeneration(0),
-        m_restoreSpeed(false), m_restoreFocusSleep(false), m_restoringScale(false),
+        m_restoreSpeed(false), m_restoreFocusSleep(false), m_restoringScale(false), m_worldHeld(false),
         m_end(NULL), m_endIndex(0), m_checkCode("SEGMENT_CHANGED"),
         m_last(0), m_rangeFirst(0), m_rangeLast((size_t)-1), m_menuSeen(false), m_launchAt(0),
         m_seekStage(SEEK_NONE), m_seekTick(0), m_seekCoarse(0), m_seekFrames(0), m_seekLast(0), m_seekSeen(0), m_seekSince(0), m_seekUntil(0),
@@ -233,8 +233,10 @@ public:
         RestoreRollback();
         RestoreViewerSettings();
         if (stop && playing && engine->IsPlayingDemo()) Execute("stopdemo");
+        RestoreWorld(!engine->IsPlayingDemo()); // a demo that still plays gives the world back again at its stop
     }
     void Shutdown() {
+        m_worldHeld = false; // the game is closing: its cvars go with it
         Cancel(false);
         // The hash worker owns only this object, OS handles and a bounded read;
         // finish before client.dll is unloaded, never while advancing playback.
@@ -249,6 +251,7 @@ public:
     // legacy rollback the local player is drawn at another time than the props, so a held
     // prop trails behind it and jumps (4 units on average, up to 71, at 700 u/s).
     void OnStarted(const char* demo) {
+        HoldWorld();
         m_presentation.Clear();GhPbExch(&m_readyGeneration,0);
         // What this demo recorded that playback never runs (RecordedCommand): a playlist's segment was scanned
         // by its hash worker; any other demo (playdemo, timedemo, startdemos) is scanned here, before it plays.
@@ -293,7 +296,8 @@ public:
         if (m_active && m_waiting && m_started) {
             m_stopObserved=true; m_presentation.Clear();
             if(ThreadInMainThread()&&m_transition)m_transition->Hold(true); // a segment ended: a new transition
-        }
+            if (m_navigation.Pending()) RestoreWorld(false); // the viewer left this segment for another
+        } else RestoreWorld(true); // a plain demo's stop, or a cancelled playlist's (a new one may be active by now)
         if (!m_active) RestoreRollback();
     }
     bool AlignView() const { return m_active && gh_demo_align_view.GetBool(); }
@@ -747,7 +751,7 @@ public:
         // already found - bad records, gaps, detections - stays (demos M1).
         g_GhDemoRdView.Reanchor();
         m_stopObserved=false; m_presentation.Clear();
-        if(engine->IsPlayingDemo())Execute("stopdemo");
+        if(engine->IsPlayingDemo())Execute("stopdemo"); else RestoreWorld(false);
         if (m_transition) m_transition->Hold(true); // a step: a new transition
     }
     void Update() {
@@ -950,6 +954,24 @@ private:
         ConVarRef sleep("engine_no_focus_sleep",true);
         if(m_restoreFocusSleep&&sleep.IsValid()&&sleep.GetInt()==0)sleep.SetValue(m_previousFocusSleep);
         m_restoreFocusSleep=false;
+    }
+    // A demo runs its recorded console commands on the viewer's game. The shipped d3_citadel_05 and d3_breen_01
+    // fast-forward their rides: "sv_cheats 1" and "host_timescale 10" at a ride's start, both back at its end. A
+    // viewer who left a ride halfway (a seek, a step, a stop) never played that end, and both stayed: on the
+    // segment gone to, and on the viewer's own game afterwards. So what the viewer had when a demo began comes
+    // back when the viewer leaves a demo. A segment that ends by itself hands its values to the next one, as the
+    // recording did; a seek into a ride gets them from the commands the skip runs.
+    void HoldWorld() {
+        ConVarRef cheats("sv_cheats"), scale("host_timescale");
+        if (m_worldHeld || !cheats.IsValid() || !scale.IsValid()) return;
+        m_worldCheats = cheats.GetBool(); m_worldScale = scale.GetFloat(); m_worldHeld = true;
+    }
+    void RestoreWorld(bool end) { // end: the playback is over, the next demo holds anew
+        if (!m_worldHeld) return;
+        m_worldHeld = !end;
+        ConVarRef cheats("sv_cheats"), scale("host_timescale");
+        if (scale.GetFloat() != m_worldScale) scale.SetValue(m_worldScale);
+        if (cheats.GetBool() != m_worldCheats) cheats.SetValue(m_worldCheats);
     }
     void RestoreRollback() {
         if (!m_restoreRollback) return;
@@ -1387,6 +1409,8 @@ private:
     bool m_restoreSpeed,m_restoreFocusSleep;
     char m_previousFocusSleep[64];
     bool m_restoringScale;
+    bool m_worldHeld, m_worldCheats;      // the viewer's own sv_cheats and host_timescale, held while a demo plays
+    float m_worldScale;
     const char* m_end; size_t m_endIndex; // the first ending of this playlist
     const char* volatile m_checkCode;     // the hash worker's error code
     size_t m_last;                        // the last entry to play (the playlist's unless SetRange)
