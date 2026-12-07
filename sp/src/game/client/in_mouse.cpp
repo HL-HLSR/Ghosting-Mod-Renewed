@@ -698,6 +698,32 @@ void CInput::MouseMove( CUserCmd *cmd )
 }
 
 //-----------------------------------------------------------------------------
+// gh: the demo viewer's cameras (view.cpp, gh_demo_bar.h). The mouse turns these angles by the viewer's own
+// sensitivity, acceleration, m_yaw and m_pitch, as it turns the view in the viewer's own game. It is MouseMove
+// without the player the demo plays. The cameras went through ExtraMouseSample before, which also ran that
+// player's +left and +right, and let its vehicle, a frozen player and a dead one hold the angles.
+//-----------------------------------------------------------------------------
+void CInput::ViewerMouseLook( QAngle &angles )
+{
+	if ( !m_fMouseActive || m_fCameraInterceptingMouse || vgui::surface()->IsCursorVisible() )
+		return;
+
+	CheckMouseAcclerationVars();
+
+	float mx, my, x, y;
+	AccumulateMouse();
+	GetAccumulatedMouseDeltasAndResetAccumulators( &mx, &my );
+	GetMouseDelta( mx, my, &x, &y );
+
+	ScaleMouse( &x, &y );	// the game's own rule: less while the picture is zoomed, and the cameras show the recorded zoom
+
+	angles[YAW] = AngleNormalize( angles[YAW] - m_yaw.GetFloat() * x );
+	angles[PITCH] = clamp( angles[PITCH] + m_pitch->GetFloat() * y, -cl_pitchup.GetFloat(), cl_pitchdown.GetFloat() );
+
+	ResetMouse();
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *mx - 
 //			*my - 

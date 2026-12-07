@@ -8,6 +8,8 @@
 //   left mouse button    the camera: the recorded view, around the player, free
 //   right mouse button   a cursor in the middle of the screen, for the bar's buttons and its timeline
 //   Shift+F2             hides and shows the bar (the engine's demoui command, GhostClient.cpp)
+// In the free camera W, A, S, D fly it, Shift flies it faster, and the wheel sets that camera's speed in place
+// of the playback's.
 // Going back in a demo is the engine loading it again, so every step back takes a moment.
 // Included by cdll_client_int.cpp after gh_demo_playback.h and gh_demo_render.h.
 #include <vgui/IInput.h>
@@ -22,16 +24,17 @@ static ConVar gh_demo_bar("gh_demo_bar", "1", FCVAR_ARCHIVE | FCVAR_DONTRECORD,
 namespace GhBar {
 enum { CAM_RECORDED, CAM_ORBIT, CAM_FREE, CAM_COUNT };
 enum { HELP_ROWS = 9 };
-enum { T_CAM_RECORDED, T_CAM_ORBIT, T_CAM_FREE, T_TICK, T_LOADING, T_NOTE_BACK, T_NOTE_FREE, T_KEYS, T_COUNT = T_KEYS + HELP_ROWS * 2 };
+enum { T_CAM_RECORDED, T_CAM_ORBIT, T_CAM_FREE, T_FREE, T_TICK, T_LOADING, T_NOTE_BACK, T_NOTE_FREE, T_KEYS, T_COUNT = T_KEYS + HELP_ROWS * 2 };
 // English, Russian (UTF-8). From T_KEYS on: a key, then what it does. Escapes keep this file ASCII.
 static const char* const kText[T_COUNT][2] = {
     { "First person", "\xD0\x9E\xD1\x82 \xD0\xBF\xD0\xB5\xD1\x80\xD0\xB2\xD0\xBE\xD0\xB3\xD0\xBE \xD0\xBB\xD0\xB8\xD1\x86\xD0\xB0" }, // T_CAM_RECORDED
     { "Orbit", "\xD0\x92\xD0\xBE\xD0\xBA\xD1\x80\xD1\x83\xD0\xB3 \xD0\xB8\xD0\xB3\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB0" }, // T_CAM_ORBIT
     { "Free camera", "\xD0\xA1\xD0\xB2\xD0\xBE\xD0\xB1\xD0\xBE\xD0\xB4\xD0\xBD\xD0\xB0\xD1\x8F \xD0\xBA\xD0\xB0\xD0\xBC\xD0\xB5\xD1\x80\xD0\xB0" }, // T_CAM_FREE
+    { "Free", "\xD0\xA1\xD0\xB2\xD0\xBE\xD0\xB1\xD0\xBE\xD0\xB4\xD0\xBD\xD0\xB0\xD1\x8F" }, // T_FREE: the free camera on its chip once the wheel has changed its speed
     { "tick", "\xD1\x82\xD0\xB8\xD0\xBA" }, // T_TICK
     { "loading", "\xD0\xB7\xD0\xB0\xD0\xB3\xD1\x80\xD1\x83\xD0\xB7\xD0\xBA\xD0\xB0" }, // T_LOADING
     { "Going back loads the demo again, so it takes a few seconds.", "\xD0\x9F\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBC\xD0\xBE\xD1\x82\xD0\xBA\xD0\xB0 \xD0\xBD\xD0\xB0\xD0\xB7\xD0\xB0\xD0\xB4 \xD0\xB7\xD0\xB0\xD0\xB3\xD1\x80\xD1\x83\xD0\xB6\xD0\xB0\xD0\xB5\xD1\x82 \xD0\xB4\xD0\xB5\xD0\xBC\xD0\xBA\xD1\x83 \xD0\xB7\xD0\xB0\xD0\xBD\xD0\xBE\xD0\xB2\xD0\xBE, \xD1\x8D\xD1\x82\xD0\xBE \xD0\xBD\xD0\xB5\xD1\x81\xD0\xBA\xD0\xBE\xD0\xBB\xD1\x8C\xD0\xBA\xD0\xBE \xD1\x81\xD0\xB5\xD0\xBA\xD1\x83\xD0\xBD\xD0\xB4." }, // T_NOTE_BACK
-    { "In the free camera W, A, S, D move it and Shift speeds it up.", "\xD0\x92 \xD1\x81\xD0\xB2\xD0\xBE\xD0\xB1\xD0\xBE\xD0\xB4\xD0\xBD\xD0\xBE\xD0\xB9 \xD0\xBA\xD0\xB0\xD0\xBC\xD0\xB5\xD1\x80\xD0\xB5 W, A, S, D \xD0\xB4\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD1\x8E\xD1\x82 \xD0\xB5\xD1\x91, Shift \xD1\x83\xD1\x81\xD0\xBA\xD0\xBE\xD1\x80\xD1\x8F\xD0\xB5\xD1\x82." }, // T_NOTE_FREE
+    { "In the free camera W, A, S, D move it, the wheel sets its speed, Shift makes it faster.", "\xD0\x92 \xD1\x81\xD0\xB2\xD0\xBE\xD0\xB1\xD0\xBE\xD0\xB4\xD0\xBD\xD0\xBE\xD0\xB9 \xD0\xBA\xD0\xB0\xD0\xBC\xD0\xB5\xD1\x80\xD0\xB5 W, A, S, D \xD0\xB4\xD0\xB2\xD0\xB8\xD0\xB3\xD0\xB0\xD1\x8E\xD1\x82 \xD0\xB5\xD1\x91, \xD0\xBA\xD0\xBE\xD0\xBB\xD0\xB5\xD1\x81\xD0\xBE \xD0\xBC\xD0\xB5\xD0\xBD\xD1\x8F\xD0\xB5\xD1\x82 \xD1\x81\xD0\xBA\xD0\xBE\xD1\x80\xD0\xBE\xD1\x81\xD1\x82\xD1\x8C \xD0\xBF\xD0\xBE\xD0\xBB\xD1\x91\xD1\x82\xD0\xB0, Shift \xD1\x83\xD1\x81\xD0\xBA\xD0\xBE\xD1\x80\xD1\x8F\xD0\xB5\xD1\x82." }, // T_NOTE_FREE
     { "Space", "\xD0\x9F\xD1\x80\xD0\xBE\xD0\xB1\xD0\xB5\xD0\xBB" }, // keys
     { "Play or pause", "\xD0\x92\xD0\xBE\xD1\x81\xD0\xBF\xD1\x80\xD0\xBE\xD0\xB8\xD0\xB7\xD0\xB2\xD0\xB5\xD0\xB4\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xB5 \xD0\xB8 \xD0\xBF\xD0\xB0\xD1\x83\xD0\xB7\xD0\xB0" },
     { "R", "R" },
@@ -62,6 +65,10 @@ inline const wchar_t* Tr(int id) {
 }
 
 static int s_camera = CAM_RECORDED;
+// The free camera's speed, the wheel's while that camera is on: times its base, 320 units a second.
+enum { FLY_NORMAL = 2 };
+static const float kFly[] = { 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f };
+static int s_fly = FLY_NORMAL;
 static bool s_hidden = false, s_cursor = false, s_help = false;
 static bool s_anchor = false; static double s_anchorUntil = 0; static char s_anchorMap[32] = "";
 
@@ -132,6 +139,16 @@ inline void Speed(int direction) {
         const float step = steps[direction > 0 ? k : ARRAYSIZE(steps) - 1 - k];
         if (direction > 0 ? step > now + 0.001f : step < now - 0.001f) { g_GhDemoPlayback.Speed(step); return; }
     }
+}
+// The wheel: the free camera's own speed while that camera is on, the playback's otherwise.
+inline void Wheel(int direction) {
+    if (s_camera == CAM_FREE) s_fly = clamp(s_fly + direction, 0, (int)ARRAYSIZE(kFly) - 1);
+    else Speed(direction);
+}
+// The camera's name on its chip. The free one shows its speed once the wheel has changed it.
+inline void CameraName(int camera, int fly, wchar_t* out, int chars) {
+    if (camera == CAM_FREE && fly != FLY_NORMAL) V_snwprintf(out, chars, L"%ls x%g", Tr(T_FREE), kFly[fly]);
+    else V_snwprintf(out, chars, L"%ls", Tr(T_CAM_RECORDED + camera));
 }
 // From where the demo is, a number of ticks on or back, into the segment after or before when it runs out.
 inline void SeekTicks(int delta) {
@@ -216,7 +233,7 @@ protected:
         Click(x, y);
     }
     virtual void OnMouseDoublePressed(vgui::MouseCode code) { OnMousePressed(code); } // two quick presses are two
-    virtual void OnMouseWheeled(int delta) { GhBar::Speed(delta > 0 ? 1 : -1); }
+    virtual void OnMouseWheeled(int delta) { GhBar::Wheel(delta > 0 ? 1 : -1); }
     virtual void OnCursorMoved(int x, int y) { m_hover = HitAt(x, y); m_hoverX = x; }
     virtual void OnCursorExited() { m_hover = HIT_NONE; }
     virtual void Paint() {
@@ -287,7 +304,7 @@ protected:
             if (m_hover == hit || hit == HIT_CAMERA) { Colour(255, 255, 255, m_hover == hit ? 48 : 22); Round(r, U(3)); }
             const int cx = (r.x0 + r.x1) / 2, bright = m_hover == hit ? 255 : 228;
             Colour(bright, bright, bright, 255);
-            if (hit == HIT_CAMERA) Text(tiny, cx - Wide(tiny, Tr(T_CAM_RECORDED + s_camera)) / 2, row, Tr(T_CAM_RECORDED + s_camera), bright, s_camera != CAM_RECORDED);
+            if (hit == HIT_CAMERA) { CameraName(s_camera, s_fly, text, ARRAYSIZE(text)); Text(tiny, cx - Wide(tiny, text) / 2, row, text, bright, s_camera != CAM_RECORDED); }
             else if (hit == HIT_HELP) Text(normal, cx - Wide(normal, L"?") / 2, row, L"?", bright, s_help);
             else Glyph(hit == HIT_PLAY && !g_GhDemoPlayback.Paused() ? G_PAUSE : glyphs[hit], cx - m_cell / 2, r.y0);
         }
@@ -319,6 +336,8 @@ private:
         int chip = U(20);
         const vgui::HFont tiny = Font(U(8.5f));
         for (int camera = 0; camera < GhBar::CAM_COUNT; ++camera) chip = Max(chip, Wide(tiny, GhBar::Tr(GhBar::T_CAM_RECORDED + camera)) + U(10));
+        wchar_t slowest[48]; GhBar::CameraName(GhBar::CAM_FREE, 0, slowest, ARRAYSIZE(slowest)); // "x0.25": its longest
+        chip = Max(chip, Wide(tiny, slowest) + U(10));
         x -= chip + U(5); Set(HIT_CAMERA, x, top, chip, size);
         x -= U(5) + size; Set(HIT_FASTER, x, top, size, size);
         x -= U(22) + size; Set(HIT_SLOWER, x, top, size, size);
@@ -518,6 +537,8 @@ int GhDemoBarBottom() { return s_GhDemoBar && s_GhDemoBar->IsVisible() ? s_GhDem
 int GhDemoBarCamera() { return engine->IsPlayingDemo() && GhBar::On() ? GhBar::s_camera : 0; } // asked for every entity: the cheap test first
 // view.cpp: the free camera is put back on the player (a new map, until it is on the screen).
 bool GhDemoBarCameraAnchor() { return GhBar::s_anchor || Plat_FloatTime() < GhBar::s_anchorUntil; }
+// view.cpp: how fast the free camera flies, times its base speed.
+float GhDemoBarFlySpeed() { return GhBar::kFly[GhBar::s_fly]; }
 // The engine's demoui (Shift+F2) while the bar is on: it hides and shows the bar, and the engine's window stays shut.
 bool GhDemoBarToggle() {
     if (!GhBar::On()) return false;
@@ -540,8 +561,8 @@ bool GhDemoBarKey(int down, int key) {
         if (key == KEY_W || key == KEY_S) Map(key == KEY_W ? 1 : -1);
         else SeekTicks((int)((key == KEY_D ? 5.0f : -5.0f) / TickSeconds()));
         return true;
-    case MOUSE_WHEEL_UP: Speed(1); return true;
-    case MOUSE_WHEEL_DOWN: Speed(-1); return true;
+    case MOUSE_WHEEL_UP: Wheel(1); return true;
+    case MOUSE_WHEEL_DOWN: Wheel(-1); return true;
     case MOUSE_LEFT: s_camera = (s_camera + 1) % CAM_COUNT; return true;
     case MOUSE_RIGHT: s_cursor = true; s_hidden = false; return true;
     default: return false;
@@ -549,7 +570,7 @@ bool GhDemoBarKey(int down, int key) {
 }
 
 CON_COMMAND_F(gh_demo_bar_do, "The viewer bar's actions, for binds: pause, start, map_next, map_prev, tick_next, tick_prev, "
-    "forward, back, faster, slower, camera, cursor, help, hide, seek <0..1>, state.", FCVAR_DONTRECORD) {
+    "forward, back, faster, slower, wheel_up, wheel_down, camera, cursor, help, hide, seek <0..1>, state.", FCVAR_DONTRECORD) {
     using namespace GhBar;
     if (!On() || args.ArgC() < 2) return;
     Build(); // the command can come before the bar's first frame
@@ -564,6 +585,8 @@ CON_COMMAND_F(gh_demo_bar_do, "The viewer bar's actions, for binds: pause, start
     else if (!Q_stricmp(what, "back")) SeekTicks((int)(-5.0f / TickSeconds()));
     else if (!Q_stricmp(what, "faster")) Speed(1);
     else if (!Q_stricmp(what, "slower")) Speed(-1);
+    else if (!Q_stricmp(what, "wheel_up")) Wheel(1);
+    else if (!Q_stricmp(what, "wheel_down")) Wheel(-1);
     else if (!Q_stricmp(what, "camera")) s_camera = (s_camera + 1) % CAM_COUNT;
     else if (!Q_stricmp(what, "cursor")) { s_cursor = !s_cursor; if (s_cursor) s_hidden = false; }
     else if (!Q_stricmp(what, "help")) s_help = !s_help;
@@ -572,12 +595,12 @@ CON_COMMAND_F(gh_demo_bar_do, "The viewer bar's actions, for binds: pause, start
     else if (!Q_stricmp(what, "click") && args.ArgC() == 4 && s_GhDemoBar) s_GhDemoBar->Click(atoi(args.Arg(2)), atoi(args.Arg(3))); // a press at x y
     else if (!Q_stricmp(what, "state")) {
         Build();
-        Msg("[GH bar] segment %d/%d map %s span %d/%d tick %d/%d at %.3f/%.3f paused %d speed %g camera %d hidden %d cursor %d playing %d seeking %d\n",
+        Msg("[GH bar] segment %d/%d map %s span %d/%d tick %d/%d at %.3f/%.3f paused %d speed %g camera %d fly %g hidden %d cursor %d playing %d seeking %d\n",
             Active() ? (int)Index() + 1 : 1, Active() ? (int)g_GhDemoPlayback.Count() : 1,
             Active() ? g_GhDemoPlayback.Entry(Index()).map : "-",
             Active() ? SpanOf(Index()) + 1 : 1, Active() ? (int)s_spans.size() : 1,
             engine->GetDemoPlaybackTick(), engine->GetDemoPlaybackTotalTicks(), Position(), Total(),
-            g_GhDemoPlayback.Paused() ? 1 : 0, SpeedNow(), s_camera, s_hidden ? 1 : 0, s_cursor ? 1 : 0,
+            g_GhDemoPlayback.Paused() ? 1 : 0, SpeedNow(), s_camera, kFly[s_fly], s_hidden ? 1 : 0, s_cursor ? 1 : 0,
             engine->IsPlayingDemo() ? 1 : 0, g_GhDemoPlayback.Seeking() ? 1 : 0);
         if (args.ArgC() == 3 && s_GhDemoBar) s_GhDemoBar->PrintLayout(); // state rects: where the buttons are
     }

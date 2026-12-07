@@ -27,3 +27,5 @@ void GhDemoRenderTimerMessage(float seconds);
 bool GhDemoBarKey(int down, int key);
 int GhDemoBarCamera();
 bool GhDemoBarCameraAnchor();
+// How fast the free camera flies, times its base speed: the wheel's, while that camera is on.
+float GhDemoBarFlySpeed();

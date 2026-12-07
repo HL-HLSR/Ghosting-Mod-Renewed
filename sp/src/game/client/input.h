@@ -112,6 +112,9 @@ public:
 
 	virtual	bool		EnableJoystickMode();
 
+	// gh: the demo viewer's cameras: the mouse on these angles, by the viewer's own settings (in_mouse.cpp).
+	void		ViewerMouseLook( QAngle &angles );
+
 // Private Implementation
 private:
 	// Implementation specific initialization

@@ -181,18 +181,17 @@ static void CalcDemoViewOverride( Vector &origin, QAngle &angles )
 
 // The demo viewer bar's free camera (gh_demo_bar.h). The keys themselves move it, not the move buttons the stock
 // override reads: a demo plays its player's +forward and +moveleft back, and the camera would drift with them.
+// The mouse turns it by the viewer's own settings (CInput::ViewerMouseLook), and the bar's wheel sets its speed.
 static void GhDemoFreeView( Vector &origin, QAngle &angles )
 {
-	engine->SetViewAngles( s_DemoAngle );
-	input->ExtraMouseSample( gpGlobals->absoluteframetime, true );
-	engine->GetViewAngles( s_DemoAngle );
+	static_cast<CInput *>( input )->ViewerMouseLook( s_DemoAngle );
 
 	Vector forward, right, up;
 	AngleVectors( s_DemoAngle, &forward, &right, &up );
 	const bool bFast = vgui::input()->IsKeyDown( KEY_LSHIFT ) || vgui::input()->IsKeyDown( KEY_RSHIFT );
 	// Not while the keys go to the console or the menu.
 	const bool bTyping = engine->Con_IsVisible() || enginevgui->IsGameUIVisible();
-	const float speed = bTyping ? 0.0f : gpGlobals->absoluteframetime * max( cl_demoviewoverride.GetFloat(), 1.0f ) * ( bFast ? 3.0f : 1.0f ) * 320;
+	const float speed = bTyping ? 0.0f : gpGlobals->absoluteframetime * max( cl_demoviewoverride.GetFloat(), 1.0f ) * GhDemoBarFlySpeed() * ( bFast ? 3.0f : 1.0f ) * 320;
 	s_DemoView += speed * ( ( vgui::input()->IsKeyDown( KEY_W ) ? 1.0f : 0.0f ) - ( vgui::input()->IsKeyDown( KEY_S ) ? 1.0f : 0.0f ) ) * forward;
 	s_DemoView += speed * ( ( vgui::input()->IsKeyDown( KEY_D ) ? 1.0f : 0.0f ) - ( vgui::input()->IsKeyDown( KEY_A ) ? 1.0f : 0.0f ) ) * right;
 
@@ -204,9 +203,7 @@ static void GhDemoFreeView( Vector &origin, QAngle &angles )
 // it looks at the recorded eye from behind, as far back as the world lets it.
 static void GhDemoOrbitView( Vector &origin, QAngle &angles )
 {
-	engine->SetViewAngles( s_DemoAngle );
-	input->ExtraMouseSample( gpGlobals->absoluteframetime, true );
-	engine->GetViewAngles( s_DemoAngle );
+	static_cast<CInput *>( input )->ViewerMouseLook( s_DemoAngle );
 
 	Vector forward;
 	AngleVectors( s_DemoAngle, &forward );
