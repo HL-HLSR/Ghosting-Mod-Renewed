@@ -30,7 +30,9 @@ static void GhCrashGame_Build();
 static void GhCrashGame_Summary() { GhCrashPosix_Line("map: test_map"); }
 static void GhCrashGame_Game() { GhCrashPosix_Line("game dir: %s/ghostingmod", s_szCrashHome); }
 static void GhCrashGame_Console() {
-    if (getenv("GH_TEST_FAULT_IN_REPORT")) *(volatile int*)(unsigned long)(getpid() == -5 ? 1 : 0) = 1;   // the guard's test
+    // the guard's test. A volatile pointer: with GCC's default -fdelete-null-pointer-checks a store through
+    // (getpid() == -5 ? 1 : 0) was folded to address 1, and the report's "address 0x00000000" check failed.
+    if (getenv("GH_TEST_FAULT_IN_REPORT")) { volatile int* volatile p = 0; *p = 1; }
     GhCrashPosix_Line("source: none (test)");
 }
 // No core dump for a test crash. Not before the crash: a process that is not dumpable cannot read its own
