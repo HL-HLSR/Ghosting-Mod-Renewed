@@ -84,4 +84,7 @@ void RegisterUserMessages( void )
 	// NVNT register haptic user messages
 	RegisterHapticMessages();
 #endif
+	// A text plate on the HUD (client gh_plate.h): its text. Last, so every message above keeps its
+	// number in existing demos.
+	usermessages->Register( "GhPlate", -1 );
 }

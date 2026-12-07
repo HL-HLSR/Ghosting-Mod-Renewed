@@ -26,7 +26,7 @@ enum GhLsdStatus {
 int GhLsd_Status();
 bool GhLsd_Attached();
 // BeginRun and gh_timer_start: true when a run may start; otherwise says why
-// (console, and a rate-limited center print) and returns false.
+// (console, and a rate-limited plate on the screen) and returns false.
 bool GhLsd_StartAllowed();
 // GhostRecord::record: the run's evidence line, "livesplit: attached" or why not.
 void GhLsd_LogRunStart();
@@ -123,8 +123,8 @@ inline const char* GhLsd_ConsoleText(int status, bool sourceSplitDll) {
 	}
 }
 
-// The center print of a refused start. One TextMsg carries it (at most 249
-// bytes) and the client uses it as a format string, so it holds no '%'.
+// A refused start on the screen: the client's text plate (gh_plate.h), a line
+// per row. One GhPlate user message carries it, so at most 254 bytes.
 // NULL when attached: nothing to refuse.
 inline const char* GhLsd_ScreenText(int status, bool sourceSplitDll) {
 	switch (status) {
@@ -146,9 +146,10 @@ inline const char* GhLsd_ScreenText(int status, bool sourceSplitDll) {
 			"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: SourceSplit \320\275\320\265 \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275\n"
 			"\320\224\320\276\320\261\320\260\320\262\321\214\321\202\320\265 SourceSplit \320\262 \320\274\320\260\320\272\320\265\321\202 LiveSplit";
 	case GH_LSD_UNCHECKED:
-		// "Ран не начат: не удалось проверить LiveSplit" / "Попробуйте открыть LiveSplit не от имени администратора"
-		return "Run not started: could not check LiveSplit\nTry LiveSplit not as administrator\n"
-			"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: \320\275\320\265 \321\203\320\264\320\260\320\273\320\276\321\201\321\214 \320\277\321\200\320\276\320\262\320\265\321\200\320\270\321\202\321\214 LiveSplit\n"
+		// The player's words for it (owner 2026-12-07): LiveSplit runs, but the game cannot see into it.
+		// "Ран не начат: LiveSplit не найден" / "Попробуйте открыть LiveSplit не от имени администратора"
+		return "Run not started: LiveSplit not found\nTry opening LiveSplit not as administrator\n"
+			"\320\240\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\260\321\202: LiveSplit \320\275\320\265 \320\275\320\260\320\271\320\264\320\265\320\275\n"
 			"\320\237\320\276\320\277\321\200\320\276\320\261\321\203\320\271\321\202\320\265 \320\276\321\202\320\272\321\200\321\213\321\202\321\214 LiveSplit \320\275\320\265 \320\276\321\202 \320\270\320\274\320\265\320\275\320\270 \320\260\320\264\320\274\320\270\320\275\320\270\321\201\321\202\321\200\320\260\321\202\320\276\321\200\320\260";
 	default:
 		// "Ран не начат: проверка LiveSplit ещё идёт" / "Попробуйте через секунду"
@@ -285,7 +286,7 @@ inline const char* GhLsd_SourceSplitConsoleText() {
 		"[LiveSplit] \320\255\321\202\320\276\321\202 SourceSplit \320\275\320\265 \320\262\321\205\320\276\320\264\320\270\321\202 \320\262 \321\201\320\277\320\270\321\201\320\276\320\272 \321\200\320\260\320\267\321\200\320\265\321\210\321\221\320\275\320\275\321\213\321\205 \321\201\320\261\320\276\321\200\320\276\320\272 (\321\204\320\260\320\271\320\273 Components\\LiveSplit.SourceSplit.dll \320\277\320\276\320\264\320\272\320\273\321\216\321\207\321\221\320\275\320\275\320\276\320\263\320\276 LiveSplit \320\270\320\267\320\274\320\265\320\275\321\221\320\275, \321\203\321\201\321\202\320\260\321\200\320\265\320\273 \320\270\320\273\320\270 \320\275\320\265 \320\277\321\200\320\276\321\207\320\270\321\202\320\260\320\275). \320\243\321\201\321\202\320\260\320\275\320\276\320\262\320\270\321\202\320\265 SourceSplit \320\270\320\267 \320\272\320\276\320\274\320\277\320\273\320\265\320\272\321\202\320\260 HLSR \320\270 \320\277\320\265\321\200\320\265\320\267\320\260\320\277\321\203\321\201\321\202\320\270\321\202\320\265 LiveSplit - \321\201 \320\264\321\200\321\203\320\263\320\276\320\271 \321\201\320\261\320\276\321\200\320\272\320\276\320\271 \321\200\320\260\320\275 \320\275\320\265 \320\275\320\260\321\207\320\275\321\221\321\202\321\201\321\217.\n";
 }
 
-// The center print of that refusal: one TextMsg (at most 249 bytes), no '%'.
+// The plate of that refusal: one GhPlate user message (at most 254 bytes).
 // "Ран не начат: эта сборка SourceSplit не разрешена" / "Установите SourceSplit из комплекта HLSR"
 inline const char* GhLsd_SourceSplitScreenText() {
 	return "Run not started: this SourceSplit build is not allowed\nInstall the SourceSplit that comes with HLSR\n"

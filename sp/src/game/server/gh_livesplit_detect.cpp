@@ -10,6 +10,7 @@
 #include "cbase.h"
 #include "gh_livesplit_detect.h"
 #include "GhostRecord.h"
+#include "recipientfilter.h"
 #include "tier0/threadtools.h"
 
 #include "../shared/gh_livesplit_attach.h"
@@ -93,6 +94,15 @@ static unsigned GhLsdWorker(void*) {
 	return 0;
 }
 
+// A refused start on the screen: the client's text plate (gh_plate.h), there for 5 s.
+static void GhLsd_Plate(CBasePlayer* player, const char* text) {
+	CSingleUserRecipientFilter user(player);
+	user.MakeReliable();
+	UserMessageBegin(user, "GhPlate");
+		WRITE_STRING(text);
+	MessageEnd();
+}
+
 // Whether a run needs LiveSplit attached here: yes on both platforms (Linux since 2026-11-30, through the attach
 // handshake). Kept as a switch for a platform that has no detector yet.
 #define GH_LSD_ENFORCED 1
@@ -116,7 +126,7 @@ bool GhLsd_StartAllowed() {
 		CBasePlayer* buildPlayer = UTIL_GetLocalPlayer();
 		if (buildPlayer && buildNow >= s_dNextBuildScreen) {
 			s_dNextBuildScreen = buildNow + 3.0;
-			ClientPrint(buildPlayer, HUD_PRINTCENTER, GhLsd_SourceSplitScreenText());
+			GhLsd_Plate(buildPlayer, GhLsd_SourceSplitScreenText());
 		}
 		return false;
 	}
@@ -131,7 +141,7 @@ bool GhLsd_StartAllowed() {
 	CBasePlayer* player = UTIL_GetLocalPlayer();
 	if (player && now >= s_dNextScreen) {
 		s_dNextScreen = now + 3.0;
-		ClientPrint(player, HUD_PRINTCENTER, GhLsd_ScreenText(status, dll));
+		GhLsd_Plate(player, GhLsd_ScreenText(status, dll));
 	}
 	return false;
 }

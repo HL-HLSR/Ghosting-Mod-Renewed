@@ -21,6 +21,7 @@ using namespace vgui;
 #include <vgui_controls/AnimationController.h>
 
 #include "vgui_helpers.h"
+#include "gh_plate.h"	// the text plate (why a run did not start): a HUD element of its own
 
 #define BUFSIZE (sizeof("00:00:00.0000")+1)
 

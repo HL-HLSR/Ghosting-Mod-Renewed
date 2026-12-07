@@ -201,7 +201,7 @@ static void Command(const char* name, const char* number) {
 		Screen(GhChapters::RefusedScreenText(why));
 		return;
 	}
-	if (!GhLsd_StartAllowed()) return;	// it says why (console and center print)
+	if (!GhLsd_StartAllowed()) return;	// it says why (console and the plate)
 	if (menu && s_level) EndLeftoverRun();	// only now: a command that is refused ends nothing
 	// A stopped run whose file is still closing closes now, as the map's level shutdown would close it: the new
 	// run never waits behind it. (A finished one was refused above.)
