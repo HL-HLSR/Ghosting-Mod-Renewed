@@ -45,6 +45,7 @@
 #include "ienginevgui.h"
 #include <vgui_controls/Controls.h>
 #include <vgui/ISurface.h>
+#include <vgui/IInput.h>
 #include "ScreenSpaceEffects.h"
 #include "sourcevr/isourcevirtualreality.h"
 #include "client_virtualreality.h"
@@ -175,6 +176,45 @@ static void CalcDemoViewOverride( Vector &origin, QAngle &angles )
 	s_DemoView -= speed * input->KeyState (&in_moveleft) * right ;
 
 	origin = s_DemoView;
+	angles = s_DemoAngle;
+}
+
+// The demo viewer bar's free camera (gh_demo_bar.h). The keys themselves move it, not the move buttons the stock
+// override reads: a demo plays its player's +forward and +moveleft back, and the camera would drift with them.
+static void GhDemoFreeView( Vector &origin, QAngle &angles )
+{
+	engine->SetViewAngles( s_DemoAngle );
+	input->ExtraMouseSample( gpGlobals->absoluteframetime, true );
+	engine->GetViewAngles( s_DemoAngle );
+
+	Vector forward, right, up;
+	AngleVectors( s_DemoAngle, &forward, &right, &up );
+	const bool bFast = vgui::input()->IsKeyDown( KEY_LSHIFT ) || vgui::input()->IsKeyDown( KEY_RSHIFT );
+	// Not while the keys go to the console or the menu.
+	const bool bTyping = engine->Con_IsVisible() || enginevgui->IsGameUIVisible();
+	const float speed = bTyping ? 0.0f : gpGlobals->absoluteframetime * max( cl_demoviewoverride.GetFloat(), 1.0f ) * ( bFast ? 3.0f : 1.0f ) * 320;
+	s_DemoView += speed * ( ( vgui::input()->IsKeyDown( KEY_W ) ? 1.0f : 0.0f ) - ( vgui::input()->IsKeyDown( KEY_S ) ? 1.0f : 0.0f ) ) * forward;
+	s_DemoView += speed * ( ( vgui::input()->IsKeyDown( KEY_D ) ? 1.0f : 0.0f ) - ( vgui::input()->IsKeyDown( KEY_A ) ? 1.0f : 0.0f ) ) * right;
+
+	origin = s_DemoView;
+	angles = s_DemoAngle;
+}
+
+// The demo viewer bar's camera around the player (gh_demo_bar.h): the mouse turns it as it turns the free one, and
+// it looks at the recorded eye from behind, as far back as the world lets it.
+static void GhDemoOrbitView( Vector &origin, QAngle &angles )
+{
+	engine->SetViewAngles( s_DemoAngle );
+	input->ExtraMouseSample( gpGlobals->absoluteframetime, true );
+	engine->GetViewAngles( s_DemoAngle );
+
+	Vector forward;
+	AngleVectors( s_DemoAngle, &forward );
+	trace_t tr;
+	UTIL_TraceHull( origin, origin - forward * 110.0f, Vector( -6, -6, -6 ), Vector( 6, 6, 6 ), MASK_SOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &tr );
+
+	// The free camera, when the viewer goes on to it, starts from here.
+	s_DemoView = origin = tr.endpos;
 	angles = s_DemoAngle;
 }
 
@@ -736,7 +776,16 @@ void CViewRender::SetUpViews()
 
 	if ( engine->IsPlayingDemo() )
 	{
-		if ( cl_demoviewoverride.GetFloat() > 0.0f )
+		const int nBarCamera = GhDemoBarCamera();	// 1 around the player, 2 free
+		if ( nBarCamera == 1 )
+		{
+			GhDemoOrbitView( view.origin, view.angles );
+		}
+		else if ( nBarCamera == 2 && !GhDemoBarCameraAnchor() )
+		{
+			GhDemoFreeView( view.origin, view.angles );
+		}
+		else if ( !nBarCamera && cl_demoviewoverride.GetFloat() > 0.0f )
 		{
 			// Retreive view angles from engine ( could have been set in IN_AdjustAngles above )
 			CalcDemoViewOverride( view.origin, view.angles );

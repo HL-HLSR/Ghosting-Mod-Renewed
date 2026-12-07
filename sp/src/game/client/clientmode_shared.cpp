@@ -652,6 +652,10 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 	GhKeys_NoteWheel( down != 0, keynum );
 	GhKeys_NoteKey( down != 0, keynum );	// the key display's full keyboard: only what the game was given
 
+	// The demo viewer bar's keys while a demo plays: pause, seek, speed, camera (gh_demo_bar.h).
+	if ( GhDemoBarKey( down, keynum ) )
+		return 0;
+
 	// Should we start typing a message?
 	if ( pszCurrentBinding &&
 		( Q_strcmp( pszCurrentBinding, "messagemode" ) == 0 ||

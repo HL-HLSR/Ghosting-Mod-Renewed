@@ -196,7 +196,8 @@ static GhDemoCommandHook s_DemoHooks[] = {
     { "stopdemo" }, { "playdemo" }, { "timedemo" }, { "timedemoquit" }, { "disconnect" },
     { "load" }, { "map" }, { "changelevel" }, { "restart" }, { "reload" },
     { "gameui_activate" }, { "toggleconsole" }, { "showconsole" },
-    { "map_background" }, { "startupmenu" }
+    { "map_background" }, { "startupmenu" },
+    { "demoui" } // Shift+F2: the viewer bar while a demo plays (gh_demo_bar.h)
 };
 #ifdef WIN32
 static void __fastcall DemoCommandDispatchHook(void* thisPtr, void* edx, const CCommand& command) {

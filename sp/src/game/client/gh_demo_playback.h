@@ -80,6 +80,8 @@ private:
     FileHandle_t m_file;size_t m_size,m_position,m_at,m_count;unsigned char m_buffer[16384];
 };
 
+bool GhDemoBarToggle(); // gh_demo_bar.h: the engine's demoui (Shift+F2) while a demo plays
+
 class CGhDemoPlayback : public GhViewer::CommandSink {
 public:
     CGhDemoPlayback() : m_recordedUntil(0), m_active(false), m_waiting(false), m_started(false), m_internal(false),
@@ -92,8 +94,10 @@ public:
         m_hudResetGeneration(0),m_hudPaintGeneration(0),m_inputGeneration(0),
         m_restoreSpeed(false), m_restoreFocusSleep(false), m_restoringScale(false),
         m_end(NULL), m_endIndex(0), m_checkCode("SEGMENT_CHANGED"),
-        m_last(0), m_rangeFirst(0), m_rangeLast((size_t)-1), m_menuSeen(false), m_launchAt(0) {
-        m_runName[0] = 0; m_launchRun[0] = 0;
+        m_last(0), m_rangeFirst(0), m_rangeLast((size_t)-1), m_menuSeen(false), m_launchAt(0),
+        m_seekStage(SEEK_NONE), m_seekTick(0), m_seekCoarse(0), m_seekFrames(0), m_seekLast(0), m_seekSeen(0), m_seekSince(0), m_seekUntil(0),
+        m_plainScale(1), m_creepScale(0), m_seekStall(0), m_seekBegan(0) {
+        m_runName[0] = 0; m_launchRun[0] = 0; m_plainDemo[0] = 0;
     }
 
     bool InternalCommand() const { return m_internal; }
@@ -104,6 +108,13 @@ public:
     const GhDemo::PlaylistEntry& Entry(size_t index) const { return m_entries[index < m_entries.size() ? index : 0]; }
     size_t CurrentIndex() const { return m_index; }
     unsigned Generation() const { return (unsigned)m_segmentGeneration; }
+    // For the viewer bar (gh_demo_bar.h): what it shows, and where a seek that is not done yet is going.
+    bool Paused() const { return m_paused; }
+    float RequestedSpeed() const { return m_scale.Requested(); }
+    float PlayingSpeed() const { return ObservedScale(); } // the engine's, for a demo outside a playlist
+    bool Presented() const { return m_presentation.Ready(); }
+    bool Seeking() const { return m_navigation.Pending() || m_seekStage != SEEK_NONE || Plat_FloatTime() < m_seekUntil; }
+    size_t TargetIndex() const { return m_navigation.Pending() ? (size_t)m_navigation.Target() : m_index; }
     const char* EndCode() const { return m_end ? m_end : "CANCELLED"; }
     size_t EndIndex() const { return m_endIndex; }
     // -ghrender_segments: the next load plays only entries first..last (0-based).
@@ -165,6 +176,8 @@ public:
     void DispatchQueued(unsigned generation,unsigned token) { if(ThreadInMainThread())m_gate.Consume(generation,token); }
     bool ExternalCommand(const CCommand& command) {
         if (m_internal) return false;
+        // Shift+F2 while a demo plays is the viewer bar's; at any other time the engine's own window opens.
+        if (!Q_stricmp(command.Arg(0),"demoui")) return GhDemoBarToggle();
         // Startup is over (Request). The player's own map, load or demo drops a launch run still waiting;
         // disconnect does not: it starts no game, and the engine's startup may dispatch one (not checked).
         if (!Q_stricmp(command.Arg(0),"startupmenu")) { m_menuSeen=true; m_launchAt=Plat_FloatTime(); }
@@ -212,7 +225,7 @@ public:
         CancelIoFn cancelIo = (CancelIoFn)GetProcAddress(GetModuleHandleA("kernel32.dll"), "CancelSynchronousIo");
         if (m_thread && cancelIo) cancelIo((HANDLE)m_thread);
 #endif
-        m_paused = false;
+        m_paused = false; m_seekStage = SEEK_NONE; m_seekUntil = 0; m_creepScale = 0;
         if (m_transition) m_transition->Clear();
         for (size_t i = 0; i < m_lockedFiles.size(); ++i)
             if (m_lockedFiles[i] != GH_PLAYBACK_INVALID_FILE) GhPbCloseFile(m_lockedFiles[i]);
@@ -243,6 +256,10 @@ public:
         else { char offender[128]; m_recorded.clear(); ScanRaw(demo, offender, sizeof(offender), &m_recorded); }
         m_recordedUntil = 0;
         if (m_active && m_waiting) m_started = true; if (!m_active) ApplyAlignment();
+        if (!m_active) {
+            Q_strncpy(m_plainDemo, demo && !strchr(demo, '"') ? demo : "", sizeof(m_plainDemo)); // it goes into a quoted command
+            if (m_seekStage == SEEK_LOAD) m_seekStage = SEEK_START; // the viewer bar's seek back: its load has begun
+        }
     }
     // A demo replays its recorded console commands on the viewer's game: the engine queues them like the viewer's
     // own. One that ends the game or the session (quit, exit, disconnect - a run whose game was closed mid-run ends
@@ -595,12 +612,133 @@ public:
     void Speed(float value) {
         if(engine->IsPlayingDemo()&&!m_restoreSpeed)SaveViewerSettings();
         m_scale.Request(value);
-        if (engine->IsPlayingDemo()) { char command[64]; Q_snprintf(command, sizeof(command), "demo_timescale %.4f", m_scale.Requested()); Execute(command); }
+        if (!engine->IsPlayingDemo()) return;
+        if (m_creepScale > 0) { m_creepScale = m_scale.Requested(); return; } // a creep is on: it hands this speed back
+        char command[64]; Q_snprintf(command, sizeof(command), "demo_timescale %.4f", m_scale.Requested()); Execute(command);
     }
     void Pause(bool value) { m_paused = value; if (engine->IsPlayingDemo()) Execute(value ? "demo_pause" : "demo_resume"); }
+    // The viewer bar's moves. The engine goes back in a demo by loading it again, and in a playlist that stop
+    // would read as the segment's end: there a tick behind, or another segment, is that segment played from its
+    // start (like a step), then the engine's own skip forward. Skipping runs while paused too.
+    // A skip between two ticks of a demo that has been on the screen for a moment is exact. One that starts with
+    // the demo lands late (measured: 4 to 9 ticks; the frames after a load run several ticks at once). So a seek
+    // that loads the demo goes in two: a paused skip to a little before the tick (Coarse), then, once that has
+    // been on the screen for a moment, the exact one (SettleSeek).
+    void GotoTick(int tick) {
+        char command[64]; Q_snprintf(command, sizeof(command), "demo_gototick %d 0 %d", tick > 0 ? tick : 0, m_paused ? 1 : 0);
+        Execute(command); m_seekUntil = Plat_FloatTime() + 0.25;
+    }
+    void Seek(size_t index, int tick) { // a negative tick is counted from the segment's end
+        // A plain demo is loading for a seek: this one takes its place (a skip now would land in the load).
+        if (!m_active && (m_seekStage == SEEK_LOAD || m_seekStage == SEEK_START)) { m_seekTick = tick > 0 ? tick : 0; return; }
+        const bool held = m_seekStage == SEEK_SETTLE && !m_paused; // paused for a seek that this one replaces
+        m_seekStage = SEEK_NONE;
+        if (!m_active) {
+            if (!engine->IsPlayingDemo()) return;
+            if (tick < engine->GetDemoPlaybackTick() && m_plainDemo[0]) {
+                // Back in a plain demo: its own playdemo again. (The engine's way, a skip to a tick behind, loads
+                // the demo too, and leaves the view some ticks behind the tick it reports.)
+                char command[MAX_PATH + 16]; Q_snprintf(command, sizeof(command), "playdemo \"%s\"", m_plainDemo);
+                m_plainScale = ObservedScale();
+                Execute(command);
+                m_seekTick = tick > 0 ? tick : 0; m_seekStage = SEEK_LOAD; m_seekSince = Plat_FloatTime();
+                return;
+            }
+            GotoTick(tick); if (held) Execute("demo_resume");
+            return;
+        }
+        if (index > m_last) index = m_last;
+        const bool playing = engine->IsPlayingDemo() && m_waiting && m_started && m_controlsApplied && !m_stopObserved && !m_navigation.Pending();
+        if (playing && index == m_index && tick >= engine->GetDemoPlaybackTick()) { GotoTick(tick); if (held) Execute("demo_resume"); return; }
+        if (!m_navigation.Go((int)index, (int)m_entries.size())) return;
+        m_seekTick = tick; if (tick) m_seekStage = SEEK_START;
+        Leave();
+    }
+    void StepTick(int direction) { // one tick on or back, and the demo stays paused there
+        if (!engine->IsPlayingDemo() || Seeking()) return;
+        const int tick = engine->GetDemoPlaybackTick();
+        if (direction > 0) { if (tick + 1 < engine->GetDemoPlaybackTotalTicks()) { m_paused = true; Creep(tick + 1); } return; }
+        if (tick <= 0) return;
+        m_paused = true; Seek(m_index, tick - 1);
+    }
+    // The exact tick, for a paused seek. A skip lands on its tick or on the one after (a frame runs whole), so
+    // the last ticks are played, slowly, and the pause falls on the tick itself (SettleSeek).
+    void Creep(int tick) {
+        // m_creepScale stays: a creep right after one starts before that one's speed has gone back.
+        m_seekStage = SEEK_CREEP; m_seekTick = tick; m_seekFrames = 0;
+        m_seekLast = -1; m_seekSeen = m_seekSince = Plat_FloatTime();
+    }
+    void Coarse(int tick) {
+        const int coarse = tick > 32 ? tick - 32 : 0;
+        if (coarse > 0) { char command[64]; Q_snprintf(command, sizeof(command), "demo_gototick %d 0 1", coarse); Execute(command); }
+        else Execute("demo_pause");
+        m_seekStage = SEEK_SETTLE; m_seekTick = tick; m_seekCoarse = coarse;
+        m_seekFrames = 0; m_seekLast = 0x7fffffff; m_seekSeen = m_seekSince = m_seekBegan = Plat_FloatTime(); m_seekStall = 0;
+    }
+    void SettleSeek() {
+        const double now = Plat_FloatTime();
+        if (m_seekStage != SEEK_CREEP && m_creepScale > 0) { // a creep is over, or was cut short: its speed goes back
+            char command[64]; Q_snprintf(command, sizeof(command), "demo_timescale %.4f", m_creepScale); Execute(command);
+            m_creepScale = 0;
+        }
+        if (m_seekStage == SEEK_CREEP) {
+            if (!engine->IsPlayingDemo()) { m_seekStage = SEEK_NONE; return; }
+            if (now < m_seekUntil) return; // the skip before it is on its way
+            const int tick = engine->GetDemoPlaybackTick();
+            if (tick >= m_seekTick || now > m_seekSince + 5) { // there (or it never came)
+                if (m_paused) Execute("demo_pause");
+                m_seekStage = SEEK_NONE; return;
+            }
+            const bool moved = tick != m_seekLast;
+            if (moved) { m_seekLast = tick; m_seekSeen = now; }
+            if (!m_seekFrames++) { // its first frame
+                if (m_creepScale <= 0) { m_creepScale = ObservedScale(); Execute("demo_timescale 0.05"); }
+                Execute("demo_resume");
+            }
+            else if (!moved && now - m_seekSeen > 0.5) { Execute("demo_resume"); m_seekSeen = now; } // the skip's own pause came after the resume
+            return;
+        }
+        if (!m_active && (m_seekStage == SEEK_LOAD || m_seekStage == SEEK_START)) { // a plain demo, loading for a seek back
+            if (!engine->IsPlayingDemo()) { if (now > m_seekSince + 10) m_seekStage = SEEK_NONE; return; } // it never played
+            if (m_seekStage == SEEK_LOAD || !engine->IsInGame() || engine->IsDrawingLoadingImage()) return;
+            // It plays: the speed and the pause the viewer had, as a playlist's segment gets them.
+            m_seekStage = SEEK_NONE;
+            if (m_seekTick > 0) Coarse(Min(m_seekTick, Max(engine->GetDemoPlaybackTotalTicks() - 1, 0)));
+            if (fabs(m_plainScale - 1.0f) > 0.001f) Speed(m_plainScale);
+            if (m_paused) Execute("demo_pause");
+            return;
+        }
+        if (m_seekStage != SEEK_SETTLE) return;
+        if (!engine->IsPlayingDemo()) { m_seekStage = SEEK_NONE; return; } // the demo ended under the seek
+        const int tick = engine->GetDemoPlaybackTick();
+        // On the screen: in the game, at or past the first skip, and no load since the frame before (a load is
+        // one long frame, and the tick falls back with it).
+        const bool there = engine->IsInGame() && !engine->IsDrawingLoadingImage() && tick >= m_seekCoarse && tick >= m_seekLast && now - m_seekSeen < 0.25;
+        const bool moved = tick != m_seekLast;
+        m_seekLast = tick; m_seekSeen = now;
+        if (!there) {
+            m_seekFrames = 0; m_seekSince = now;
+            // Stuck short of the skip (someone else's pause or skip came in between): the seek lets go. Frames
+            // as well as seconds, since a load is seconds in one frame.
+            if (moved) { m_seekStall = 0; m_seekBegan = now; }
+            else if (++m_seekStall > 300 && now - m_seekBegan > 5) { m_seekStage = SEEK_NONE; if (!m_paused) Execute("demo_resume"); }
+            return;
+        }
+        if (++m_seekFrames < 8 || now - m_seekSince < 0.3) return;
+        if (!m_paused) { m_seekStage = SEEK_NONE; if (tick < m_seekTick) GotoTick(m_seekTick); Execute("demo_resume"); return; }
+        if (tick < m_seekTick - 2) {
+            char command[64]; Q_snprintf(command, sizeof(command), "demo_gototick %d 0 1", m_seekTick - 2); Execute(command);
+            m_seekUntil = now + 0.25;
+        }
+        Creep(m_seekTick);
+    }
     void Step(int direction) {
         if (!m_active) return;
         if(!m_navigation.Request((int)m_index,direction,(int)m_entries.size()))return;
+        m_seekStage=SEEK_NONE; Leave();
+    }
+    // Leaves the playing segment for the one navigation holds: a step, or the viewer bar's seek.
+    void Leave() {
         // A playdemo of the current segment that is still queued would start
         // after this step, be stopped by the next one, and count as the end of
         // the segment then playing (demos M4): drop every queued viewer command.
@@ -614,6 +752,7 @@ public:
     }
     void Update() {
         if (!ThreadInMainThread()) return;
+        SettleSeek();
         if (m_launchRun[0] && m_menuSeen && !engine->IsDrawingLoadingImage() &&
             (engine->IsInGame() || Plat_FloatTime() > m_launchAt + 10)) {
             char run[MAX_PATH]; Q_strncpy(run, m_launchRun, sizeof(run)); m_launchRun[0] = 0; Load(run);
@@ -715,6 +854,11 @@ public:
         if (engine->IsPlayingDemo()&&!m_stopObserved) {
             m_started = true;
             if (!m_controlsApplied && engine->IsInGame()) {
+                if (m_seekStage == SEEK_START) { // the viewer bar's seek into this segment
+                    const int total = engine->GetDemoPlaybackTotalTicks();
+                    const int tick = m_seekTick < 0 ? total + m_seekTick : Min(m_seekTick, Max(total - 1, 0));
+                    m_seekStage = SEEK_NONE; if (tick > 0) Coarse(tick);
+                }
                 Speed(m_scale.Requested()); if (m_paused) Execute("demo_pause"); m_controlsApplied = true;
                 // Verify and lock the next file while this one is playing.
                 // No file hashing or directory scan at the transition itself.
@@ -780,6 +924,7 @@ private:
         return true;
     }
     float ObservedScale() const {
+        if (m_creepScale > 0) return m_creepScale; // a creep's slow speed is its own, not the viewer's
         const float value=engine->GetDemoPlaybackTimeScale();
         return GhInput::SaneNumber(value,10000.0f)&&value>0?value:1.0f;
     }
@@ -867,7 +1012,7 @@ private:
             m_entryTicks[m_index] >= 0 && m_entryTicks[m_index] <= 1 && m_index < m_last) {
             DevMsg("[GH demos] Skipping empty segment %s.\n", m_entries[m_index].file);
             g_GhDemoRdView.SegmentsSkipped();
-            ++m_index;
+            ++m_index; m_seekStage = SEEK_NONE; // a seek's tick was the skipped segment's
         }
         if (m_lockedFiles[m_index] != GH_PLAYBACK_INVALID_FILE) {
 #ifndef WIN32
@@ -1227,6 +1372,15 @@ private:
     bool m_stopObserved;
     bool m_playedAny; // a segment of this playlist has played (the M2 backstop)
     GhViewer::Navigation m_navigation;
+    // The viewer bar's seek (Seek): waiting for its segment to play, or for the first skip to be on the screen.
+    enum { SEEK_NONE, SEEK_LOAD, SEEK_START, SEEK_SETTLE, SEEK_CREEP }; // LOAD: a plain demo's own playdemo is on its way
+    int m_seekStage, m_seekTick, m_seekCoarse, m_seekFrames, m_seekLast, m_seekStall;
+    double m_seekBegan;           // a settle's tick last moved then
+    double m_seekSeen, m_seekSince;
+    double m_seekUntil;           // the engine's skip is on its way until then
+    char m_plainDemo[MAX_PATH];   // the demo that plays outside a playlist, for its seek back
+    float m_plainScale;           // its speed, across that load
+    float m_creepScale;           // the speed to go back to after a creep, 0 outside one
     GhViewer::PresentationState m_presentation;
     volatile GhPlaybackAtomic m_segmentGeneration,m_readyGeneration;
     volatile GhPlaybackAtomic m_hudResetGeneration,m_hudPaintGeneration,m_inputGeneration;

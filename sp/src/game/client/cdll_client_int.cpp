@@ -29,6 +29,7 @@
 #include "gh_demo_clock.h"
 #include "gh_demo_playback.h"
 #include "gh_demo_render.h"
+#include "gh_demo_bar.h"
 #include "gh_demo_client_api.h"
 #include "gh_cmdflags.h"
 #include "gh_keyshud.h"
@@ -91,7 +92,7 @@ static void GhLoadFrameHitch()
 static CGhDemoOverlay* s_GhDemoOverlay = NULL;
 void GhDemoUpdate() {
     if(!ThreadInMainThread())return;
-    g_GhDemoRecorder.Update(); g_GhDemoPlayback.Update(); g_GhDemoRender.Update();
+    g_GhDemoRecorder.Update(); g_GhDemoPlayback.Update(); g_GhDemoRender.Update(); GhDemoBarUpdate();
     if (!s_GhDemoOverlay && enginevgui && engine->IsPlayingDemo()) s_GhDemoOverlay = new CGhDemoOverlay;
     if (s_GhDemoOverlay) s_GhDemoOverlay->Refresh();
 }

@@ -21,3 +21,9 @@ void GhDemoCancelPlayback();
 bool GhDemoGetRecordedHudTime(float& seconds);
 // -ghrender: a recorded run timer message (seconds) reached the HUD.
 void GhDemoRenderTimerMessage(float seconds);
+// The demo viewer bar (gh_demo_bar.h). Key: true when the pressed key (a ButtonCode_t) was the viewer's, and the
+// game never sees it. Camera: 0 the recorded view, 1 around the player, 2 free. Anchor: the free camera is to be
+// put back on the player (a new map).
+bool GhDemoBarKey(int down, int key);
+int GhDemoBarCamera();
+bool GhDemoBarCameraAnchor();

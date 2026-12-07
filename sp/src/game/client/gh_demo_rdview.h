@@ -318,6 +318,8 @@ static CGhDemoRdView g_GhDemoRdView;
 
 void GhDemoRuntimeDataPlayback(const char* chunk) { g_GhDemoRdView.OnChunk(chunk); }
 
+int GhDemoBarBottom(); // gh_demo_bar.h: where the viewer bar ends, 0 without it
+
 // Small always-on-top popup used only while a demo plays.
 class CGhDemoOverlay : public vgui::Panel {
 public:
@@ -333,7 +335,7 @@ public:
         if (show != IsVisible()) SetVisible(show);
         if (show) {
             int w, h; engine->GetScreenSize(w, h);
-            SetBounds(0, 0, w, h / 4);
+            SetBounds(0, GhDemoBarBottom(), w, h / 4);
             MoveToFront();
         }
     }

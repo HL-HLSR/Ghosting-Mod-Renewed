@@ -58,6 +58,7 @@
 
 // NVNT haptics system interface
 #include "haptics/ihaptics.h"
+#include "gh_demo_client_api.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -1912,6 +1913,11 @@ void C_BasePlayer::ThirdPersonSwitch( bool bThirdperson )
 {
 	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
 	if ( pLocalPlayer == NULL )
+	{
+		return false;
+	}
+	// The demo viewer bar's camera around the player, or its free one: the player's model draws, the viewmodel does not.
+	if ( GhDemoBarCamera() )
 	{
 		return false;
 	}

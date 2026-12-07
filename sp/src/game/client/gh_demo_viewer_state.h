@@ -261,6 +261,9 @@ public:
     bool Ready(bool playing,bool stopped) const { return m_target>=0&&(!playing||stopped); }
     bool Pending() const { return m_target>=0; }
     int Take() { const int target=m_target;Reset();return target; }
+    // The viewer bar's seek: any entry, and a later one replaces the one not taken yet.
+    bool Go(int target,int count) { if(target<0||target>=count)return false;m_target=target;return true; }
+    int Target() const { return m_target; }
 private:
     int m_target;
 };
