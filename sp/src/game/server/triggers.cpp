@@ -3042,10 +3042,16 @@ void CTriggerCamera::Enable( void )
 
 	
 	// Make the player invulnerable while under control of the camera.  This will prevent situations where the player dies while under camera control but cannot restart their game due to disabled player inputs.
-	m_nOldTakeDamage = m_hPlayer->m_takedamage;
-	m_hPlayer->m_takedamage = DAMAGE_NO;
+	// gh_spectate: an observer keeps watching its ghost. Disable() hands the view
+	// back to a live player only, so a camera that took an observer's view left the
+	// client looking through that edict slot for good - and through whatever was
+	// spawned into it once the camera was removed (d3_breen_01: the core's balls).
+	const bool bTakePlayer = !pPlayer->IsObserver();
+	m_nOldTakeDamage = bTakePlayer ? m_hPlayer->m_takedamage : DAMAGE_YES;
+	if ( bTakePlayer )
+		m_hPlayer->m_takedamage = DAMAGE_NO;
 	
-	if ( HasSpawnFlags( SF_CAMERA_PLAYER_NOT_SOLID ) )
+	if ( bTakePlayer && HasSpawnFlags( SF_CAMERA_PLAYER_NOT_SOLID ) )
 	{
 		m_hPlayer->AddSolidFlags( FSOLID_NOT_SOLID );
 	}
@@ -3090,7 +3096,7 @@ void CTriggerCamera::Enable( void )
 		}
 	}
 
-	if (HasSpawnFlags(SF_CAMERA_PLAYER_TAKECONTROL ) )
+	if ( bTakePlayer && HasSpawnFlags(SF_CAMERA_PLAYER_TAKECONTROL ) )
 	{
 		((CBasePlayer*)m_hPlayer.Get())->EnableControl(FALSE);
 	}
@@ -3142,10 +3148,11 @@ void CTriggerCamera::Enable( void )
 	}
 
 
-	pPlayer->SetViewEntity( this );
+	if ( bTakePlayer )
+		pPlayer->SetViewEntity( this );
 
 	// Hide the player's viewmodel
-	if ( pPlayer->GetActiveWeapon() )
+	if ( bTakePlayer && pPlayer->GetActiveWeapon() )
 	{
 		pPlayer->GetActiveWeapon()->AddEffects( EF_NODRAW );
 	}

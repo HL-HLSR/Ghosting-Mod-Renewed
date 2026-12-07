@@ -1202,6 +1202,19 @@ static void GhostSpec_SetPending(const char* name, int kind, int mode, unsigned 
 	s_PendingDeadline = Plat_FloatTime() + 30.0f;
 }
 
+// Every way into observer mode. A map camera (point_viewcontrol) hands the view
+// and the controls back to a live player only, and an observer is not one, so a
+// camera that still holds the player has to let go before he becomes one.
+static void GhostSpec_EnterObserver(CBasePlayer* pl, int mode) {
+	CBaseEntity* pView = pl->GetViewEntity();
+	if (pView && pView != pl) {
+		variant_t none;
+		pView->AcceptInput("Disable", pl, pl, none, 0);
+		pl->SetViewEntity(NULL);
+	}
+	pl->StartObserverMode(mode);
+}
+
 // Put the player into observer mode watching `target`.
 static void GhostSpec_Begin(CBasePlayer* pl, CBaseEntity* target, int mode, const char* name, int kind, unsigned int runSerial) {
 	if (!s_bSpectating) {
@@ -1230,7 +1243,7 @@ static void GhostSpec_Begin(CBasePlayer* pl, CBaseEntity* target, int mode, cons
 	// a level transition" bug. Enter observer state with targetless-safe
 	// ROAMING first, then target, then the real mode.
 	if (!pl->IsObserver())
-		pl->StartObserverMode(OBS_MODE_ROAMING);
+		GhostSpec_EnterObserver(pl, OBS_MODE_ROAMING);
 	pl->SetObserverTarget(target);
 	pl->SetObserverMode(mode);
 	// In-eye reads the observer's own view offset; lift it to eye height.
@@ -1643,7 +1656,7 @@ void GhostEngine::SpectateThink() {
 		// entity comes up on the new map. Without this he spawns as a normal,
 		// controllable player and can run around mid-spectate.
 		if (s_bSpectating && !pl->IsObserver())
-			pl->StartObserverMode(OBS_MODE_ROAMING);
+			GhostSpec_EnterObserver(pl, OBS_MODE_ROAMING);
 		const char* curMap = STRING(gpGlobals->mapname);
 		// A queued solo run wants starting once we're on its first map.
 		if (s_PendingRunFile[0]) {
@@ -1708,7 +1721,7 @@ void GhostEngine::SpectateThink() {
 	// the mode he had instead of letting him run around.
 	if (!pl->IsObserver()) {
 		if (GhostEngine::IsClientInGame()) {
-			pl->StartObserverMode(s_SpecMode);
+			GhostSpec_EnterObserver(pl, s_SpecMode);
 			GhostSpec_SendHud(pl);
 		}
 		return;
