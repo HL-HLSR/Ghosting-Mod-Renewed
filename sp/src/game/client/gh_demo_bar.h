@@ -460,13 +460,20 @@ private:
     // GorDIN (the mod's own, with Cyrillic), or a system sans-serif, at the pixel sizes the layout asks for.
     vgui::HFont Font(int tall) {
         tall = clamp(tall, 9, 64);
-        for (int i = 0; i < m_fontCount; ++i) if (m_fontTall[i] == tall) return m_font[i];
+        int at = 0;
+        while (at < m_fontCount && m_fontTall[at] != tall) ++at;
+        // A font made in code loses its glyphs when the engine resets its font caches (a resolution change):
+        // it gets them again, on the handle it has.
+        if (at < m_fontCount && vgui::surface()->GetFontTall(m_font[at]) > 0) return m_font[at];
         static const char* const names[] = { "GorDIN", "Tahoma", "DejaVu Sans", "Liberation Sans", "Arial" };
-        vgui::HFont font = vgui::surface()->CreateFont();
+        const vgui::HFont font = at < m_fontCount ? m_font[at] : vgui::surface()->CreateFont();
         for (int i = 0; i < ARRAYSIZE(names); ++i)
             if (vgui::surface()->SetFontGlyphSet(font, names[i], tall, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)) break;
-        if (m_fontCount == ARRAYSIZE(m_font)) m_fontCount = 0; // another screen size: start over
-        m_fontTall[m_fontCount] = tall; m_font[m_fontCount++] = font;
+        if (at == m_fontCount) {
+            if (m_fontCount == ARRAYSIZE(m_font)) m_fontCount = 0; // another screen size: start over
+            at = m_fontCount++; m_fontTall[at] = tall;
+        }
+        m_font[at] = font;
         return font;
     }
     static int Wide(vgui::HFont font, const wchar_t* text) { int w = 0, h = 0; vgui::surface()->GetTextSize(font, text, w, h); return w; }
