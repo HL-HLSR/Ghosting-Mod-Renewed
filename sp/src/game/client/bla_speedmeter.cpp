@@ -15,6 +15,7 @@
 #include "usercmd.h"
 #include "gh_hud_color.h"
 #include "gh_keyshud.h"
+#include "gh_keyshud_layout.h"	// GhKbParts: the full keyboard's parts
 #include "gh_run_hud.h"
 #include "gh_demo_client_api.h"
 #include "gh_presence.h"
@@ -537,15 +538,8 @@ static bool GhKeys_KeyboardElsewhere()
 	return engine->Con_IsVisible() || ( enginevgui && enginevgui->IsGameUIVisible() ) || vgui::surface()->IsCursorVisible();
 }
 
-static bool GhRunHud_Hidden();	// below, after the cvars it reads
-
 CON_COMMAND_F( gh_keyshud_held, "Print the keys the key display holds as pressed (the key events the game received).", FCVAR_DONTRECORD )
 {
-	if ( GhRunHud_Hidden() )
-	{
-		Msg( "gh_keyshud_held: not while a run is recorded\n" );
-		return;
-	}
 	char line[512] = "";
 	for ( int code = BUTTON_CODE_NONE + 1; code < BUTTON_CODE_LAST; ++code )
 	{
@@ -778,10 +772,31 @@ static ConVar gh_keyshud_wheel("gh_keyshud_wheel", "1", (FCVAR_CLIENTDLL | FCVAR
 	"Draw the mouse wheel column (wheel up / middle button / wheel down) beside the keys.");
 
 static ConVar gh_keyshud_mouse("gh_keyshud_mouse", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
-	"Draw the analog box showing per-frame view movement.");
+	"Draw the analog box showing per-frame view movement (in both views).");
 
 static ConVar gh_keyshud_mouse_scale("gh_keyshud_mouse_scale", "4.0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"How far the mouse dot travels per degree of view movement.", true, 0.1f, true, 50.0f);
+
+// Owner 2026-12-07: the mouse part can be moved, and the full keyboard's parts switched off.
+static ConVar gh_keyshud_mouse_x("gh_keyshud_mouse_x", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Moves the mouse part (wheel column or mouse buttons, and the movement box) from its place beside the keys, "
+	"in HudLayout units. Negative moves it left.");
+
+static ConVar gh_keyshud_mouse_y("gh_keyshud_mouse_y", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Moves the mouse part up or down from its place beside the keys, in HudLayout units. Negative moves it up.");
+
+static ConVar gh_keyshud_full_mousebuttons("gh_keyshud_full_mousebuttons", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Full keyboard: draw the mouse buttons (LMB, RMB, M4, M5, middle button, wheel).");
+
+static ConVar gh_keyshud_full_fkeys("gh_keyshud_full_fkeys", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Full keyboard: draw the top row (Esc, F1-F12; Scroll Lock and Pause also need gh_keyshud_full_nav).");
+
+static ConVar gh_keyshud_full_nav("gh_keyshud_full_nav", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Full keyboard: draw the navigation keys (Insert, Home, Page Up, Delete, End, Page Down, the arrows; "
+	"Scroll Lock and Pause in the top row).");
+
+static ConVar gh_keyshud_full_numpad("gh_keyshud_full_numpad", "1", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
+	"Full keyboard: draw the numpad.");
 
 // All of these are FCVAR_ARCHIVE, so the moment the display is switched on once
 // its values are written into config.cfg - and from then on they override any
@@ -800,6 +815,12 @@ static void GhKeysHudReset_f(void)
 	gh_keyshud_wheel.SetValue(1);
 	gh_keyshud_mouse.SetValue(1);
 	gh_keyshud_mouse_scale.SetValue(4.0f);
+	gh_keyshud_mouse_x.SetValue(0);
+	gh_keyshud_mouse_y.SetValue(0);
+	gh_keyshud_full_mousebuttons.SetValue(1);
+	gh_keyshud_full_fkeys.SetValue(1);
+	gh_keyshud_full_nav.SetValue(1);
+	gh_keyshud_full_numpad.SetValue(1);
 	Msg("gh_keyshud_reset: back to the shipped layout - above the ammo counter.\n");
 }
 static ConCommand gh_keyshud_reset("gh_keyshud_reset", GhKeysHudReset_f,
@@ -922,9 +943,9 @@ static const GhKeyCap_t s_KbMouse2[] = {
 	GHKB_GAP(4), { "MWD", MOUSE_WHEEL_DOWN, 4 }, GHKB_GAP(4),
 };
 
-// Main block 60 + gap 2 + nav 12 + gap 2 + numpad 16 = 92, then gap 2 + mouse 12.
-#define GHKB_TOTAL_QUARTERS 106
+// Main block 60 + gap 2 + nav 12 + gap 2 + numpad 16 = 92, then gap 2 + mouse 12, then gap 2 + the movement box 12.
 #define GHKB_MOUSE_START_QUARTERS 94
+#define GHKB_BOX_START_QUARTERS 108
 #define GHKB_ROWS 6
 
 class CHudKeystrokes : public CHudElement, public vgui::Panel
@@ -949,8 +970,9 @@ private:
 	unsigned int GhostBitForKey(int code) const;
 
 	void DrawCell(int x, int y, int w, int h, bool bHeld, const char* pszLabel);
-	void DrawCapRow(const GhKeyCap_t* caps, int count, int ox, int oy, int qStart, int step, int pad, const unsigned int* pGhostKeys);
-	void PaintFullKeyboard(int ox, int oy, int step, int pad, const unsigned int* pGhostKeys);
+	void DrawCapRow(const GhKeyCap_t* caps, int count, int ox, int oy, int qStart, int step, int pad, const unsigned int* pGhostKeys, const GhKbParts& parts);
+	void PaintFullKeyboard(int ox, int oy, int step, int pad, const unsigned int* pGhostKeys, const GhKbParts& parts, int firstRow, int mx, int my);
+	void PaintMouseBox(int bx, int by, int bs, C_GhostAnimating* pWatched);
 
 	vgui::HFont m_hFont;
 	vgui::HFont m_hFontTiny;	// for labels that will not fit the cell at full size
@@ -1072,7 +1094,7 @@ bool CHudKeystrokes::ShouldDraw()
 		Q_memset(s_bGhKeyHeld, 0, sizeof(s_bGhKeyHeld));
 	if (GhSpeedHud_HiddenForMainMenu())
 		return false;
-	return gh_keyshud.GetBool() && !GhRunHud_Hidden() && CHudElement::ShouldDraw();
+	return gh_keyshud.GetBool() && CHudElement::ShouldDraw();	// in runs too (owner 2026-12-07)
 }
 
 void CHudKeystrokes::DrawCell(int x, int y, int w, int h, bool bHeld, const char* pszLabel)
@@ -1147,15 +1169,16 @@ void CHudKeystrokes::DrawCell(int x, int y, int w, int h, bool bHeld, const char
 // One row of key caps. qStart is where the row begins, in quarter keys, so the
 // mouse block can reuse this at its own offset. pGhostKeys non-NULL means light
 // the board from a watched ghost's recorded actions instead of the hardware.
-void CHudKeystrokes::DrawCapRow(const GhKeyCap_t* caps, int count, int ox, int oy, int qStart, int step, int pad, const unsigned int* pGhostKeys)
+void CHudKeystrokes::DrawCapRow(const GhKeyCap_t* caps, int count, int ox, int oy, int qStart, int step, int pad, const unsigned int* pGhostKeys, const GhKbParts& parts)
 {
 	int q = qStart;
 	for (int i = 0; i < count; i++)
 	{
 		const GhKeyCap_t& c = caps[i];
-		if (c.label)
+		const int dq = parts.Q(q);	// -1: the key's part is switched off
+		if (c.label && dq >= 0)
 		{
-			const int x = ox + (q * step) / 4;
+			const int x = ox + (dq * step) / 4;
 			const int w = (c.w * step) / 4 - pad;
 			bool bHeld = false;
 			if (pGhostKeys)
@@ -1183,7 +1206,8 @@ void CHudKeystrokes::DrawCapRow(const GhKeyCap_t* caps, int count, int ox, int o
 	}
 }
 
-void CHudKeystrokes::PaintFullKeyboard(int ox, int oy, int step, int pad, const unsigned int* pGhostKeys)
+// firstRow 1: the function row is switched off and the rest moves up. mx/my: the mouse part's offset.
+void CHudKeystrokes::PaintFullKeyboard(int ox, int oy, int step, int pad, const unsigned int* pGhostKeys, const GhKbParts& parts, int firstRow, int mx, int my)
 {
 	const GhKeyCap_t* rows[GHKB_ROWS] = { s_KbRow0, s_KbRow1, s_KbRow2, s_KbRow3, s_KbRow4, s_KbRow5 };
 	const int counts[GHKB_ROWS] = {
@@ -1191,14 +1215,15 @@ void CHudKeystrokes::PaintFullKeyboard(int ox, int oy, int step, int pad, const 
 		ARRAYSIZE(s_KbRow3), ARRAYSIZE(s_KbRow4), ARRAYSIZE(s_KbRow5)
 	};
 
-	for (int r = 0; r < GHKB_ROWS; r++)
-		DrawCapRow(rows[r], counts[r], ox, oy + r * step, 0, step, pad, pGhostKeys);
+	for (int r = firstRow; r < GHKB_ROWS; r++)
+		DrawCapRow(rows[r], counts[r], ox, oy + (r - firstRow) * step, 0, step, pad, pGhostKeys, parts);
 
 	// The mouse block sits beside the numpad, on the three rows under the
 	// function row - level with the keys rather than floating off on its own.
-	DrawCapRow(s_KbMouse0, ARRAYSIZE(s_KbMouse0), ox, oy + step,     GHKB_MOUSE_START_QUARTERS, step, pad, pGhostKeys);
-	DrawCapRow(s_KbMouse1, ARRAYSIZE(s_KbMouse1), ox, oy + step * 2, GHKB_MOUSE_START_QUARTERS, step, pad, pGhostKeys);
-	DrawCapRow(s_KbMouse2, ARRAYSIZE(s_KbMouse2), ox, oy + step * 3, GHKB_MOUSE_START_QUARTERS, step, pad, pGhostKeys);
+	const int my0 = oy + (1 - firstRow) * step + my;
+	DrawCapRow(s_KbMouse0, ARRAYSIZE(s_KbMouse0), ox + mx, my0,            GHKB_MOUSE_START_QUARTERS, step, pad, pGhostKeys, parts);
+	DrawCapRow(s_KbMouse1, ARRAYSIZE(s_KbMouse1), ox + mx, my0 + step,     GHKB_MOUSE_START_QUARTERS, step, pad, pGhostKeys, parts);
+	DrawCapRow(s_KbMouse2, ARRAYSIZE(s_KbMouse2), ox + mx, my0 + step * 2, GHKB_MOUSE_START_QUARTERS, step, pad, pGhostKeys, parts);
 }
 
 void CHudKeystrokes::Paint()
@@ -1269,9 +1294,17 @@ void CHudKeystrokes::Paint()
 	const int mouseW = gh_keyshud_mouse.GetBool() ? (gridH + pad) : 0;
 	const int totalW = gridW + wheelW + mouseW;
 
+	// The full keyboard's parts the cvars leave on.
+	GhKbParts parts;
+	parts.on[0] = gh_keyshud_full_nav.GetBool();
+	parts.on[1] = gh_keyshud_full_numpad.GetBool();
+	parts.on[2] = gh_keyshud_full_mousebuttons.GetBool();
+	parts.on[3] = gh_keyshud_mouse.GetBool();
+	const int firstRow = gh_keyshud_full_fkeys.GetBool() ? 0 : 1;
+
 	// Whichever view is up decides the box the anchor works against.
-	const int anchorW = bFull ? ((GHKB_TOTAL_QUARTERS * step) / 4 - pad) : totalW;
-	const int anchorH = bFull ? (step * GHKB_ROWS - pad) : gridH;
+	const int anchorW = bFull ? ((parts.Quarters() * step) / 4 - pad) : totalW;
+	const int anchorH = bFull ? (step * (GHKB_ROWS - firstRow) - pad) : gridH;
 
 	int sw, sh;
 	surface()->GetScreenSize(sw, sh);
@@ -1296,10 +1329,18 @@ void CHudKeystrokes::Paint()
 	// user moved it.
 	SetBounds(0, 0, sw, sh);
 
+	// The mouse part's own offset (gh_keyshud_mouse_x/_y), on top of the anchor.
+	const int mx = vgui::scheme()->GetProportionalScaledValueEx(hScheme, gh_keyshud_mouse_x.GetInt());
+	const int my = vgui::scheme()->GetProportionalScaledValueEx(hScheme, gh_keyshud_mouse_y.GetInt());
+
 	if (bFull)
 	{
 		// A watched ghost's keys are recorded actions: they go through the bind map.
-		PaintFullKeyboard(ox, oy, step, pad, pWatched ? &nKeys : NULL);
+		PaintFullKeyboard(ox, oy, step, pad, pWatched ? &nKeys : NULL, parts, firstRow, mx, my);
+		// The movement box beside the mouse buttons, on the same three rows.
+		if (parts.on[3])
+			PaintMouseBox(ox + mx + (parts.Q(GHKB_BOX_START_QUARTERS) * step) / 4, oy + (1 - firstRow) * step + my,
+				step * 3 - pad, pWatched);
 		return;
 	}
 
@@ -1326,16 +1367,19 @@ void CHudKeystrokes::Paint()
 	// the order the wheel actually moves.
 	if (wheelW)
 	{
-		const int wx = ox + step * 6;
-		DrawCell(wx, oy,            cell, cell, (nKeys & GHOST_KEY_WHEELUP) != 0,   "MWU");
-		DrawCell(wx, oy + step,     cell, cell, (nKeys & GHOST_KEY_ATTACK3) != 0,   "MMB");
-		DrawCell(wx, oy + step * 2, cell, cell, (nKeys & GHOST_KEY_WHEELDOWN) != 0, "MWD");
+		const int wx = ox + step * 6 + mx;
+		DrawCell(wx, oy + my,            cell, cell, (nKeys & GHOST_KEY_WHEELUP) != 0,   "MWU");
+		DrawCell(wx, oy + my + step,     cell, cell, (nKeys & GHOST_KEY_ATTACK3) != 0,   "MMB");
+		DrawCell(wx, oy + my + step * 2, cell, cell, (nKeys & GHOST_KEY_WHEELDOWN) != 0, "MWD");
 	}
 
-	if (!gh_keyshud_mouse.GetBool())
-		return;
+	if (gh_keyshud_mouse.GetBool())
+		PaintMouseBox(ox + gridW + pad + wheelW + mx, oy + my, gridH, pWatched);
+}
 
-	// --- Analog view-movement box -------------------------------------------
+// --- Analog view-movement box -------------------------------------------
+void CHudKeystrokes::PaintMouseBox(int bx, int by, int bs, C_GhostAnimating* pWatched)
+{
 	// Follow whatever the keys are following: the ghost's own view while
 	// watching one, so the dot and the cells describe the same person.
 	QAngle ang;
@@ -1365,10 +1409,6 @@ void CHudKeystrokes::Paint()
 	}
 	m_angLast = ang;
 	m_bHaveLast = true;
-
-	const int bx = ox + gridW + pad + wheelW;
-	const int by = oy;
-	const int bs = gridH;
 
 	if (gh_keyshud_bg.GetBool())
 	{
@@ -1413,15 +1453,15 @@ void CHudKeystrokes::Paint()
 
 static ConVar gh_strafehud("gh_strafehud", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"Show the strafe bar in the air: which turn of the view gains speed this tick (green), gains most (cyan), loses (red).");
-// gh_run_hud.h: neither the key display nor the strafe bar while a run is timed or recorded (live play). Asked by both every
-// frame; says so once, the first time a run hides one that is switched on.
+// gh_run_hud.h: no strafe bar while a run is timed or recorded (live play); the key display stays (owner 2026-12-07).
+// Asked every frame; says so once, the first time a run hides the bar while it is switched on.
 static bool GhRunHud_Hidden()
 {
 	static GhRunHud::Notice s_notice;
 	const bool hidden = GhRunHud::Hidden(GhPresence_TimerRunning(), GhDemoRunActive(), engine->IsPlayingDemo());
-	if (s_notice.Say(hidden, gh_keyshud.GetBool() || gh_strafehud.GetBool()))
-		Msg("[HUD] The key display and the strafe bar are hidden while a run is timed or recorded; they are back after the run and in demo playback.\n"
-			"[HUD] \320\236\321\202\320\276\320\261\321\200\320\260\320\266\320\265\320\275\320\270\320\265 \320\272\320\273\320\260\320\262\320\270\321\210 \320\270 \320\277\320\276\320\273\320\276\321\201\320\260 \321\201\321\202\321\200\320\265\320\271\321\204\320\260 \321\201\320\272\321\200\321\213\321\202\321\213, \320\277\320\276\320\272\320\260 \320\270\320\264\321\221\321\202 \321\202\320\260\320\271\320\274\320\265\321\200 \321\200\320\260\320\275\320\260 \320\270\320\273\320\270 \321\200\320\260\320\275 \320\267\320\260\320\277\320\270\321\201\321\213\320\262\320\260\320\265\321\202\321\201\321\217; \320\277\320\276\321\201\320\273\320\265 \321\200\320\260\320\275\320\260 \320\270 \320\277\321\200\320\270 \320\277\321\200\320\276\321\201\320\274\320\276\321\202\321\200\320\265 \320\264\320\265\320\274\320\272\320\270 \320\276\320\275\320\270 \321\201\320\275\320\276\320\262\320\260 \320\262\320\270\320\264\320\275\321\213.\n");
+	if (s_notice.Say(hidden, gh_strafehud.GetBool()))
+		Msg("[HUD] The strafe bar is hidden while a run is timed or recorded; it is back after the run and in demo playback.\n"
+			"[HUD] \320\237\320\276\320\273\320\276\321\201\320\260 \321\201\321\202\321\200\320\265\320\271\321\204\320\260 \321\201\320\272\321\200\321\213\321\202\320\260, \320\277\320\276\320\272\320\260 \320\270\320\264\321\221\321\202 \321\202\320\260\320\271\320\274\320\265\321\200 \321\200\320\260\320\275\320\260 \320\270\320\273\320\270 \321\200\320\260\320\275 \320\267\320\260\320\277\320\270\321\201\321\213\320\262\320\260\320\265\321\202\321\201\321\217; \320\277\320\276\321\201\320\273\320\265 \321\200\320\260\320\275\320\260 \320\270 \320\277\321\200\320\270 \320\277\321\200\320\276\321\201\320\274\320\276\321\202\321\200\320\265 \320\264\320\265\320\274\320\272\320\270 \320\276\320\275\320\260 \321\201\320\275\320\276\320\262\320\260 \320\262\320\270\320\264\320\275\320\260.\n");
 	return hidden;
 }
 

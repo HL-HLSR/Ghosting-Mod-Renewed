@@ -499,6 +499,22 @@ void GhostRecord::writeHeader() {
 	filesystem->Write(&tl, sizeof(tl), myFile);//trail length
 }
 
+// Owner 2026-12-07: gh_stop resets the timer too, once the run's file is closed: the finalize still reads
+// LiveSplit's time (QueryLiveSplitFinal), and the native demo, which can take a few frames to close, keeps the run's
+// last time instead of gh_stop's 0 (the demo renderer reads the last recorded BlaTimer_Time, gh_demo_render.h).
+static bool s_bResetLiveSplitAfterEnd = false;
+static void GhResetLiveSplitWhenClosed() {
+	if (s_bResetLiveSplitAfterEnd && !GhostRecord::myFile) {
+		s_bResetLiveSplitAfterEnd = false;
+		// The HUD goes to 0 now unless it mirrors a nonzero LiveSplit time (gameinterface.cpp): then it follows
+		// LiveSplit's reset, and a 0 sent now would blink back to LiveSplit's time until then.
+		float flLiveSplit;
+		if (UTIL_GetLocalPlayer() && !(GhLsMirror_GetSeconds(flLiveSplit) && flLiveSplit > 0.05f))
+			BlaTimer::timer()->DispatchTimeMessage(0.0f);
+		GhLsMirror_ResetLiveSplitTimer();
+	}
+}
+
 void GhostRecord::endRun(float finalTickCount) {
     // A finish stays a finish while its file closes. Whoever ends the run again meanwhile sets its own kind first
     // (a level or game shutdown: quiet; gh_stop, a new run's start: stopped), and the verification module packs
@@ -695,6 +711,7 @@ void GhostRecord::endRun(float finalTickCount) {
 		fileName[0] = 0;
 		mapName[0] = 0;
 		myFile = NULL;
+		GhResetLiveSplitWhenClosed();	// gh_stop's, once the file is closed
 	}
 }
 
@@ -1959,6 +1976,10 @@ void GhostRecord::stop(const CCommand &args) {
 	}
     // endRun owns cleanup, including asynchronous native stop completion.
 	GhChapterRun_Stopped();	// a chapter run ends with it, not finished (gh_chapter_run.h)
+
+	BlaTimer::timer()->Stop();	// also drops an armed start
+	s_bResetLiveSplitAfterEnd = true;	// the HUD's 0 and LiveSplit's reset, once the run's file is closed
+	GhResetLiveSplitWhenClosed();
 }
 
 static ConCommand stop( "gh_stop", GhostRecord::stop, "Stops recording a run.", 0);

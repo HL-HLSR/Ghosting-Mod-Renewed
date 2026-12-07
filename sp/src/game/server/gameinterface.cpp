@@ -1515,6 +1515,10 @@ void CServerGameDLL::GameFrame( bool simulating )
 		if (bMirror && flLsSeconds < 0.05f && GhostEngine::GetPlayTime() > 1.0f && BlaTimer::timer()->IsRunning())
 			bMirror = false;
 
+		// The HUD holds the last LiveSplit time sent (below). Once LiveSplit reads 0 again with our clock stopped
+		// (reset: gh_stop, its own reset key, SourceSplit) nothing more is sent, so it gets one 0 instead of keeping
+		// the old time - also when LiveSplit already reads 0 on the first frame after the run.
+		static bool s_bHudHoldsLiveSplit = false;
 		bool bDispatchMirror = false;
 		if (bTimerActive)
 			bDispatchMirror = bMirror;
@@ -1559,10 +1563,19 @@ void CServerGameDLL::GameFrame( bool simulating )
 				WRITE_BYTE(GhLsMirror_LastSplitWasGold() ? 1 : 0);
 
 				MessageEnd();
+				s_bHudHoldsLiveSplit = true;
 			}
 		}
 		else if (bTimerActive)
+		{
 			BlaTimer::timer()->DispatchTimeMessage();
+			s_bHudHoldsLiveSplit = false;
+		}
+		else if (s_bHudHoldsLiveSplit && bMirror && UTIL_GetLocalPlayer())
+		{
+			BlaTimer::timer()->DispatchTimeMessage(0.0f);
+			s_bHudHoldsLiveSplit = false;
+		}
 	}
 
 	// GhTimerState: the run timer as the server sees it, for the launcher's

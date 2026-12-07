@@ -523,6 +523,8 @@ static const char *s_pszHudConVars[] =
 	"gh_keyshud_align", "gh_keyshud_x", "gh_keyshud_y", "gh_keyshud_size",
 	"gh_keyshud_padding", "gh_keyshud_bg", "gh_keyshud_full", "gh_keyshud_full_size",
 	"gh_keyshud_wheel", "gh_keyshud_mouse", "gh_keyshud_mouse_scale",
+	"gh_keyshud_mouse_x", "gh_keyshud_mouse_y", "gh_keyshud_full_mousebuttons",
+	"gh_keyshud_full_fkeys", "gh_keyshud_full_nav", "gh_keyshud_full_numpad",
 };
 
 bool GH_IsHudSettingName( const char *pszName )

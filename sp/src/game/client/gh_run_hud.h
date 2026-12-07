@@ -1,7 +1,7 @@
-// Owner 2026-11-29: the key display (gh_keyshud / gh_keyshud_full, the gh_keyhud command, gh_keyshud_held) and the
-// strafe bar (gh_strafehud) are not for runs. While a run is recorded in live play neither is drawn, whatever the
-// cvars say - their values are the player's and are not touched; outside a run and while a demo plays (the runner's
-// keys, the bar over his view) they work. "A run" is either state the run itself goes by: the server's run timer
+// Owner 2026-11-29: the strafe bar (gh_strafehud) is not for runs. While a run is recorded in live play it is not
+// drawn, whatever the cvar says - its value is the player's and is not touched; outside a run and while a demo plays
+// (the bar over the runner's view) it works. The key display was hidden the same way until the owner took that back
+// on 2026-12-07: it shows in runs. "A run" is either state the run itself goes by: the server's run timer
 // running (its GhTimerState message - every timed run, whatever gh_record_mode records) or the client's own demo
 // recorder holding a run open (GhDemoRunActive: from the run's start until its file is closed, which covers a
 // chapter run between its clock's stop and its close on the next map).

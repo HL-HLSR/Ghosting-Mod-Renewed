@@ -56,6 +56,8 @@ bool GhLsMirror_PipeDenied();
 // LiveSplit's timer reset and started by the mirror's worker on its open link, within one poll (a second at most):
 // for run starts SourceSplit does not see (it starts the timer only at a new game). Any thread.
 void GhLsMirror_StartLiveSplitTimer();
+// LiveSplit's timer reset the same way (gh_stop). Dropped when no link comes within a second. Any thread.
+void GhLsMirror_ResetLiveSplitTimer();
 
 // Latest split delta from LiveSplit, verbatim ("-13.6", "+2.41"). False when
 // mirroring is off, nothing has arrived, or there is no comparison to measure
