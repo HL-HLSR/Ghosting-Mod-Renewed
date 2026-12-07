@@ -108,9 +108,10 @@ class SegmentStop {
 public:
     SegmentStop() { Reset(); }
     void Reset() { m_known=false;m_timer=0;m_skip=0; }
-    bool Stopped(bool known,float timer,int fps) {
+    // step: the game time of one frame, seconds.
+    bool Stopped(bool known,float timer,float step) {
         if(known) {
-            if(m_known&&timer-m_timer>0.2f+1.0f/fps)m_skip=2;
+            if(m_known&&timer-m_timer>0.2f+step)m_skip=2;
             m_known=true;m_timer=timer;
         }
         if(!m_skip)return false;
@@ -132,26 +133,44 @@ inline long long Boundary(long long frame,int rate,int fps) { return frame*rate/
 // is placed at its own start. Consecutive frames whose starts stay within
 // `slack` samples of one contiguous block share it, so the audio has no seams
 // inside a segment.
-struct Block { long long from,count; };
+// A frame the game ran at a time scale (FrameScale) took `scale` frames of game time, and the WAV
+// grew by as many frames of samples: its block gives `count` samples made of `span` of the WAV's
+// (Squeeze), so the sound is as fast as the picture.
+// The engine also mixes ahead by a running mean of the frame's time: after a change of scale the WAV
+// runs ahead of the frames by up to the difference of the two frames' samples (`swing`), and comes
+// back within a second of the scale's return. Consecutive frames within that stay one stretch of the
+// WAV, a block per scale: the sound has no seam at the change and is late by a part of the swing
+// while it lasts. The wider tolerance stays until the stretch ends (a load, a frame not kept).
+// shortcut: a stretch that begins at a scale (a load inside a fast-forward) keeps that scale's
+// mix-ahead as its origin, so after the return to 1 its sound leads by the swing (150 ms for 10 at
+// 60) until the next load; anchor such a stretch anew once the scale is back if runs come to do that.
+struct Block { long long from,count,span;float scale; };
 class AudioMap {
 public:
-    AudioMap() : m_frames(0),m_lastRaw(-2) {}
-    // raw: the movie frame; start: WAV samples written before it.
-    void Add(int raw,long long start,int rate,int fps,long long slack) {
+    AudioMap() : m_frames(0),m_lastRaw(-2),m_swing(0) {}
+    // raw: the movie frame; start: WAV samples written before it; scale: the frame's time scale.
+    void Add(int raw,long long start,int rate,int fps,long long slack,float scale=1) {
         const long long length=Boundary(m_frames+1,rate,fps)-Boundary(m_frames,rate,fps);
+        const long long span=scale==1?length:(long long)(length*(double)scale+0.5);
+        const long long swing=span>length?span-length:length-span;
         ++m_frames;
-        const bool next=raw==m_lastRaw+1;m_lastRaw=raw;
-        if(next&&!m_blocks.empty()) {
+        const bool next=raw==m_lastRaw+1&&!m_blocks.empty();m_lastRaw=raw;
+        if(!next||swing>m_swing)m_swing=swing;
+        if(next) {
             Block& block=m_blocks.back();
-            const long long expected=block.from+block.count;
-            if(start>=expected-slack&&start<=expected+slack) { block.count+=length;return; }
+            const long long expected=block.from+block.span,loose=(scale>1?(long long)(slack*(double)scale):slack)+m_swing;
+            if(start>=expected-loose&&start<=expected+loose) {
+                if(block.scale==scale) { block.count+=length;block.span+=span;return; }
+                start=expected;
+            }
+            else m_swing=swing;
         }
-        Block block={start,length};m_blocks.push_back(block);
+        Block block={start,length,span,scale};m_blocks.push_back(block);
     }
     const std::vector<Block>& Blocks() const { return m_blocks; }
     int Frames() const { return m_frames; }
 private:
-    std::vector<Block> m_blocks;int m_frames,m_lastRaw;
+    std::vector<Block> m_blocks;int m_frames,m_lastRaw;long long m_swing;
 };
 
 // The PCM layout of a RIFF WAV: data offset and size in bytes.
@@ -191,5 +210,36 @@ inline void WavHeader(unsigned char out[44],int channels,int rate,int bits,unsig
     for(int i=0;i<5;++i)for(int b=0;b<4;++b)out[at[i]+b]=(unsigned char)(rest[i]>>(8*b));
     const unsigned shorts[]={1,(unsigned)channels,(unsigned)align,(unsigned)bits};const size_t at16[]={20,22,32,34};
     for(int i=0;i<4;++i) { out[at16[i]]=(unsigned char)shorts[i];out[at16[i]+1]=(unsigned char)(shorts[i]>>8); }
+}
+
+// The time scale a frame of the job runs at, from the recording's host_timescale (the shipped
+// d3_citadel_05 and d3_breen_01 fast-forward their rides at 10): a frame is 1/fps of the video and
+// scale/fps of game time. host_framerate, which sets the job's frame step, makes the engine ignore
+// host_timescale, so the step itself follows it. Only a fast-forward up to 20 and a frame no longer
+// than a second: anything else plays at 1, as it did before the step followed the scale.
+inline float FrameScale(float timescale,int fps) { return timescale>1.0f&&timescale<=20.0f&&timescale<=fps?timescale:1.0f; }
+
+// Samples first..first+n-1 of a block of `count` made of `span` of the WAV's: each is the mean of its
+// share of them (sound span/count times as fast), or the one at its place when it has none. in: the
+// WAV's samples from the first one's share on, `have` of them. 16-bit samples; any other width takes
+// the first sample of the share.
+inline void Squeeze(const unsigned char* in,long long have,unsigned char* out,long long first,long long n,long long count,long long span,int channels,int bits) {
+    const int width=bits/8,frame=channels*width;
+    if(span==count) { memcpy(out,in,(size_t)((n<have?n:have)*frame));return; }
+    const long long base=first*span/count;
+    for(long long j=0;j<n;++j) {
+        long long from=(first+j)*span/count-base,to=(first+j+1)*span/count-base;
+        if(from>=have)from=have-1;
+        if(to<=from)to=from+1;
+        if(to>have)to=have;
+        for(int c=0;c<channels;++c) {
+            unsigned char* o=out+j*frame+c*width;
+            if(width!=2) { memcpy(o,in+from*frame+c*width,(size_t)width);continue; }
+            long long sum=0;
+            for(long long k=from;k<to;++k) { const unsigned char* p=in+k*frame+c*2;sum+=(short)(p[0]|p[1]<<8); }
+            const int mean=(int)(sum/(to-from));
+            o[0]=(unsigned char)mean;o[1]=(unsigned char)(mean>>8);
+        }
+    }
 }
 }

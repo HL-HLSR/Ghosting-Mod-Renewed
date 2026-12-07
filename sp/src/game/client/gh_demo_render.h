@@ -76,6 +76,8 @@ static int g_GhRenderSlot=-1;
 // The playlist of a -ghrender job is loading or playing: the job's settings are pinned (PinChanged).
 // Set before the playlist's check thread starts and never cleared.
 static bool g_GhRenderPinning=false;
+// The job itself is changing its frame step (Pace): not a recording's change to put back.
+static bool g_GhRenderPacing=false;
 template<int N> struct GhRenderSlotStub {
     static void GH_RENDER_CALL Call(GH_RENDER_THIS,Rect_t*,Rect_t*,unsigned char*,ImageFormat,int) { g_GhRenderSlot=N; }
 };
@@ -102,7 +104,7 @@ public:
         m_nv12(0),m_layout(false),m_slot(-1),m_hookCount(0),m_width(0),m_height(0),m_started(0),m_fps(60),m_raw(0),m_retries(0),m_frames(0),
         m_decided(false),m_keep(false),m_keepIndex(0),m_keepForced(false),m_keepSerial(0),m_keepStart(-1),
         m_paintSerial(0),m_usedSerial(0),m_good(false),m_goodIndex(0),m_goodForced(false),
-        m_goodTimer(0),m_keepTimer(0),m_goodTick(-1),m_keepTick(-1),m_first(0),m_last(0),m_lead(false),m_leadFrames(0),m_world(false),m_message(0),m_messageGeneration(0),m_generation(0),m_early(0),m_heldCount(0),m_heldIndex(-1),m_segment(0),m_lastIndex(-1),
+        m_goodTimer(0),m_keepTimer(0),m_step(1),m_keepScale(1),m_lastScale(1),m_goodTick(-1),m_keepTick(-1),m_first(0),m_last(0),m_lead(false),m_leadFrames(0),m_world(false),m_message(0),m_messageGeneration(0),m_generation(0),m_early(0),m_heldCount(0),m_heldIndex(-1),m_segment(0),m_lastIndex(-1),
         m_timerEvent(0),m_timerValue(0),m_timerSerial(0),m_samples(-1),m_audioKnown(true),
         m_startupSeen(false),m_firstUpdate(0),m_exitAt(0),m_exitCode(0) {
         m_out[0]=m_dir[0]=m_lastMap[0]=0;memset(&m_format,0,sizeof(m_format));
@@ -142,6 +144,7 @@ public:
             return;
         case RUNNING:
             Collect();
+            Pace(); // after Collect: a frame file is the frame before this one
             if(m_state==RUNNING&&!g_GhDemoPlayback.IsActive()) {
                 // A failed playlist can stop with a segment still playing.
                 engine->ClientCmd_Unrestricted(engine->IsPlayingDemo()?"stopdemo\nendmovie\n":"endmovie\n");
@@ -191,7 +194,7 @@ public:
         m_good=m_gate.Keep(gameplay,g_GhDemoPlayback.FrameReady()&&paced,live);
         // A stop of the runner's game in the segment's first frames: they are dropped, it starts after the stop.
         const bool held=m_heldCount&&m_heldIndex==(int)g_GhDemoPlayback.CurrentIndex();
-        if(m_stop.Stopped(known,timer,m_fps)&&(m_early>0||held)) {
+        if(m_stop.Stopped(known,timer,m_step/m_fps)&&(m_early>0||held)) {
             m_good=false;m_early=m_fps/8+1;
             if(held)m_heldCount=0;
         }
@@ -218,7 +221,7 @@ private:
     }
     static void PinChanged(IConVar* var,const char* oldValue,float) {
         static bool busy=false;
-        if(busy||!g_GhRenderPinning||!var||!oldValue||!Pinned(var->GetName()))return;
+        if(busy||g_GhRenderPacing||!g_GhRenderPinning||!var||!oldValue||!Pinned(var->GetName()))return;
         busy=true;var->SetValue(oldValue);busy=false;
     }
     void Line(const char* format,...) {
@@ -339,6 +342,19 @@ private:
         }
         m_state=RUNNING;
     }
+    // The frame step follows the recording's time scale (GhRender::FrameScale). The engine takes
+    // host_framerate at a frame's start, and the next frame is drawn before the next Update: m_step
+    // is the scale of the frame a ReadPixelsAndStretch or FramePainted call is for.
+    void Pace() {
+        static ConVarRef timescale("host_timescale");
+        const float want=engine->IsPlayingDemo()&&timescale.IsValid()?GhRender::FrameScale(timescale.GetFloat(),m_fps):1.0f;
+        if(want==m_step)return;
+        m_step=want;
+        // Above 1 host_framerate is frames per second, up to 1 the seconds of a frame.
+        char value[24];
+        if(want==1)Q_snprintf(value,sizeof(value),"%d",m_fps);else Q_snprintf(value,sizeof(value),"%.9g",want/m_fps);
+        g_GhRenderPacing=true;SetCvar("host_framerate",value);g_GhRenderPacing=false;
+    }
     // Samples in the raw WAV now, or -1.
     long long AudioSamples() {
         char path[MAX_PATH];Path(path,sizeof(path),"raw_.wav");
@@ -423,7 +439,7 @@ private:
         const bool run=m_paintSerial!=m_usedSerial&&m_good,lead=m_lead&&m_goodIndex==m_first-1;
         m_keep=run&&!lead;m_keepIndex=m_goodIndex;m_keepForced=m_goodForced;
         m_keepSerial=m_paintSerial;m_usedSerial=m_paintSerial;m_decided=true;
-        m_keepStart=audioStart;m_keepTimer=m_goodTimer;m_keepTick=m_goodTick;
+        m_keepStart=audioStart;m_keepTimer=m_goodTimer;m_keepTick=m_goodTick;m_keepScale=m_step;
         if(run&&lead) {
             // The first kept segment follows the lead as it follows that entry in a whole run: a load or a map change.
             m_lastIndex=m_goodIndex;Q_strncpy(m_lastMap,g_GhDemoPlayback.Entry((size_t)m_goodIndex).map,sizeof(m_lastMap));
@@ -635,8 +651,8 @@ private:
         return true;
     }
     // A kept frame as the journal and the audio take it.
-    struct Mark { int raw,index,tick;bool forced;unsigned serial;long long start;float timer; };
-    Mark Now() const { const Mark mark={m_raw,m_keepIndex,m_keepTick,m_keepForced,m_keepSerial,m_keepStart,m_keepTimer};return mark; }
+    struct Mark { int raw,index,tick;bool forced;unsigned serial;long long start;float timer,scale; };
+    Mark Now() const { const Mark mark={m_raw,m_keepIndex,m_keepTick,m_keepForced,m_keepSerial,m_keepStart,m_keepTimer,m_keepScale};return mark; }
     struct Held { std::vector<unsigned char> data;Mark mark; };
     // A kept frame for the pipe. A segment's first frames wait here, where a stop of the runner's game
     // can still drop them (FramePainted); the rest go out after them.
@@ -664,7 +680,7 @@ private:
     void Kept(const Mark& k) {
         const int frame=m_frames++;
         if(k.start<0||!m_format.rate)m_audioKnown=false;
-        else m_audio.Add(k.raw,k.start,m_format.rate,m_fps,m_format.rate/1000); // re-anchor past 1 ms
+        else m_audio.Add(k.raw,k.start,m_format.rate,m_fps,m_format.rate/1000,k.scale); // re-anchor past 1 ms
         if(k.index!=m_lastIndex) {
             const GhDemo::PlaylistEntry& e=g_GhDemoPlayback.Entry((size_t)k.index);
             const char* kind=m_lastIndex<0?"start":Q_stricmp(e.map,m_lastMap)?"map":"load";
@@ -673,6 +689,8 @@ private:
                 (int)g_GhDemoPlayback.Count(),frame,kind,e.map,e.start,e.end,timer,k.tick,e.file,k.forced?" forced=1":"");
             m_lastIndex=k.index;Q_strncpy(m_lastMap,e.map,sizeof(m_lastMap));
         }
+        // From this frame on a frame of the video is `value` frames of game time.
+        if(k.scale!=m_lastScale) { Line("SCALE frame=%d value=%.4g",frame,k.scale);m_lastScale=k.scale; }
         if(m_timerEvent&&k.serial>m_timerSerial) {
             Line("TIMER frame=%d event=%s timer=%.3f",frame,m_timerEvent==GhRd::TIMER_START?"start":"finish",m_timerValue);
             m_timerEvent=0;
@@ -696,6 +714,52 @@ private:
             audio?(int)m_audio.Blocks().size():0,g_GhDemoRdView.Intact()?"intact":"broken");
         Exit(0);
     }
+    // Reads `bytes` of a file from `pos`.
+    static bool ReadAt(GhRenderFileHandle file,unsigned long long pos,unsigned char* data,size_t bytes) {
+#ifdef WIN32
+        LARGE_INTEGER at;at.QuadPart=(LONGLONG)pos;DWORD got=0;
+        return SetFilePointerEx(file,at,NULL,FILE_BEGIN)&&ReadFile(file,data,(DWORD)bytes,&got,NULL)&&got==bytes;
+#else
+        if(lseek(file,(off_t)pos,SEEK_SET)!=(off_t)pos)return false;
+        for(size_t done=0;done<bytes;) { const ssize_t got=read(file,data+done,bytes-done);if(got<=0)return false;done+=(size_t)got; }
+        return true;
+#endif
+    }
+    // Writes `bytes` at the file's position.
+    static bool WriteAll(GhRenderFileHandle file,const unsigned char* data,size_t bytes) {
+#ifdef WIN32
+        DWORD written=0;
+        return WriteFile(file,data,(DWORD)bytes,&written,NULL)&&written==bytes;
+#else
+        for(size_t done=0;done<bytes;) { const ssize_t put=write(file,data+done,bytes-done);if(put<=0)return false;done+=(size_t)put; }
+        return true;
+#endif
+    }
+    // The blocks' audio from the raw WAV (`have` samples) to the end of `file`; total: bytes written.
+    bool Cut(GhRenderFileHandle in,GhRenderFileHandle file,const GhRender::Wav& wav,long long have,unsigned long long& total) {
+        static unsigned char buffer[65536],source[1<<20];
+        const long long bytesPerSample=m_format.channels*m_format.bits/8;
+        const long long room=(long long)sizeof(buffer)/bytesPerSample,reach=(long long)sizeof(source)/bytesPerSample;
+        const std::vector<GhRender::Block>& blocks=m_audio.Blocks();
+        for(size_t i=0;i<blocks.size();++i) {
+            const GhRender::Block& block=blocks[i];
+            for(long long done=0;done<block.count;) {
+                // As many samples as both buffers hold; the WAV's share of them, one at least.
+                long long n=Min<long long>(block.count-done,room);
+                while(n>1&&(done+n)*block.span/block.count-done*block.span/block.count>reach)n/=2;
+                const long long at=block.from+done*block.span/block.count;
+                const long long m=clamp((done+n)*block.span/block.count-done*block.span/block.count,(long long)1,reach);
+                // Outside what the engine wrote (it cannot be, but never read junk): silence.
+                const long long from=Max<long long>(at,0),to=Min<long long>(at+m,have);
+                memset(source,0,(size_t)(m*bytesPerSample));
+                if(from<to&&!ReadAt(in,wav.offset+(unsigned long long)(from*bytesPerSample),source+(from-at)*bytesPerSample,(size_t)((to-from)*bytesPerSample)))return false;
+                GhRender::Squeeze(source,m,buffer,done,n,block.count,block.span,m_format.channels,m_format.bits);
+                if(!WriteAll(file,buffer,(size_t)(n*bytesPerSample)))return false;
+                done+=n;total+=(unsigned long long)(n*bytesPerSample);
+            }
+        }
+        return true;
+    }
     // audio.wav: the raw WAV's audio of exactly the kept frames (GhRender::AudioMap).
     bool Audio(long long& samples) {
         char raw[MAX_PATH],out[MAX_PATH];Path(raw,sizeof(raw),"raw_.wav");Path(out,sizeof(out),"audio.wav");
@@ -710,23 +774,7 @@ private:
         HANDLE file=ok?CreateFileA(out,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL):INVALID_HANDLE_VALUE;
         unsigned char header[44]={};DWORD written=0;unsigned long long total=0;
         ok=ok&&file!=INVALID_HANDLE_VALUE&&WriteFile(file,header,sizeof(header),&written,NULL);
-        static unsigned char buffer[65536];
-        const std::vector<GhRender::Block>& blocks=m_audio.Blocks();
-        for(size_t i=0;ok&&i<blocks.size();++i) {
-            for(long long at=blocks[i].from,left=blocks[i].count;ok&&left>0;) {
-                // Outside what the engine wrote (it cannot be, but never read junk): silence.
-                const long long n=Min<long long>(left,sizeof(buffer)/bytesPerSample);
-                const long long from=Max<long long>(at,0),to=Min<long long>(at+n,have);
-                memset(buffer,0,(size_t)(n*bytesPerSample));
-                if(from<to) {
-                    LARGE_INTEGER pos;pos.QuadPart=(LONGLONG)(wav.offset+from*bytesPerSample);
-                    const DWORD bytes=(DWORD)((to-from)*bytesPerSample);
-                    ok=SetFilePointerEx(in,pos,NULL,FILE_BEGIN)&&ReadFile(in,buffer+(from-at)*bytesPerSample,bytes,&got,NULL)&&got==bytes;
-                }
-                ok=ok&&WriteFile(file,buffer,(DWORD)(n*bytesPerSample),&written,NULL)&&written==(DWORD)(n*bytesPerSample);
-                at+=n;left-=n;total+=(unsigned long long)(n*bytesPerSample);
-            }
-        }
+        ok=ok&&Cut(in,file,wav,have,total);
         if(ok) {
             GhRender::WavHeader(header,m_format.channels,m_format.rate,m_format.bits,(unsigned long)total);
             LARGE_INTEGER zero={};ok=SetFilePointerEx(file,zero,NULL,FILE_BEGIN)&&WriteFile(file,header,sizeof(header),&written,NULL);
@@ -746,25 +794,7 @@ private:
         int file=ok?open(out,O_WRONLY|O_CREAT|O_TRUNC,0644):-1;
         unsigned char header[44]={};unsigned long long total=0;
         ok=ok&&file>=0&&write(file,header,sizeof(header))==(ssize_t)sizeof(header);
-        static unsigned char buffer[65536];
-        const std::vector<GhRender::Block>& blocks=m_audio.Blocks();
-        for(size_t i=0;ok&&i<blocks.size();++i) {
-            for(long long at=blocks[i].from,left=blocks[i].count;ok&&left>0;) {
-                const long long n=Min<long long>(left,(long long)(sizeof(buffer)/bytesPerSample));
-                const long long from=Max<long long>(at,0),to=Min<long long>(at+n,have);
-                memset(buffer,0,(size_t)(n*bytesPerSample));
-                if(from<to) {
-                    off_t pos=(off_t)(wav.offset+from*bytesPerSample);
-                    size_t bytes=(size_t)((to-from)*bytesPerSample);
-                    ok=(lseek(in,pos,SEEK_SET)==pos);
-                    size_t done=0;
-                    while(ok&&done<bytes) { ssize_t r=read(in,buffer+(from-at)*bytesPerSample+done,bytes-done); if(r<=0){ok=false;break;} done+=(size_t)r; }
-                }
-                size_t wbytes=(size_t)(n*bytesPerSample), wdone=0;
-                while(ok&&wdone<wbytes) { ssize_t w=write(file,buffer+wdone,wbytes-wdone); if(w<=0){ok=false;break;} wdone+=(size_t)w; }
-                at+=n;left-=n;total+=(unsigned long long)wbytes;
-            }
-        }
+        ok=ok&&Cut(in,file,wav,have,total);
         if(ok) {
             GhRender::WavHeader(header,m_format.channels,m_format.rate,m_format.bits,(unsigned long)total);
             ok=(lseek(file,0,SEEK_SET)==0&&write(file,header,sizeof(header))==(ssize_t)sizeof(header));
@@ -792,6 +822,7 @@ private:
     bool m_decided,m_keep;int m_keepIndex;bool m_keepForced;unsigned m_keepSerial;long long m_keepStart;
     unsigned m_paintSerial,m_usedSerial;bool m_good;int m_goodIndex;bool m_goodForced;
     float m_goodTimer,m_keepTimer;
+    float m_step,m_keepScale,m_lastScale; // the time scale of the frames now (Pace), of the frame taken, of the last kept
     int m_goodTick,m_keepTick;
     int m_first,m_last; // -ghrender_segments, 1-based; 0 = the whole playlist
     bool m_lead;int m_leadFrames; // -ghrender_lead
