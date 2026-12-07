@@ -339,22 +339,14 @@ public:
 		// Source of the value the HUD is about to draw:
 		//   0 = our own clock, mirroring is off
 		//   1 = the value came from LiveSplit (written by the mirror path)
-		//   2 = gh_timer_mirror is on, but LiveSplit is not answering - this is
-		//       still our own clock, and the caption says so
-		//   3 = as 2, but LiveSplit's pipe refuses the game (LiveSplit as
-		//       administrator, the game not): the warning says that, not "update"
+		//   2, 3 = the gh_timer_mirror cvar was on, but LiveSplit was not answering
+		//       (3: its pipe refused the game). Not sent since the cvar is gone
+		//       (2026-12-07); demos recorded before still carry them, and the HUD
+		//       still reads them.
 		//
-		// State 2 exists because the old two-state byte made an enabled mirror
-		// with a dead connection look identical to no mirror at all: the caption
-		// simply never appeared and there was nothing on screen to explain why.
-		// The caption still cannot claim a source the number did not come from.
 		// BlaTimer_Time is registered with size -1, so the extra byte needs no
 		// registration change.
-		//
-		// 2 only while the mirror really has no reading: the finish sends its own final ticks here while
-		// LiveSplit answers fine, and a bare "enabled" made every finish say LiveSplit was not answering.
-		float flLiveSplit;
-		WRITE_BYTE(GhLsMirror_IsEnabled() && !GhLsMirror_GetSeconds(flLiveSplit) ? (GhLsMirror_PipeDenied() ? 3 : 2) : 0);
+		WRITE_BYTE(0);
 		MessageEnd();
 	}
 

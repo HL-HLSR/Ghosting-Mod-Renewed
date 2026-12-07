@@ -29,20 +29,15 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOldValue);
+static const int kGhLsPollMs = 10;	// LiveSplit's poll period
 
-static ConVar gh_timer_mirror("gh_timer_mirror", "0", FCVAR_ARCHIVE,
-	"Show LiveSplit's time on gh_timer (on by itself while LiveSplit is attached). Falls back to the local timer when LiveSplit does not answer.",
-	GhLsMirror_OnToggle);
-static ConVar gh_timer_mirror_interval("gh_timer_mirror_interval", "10", FCVAR_ARCHIVE,
-	"LiveSplit poll period in milliseconds.");
-
-// Owner 2026-11-27: the in-game time matches LiveSplit by itself, so while
-// LiveSplit is attached to the game the mirror is on whatever gh_timer_mirror
-// says. GhLsMirror_IsEnabled stays the cvar: it is the explicit request the
-// HUD's "gh_timer_mirror is on, but LiveSplit is not answering" stands for.
+// Owner 2026-11-27: the in-game time matches LiveSplit by itself, so the mirror
+// is on while LiveSplit is attached to the game, and only then. A run needs
+// LiveSplit attached (gh_livesplit_detect.h), so the gh_timer_mirror switch that
+// once turned the mirror on without it is gone (2026-12-07), and its poll
+// period setting with it.
 static bool GhLsMirror_On() {
-	return gh_timer_mirror.GetBool() || GhLsd_Attached();
+	return GhLsd_Attached();
 }
 
 //-----------------------------------------------------------------------------
@@ -325,7 +320,7 @@ static void GhLsKeepSplit(GhVerifyLsSplit& e, unsigned nRunBefore) {
 static unsigned GhLsMirrorWorker(void* pParam) {
 	s_nThreadAlive = 1;
 
-	int intervalMs = clamp(gh_timer_mirror_interval.GetInt(), 5, 500);
+	const int intervalMs = kGhLsPollMs;
 
 	GhLsPipe pipe;
 	GhLsPipe_Init(pipe);
@@ -449,8 +444,8 @@ static unsigned GhLsMirrorWorker(void* pParam) {
 			}
 
 			// The split delta only changes when a split happens, so it is polled
-			// far more slowly than the clock - at gh_timer_mirror_interval (10ms
-			// by default) this would be a hundred extra round trips a second for
+			// far more slowly than the clock - at the clock's poll period (10 ms)
+			// this would be a hundred extra round trips a second for
 			// a number that moves a few times per run.
 			if (!bResync && Plat_FloatTime() >= dNextDelta) {
 				dNextDelta = Plat_FloatTime() + 0.5;
@@ -653,10 +648,6 @@ static void GhLsMirrorStop() {
 //-----------------------------------------------------------------------------
 // Public API
 //-----------------------------------------------------------------------------
-bool GhLsMirror_IsEnabled() {
-	return gh_timer_mirror.GetBool();
-}
-
 bool GhLsMirror_PipeDenied() {
 	return s_nPipeDenied != 0;
 }
@@ -775,7 +766,7 @@ int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
 	if (pflOutSeconds)
 		*pflOutSeconds = -1.0f;
 
-	// Independent of gh_timer_mirror: always try to grab the official reading. On the game thread, so the
+	// Independent of the mirror: always try to grab the official reading. On the game thread, so the
 	// whole of it - open, the wait for LiveSplit to end, every query - fits in 450 ms (GhLsPipe_ReadFinal).
 	//
 	// The final time is LiveSplit's only once its timer has ENDED. While it has not, getfinaltime answers the
@@ -825,8 +816,8 @@ int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
 // and inventing one means actually tracking the run, which means reading the
 // game's memory - which is the thing the integrity scanner exists to catch.
 //
-// Independent of gh_timer_mirror for the same reason QueryFinal is: the mirror
-// is a display setting and says nothing about whether LiveSplit is there.
+// Independent of the mirror for the same reason QueryFinal is: the mirror
+// is a display path and says nothing about whether LiveSplit is there.
 // Nothing is inferred from silence - a run with no answers simply has no
 // samples, which is the normal case for someone not running LiveSplit at all.
 //-----------------------------------------------------------------------------
@@ -905,19 +896,10 @@ void GhLsMirror_JoinCurrentQuery() {
 	s_nLsSampleState = 0;
 }
 
-static void GhLsMirror_OnToggle(IConVar* var, const char* pOldValue, float flOldValue) {
-	if (gh_timer_mirror.GetBool()) {
-		GhLsMirrorStart();
-		Msg("gh_timer_mirror: enabled - gh_timer shows LiveSplit's time while LiveSplit runs.\n");
-	} else {
-		GhLsMirrorStop();
-	}
-}
-
 // gh_timer_mirror_refresh - force a reconnect and report what the link is
 // actually doing.
 //
-// The poller already retries every 2s and PostInit already starts it at launch,
+// The poller already retries every 2s and starts once LiveSplit is attached,
 // so a stuck link is almost never the mod's side - it is LiveSplit not running,
 // or one too old to open its pipe. There was no way to see that from in-game,
 // only a missing caption, so this prints the state instead of leaving you guessing.
@@ -925,12 +907,12 @@ static void GhLsMirror_Refresh_f(void)
 {
 	char szLink[8];
 	Msg("gh_timer_mirror: %s, " GH_LS_LINK " %s, poll %d ms\n",
-		gh_timer_mirror.GetBool() ? "on" : GhLsMirror_On() ? "on (LiveSplit is attached)" : "OFF",
+		GhLsMirror_On() ? "on (LiveSplit is attached)" : "OFF",
 		GH_LS_NAME(szLink),
-		gh_timer_mirror_interval.GetInt());
+		kGhLsPollMs);
 
 	if (!GhLsMirror_On()) {
-		Msg("  Mirroring is off - set gh_timer_mirror 1 first.\n");
+		Msg("  Mirroring is off: LiveSplit is not attached to the game.\n");
 		return;
 	}
 
@@ -957,17 +939,12 @@ static void GhLsMirror_Refresh_f(void)
 static ConCommand gh_timer_mirror_refresh("gh_timer_mirror_refresh", GhLsMirror_Refresh_f,
 	"Reconnect to LiveSplit and print the current mirror state.");
 
-// Start the thread when config.cfg enabled the archived cvar before the DLL
-// loaded, or once LiveSplit attaches (it then runs on: a detach only stops the
+// Start the thread once LiveSplit attaches (it then runs on: a detach only stops the
 // display, and a try at a missing pipe every 2 s costs nothing); never let the thread
 // outlive the DLL.
 class CGhLsMirrorSystem : public CAutoGameSystemPerFrame {
 public:
 	CGhLsMirrorSystem() : CAutoGameSystemPerFrame("GhLsMirrorSystem") {}
-	virtual void PostInit() {
-		if (gh_timer_mirror.GetBool())
-			GhLsMirrorStart();
-	}
 	virtual void FrameUpdatePreEntityThink() {
 		if (!s_bThreadRun && GhLsd_Attached())
 			GhLsMirrorStart();

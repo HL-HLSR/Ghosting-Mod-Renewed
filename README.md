@@ -125,7 +125,7 @@ linux/tests/run_tests.sh                               # platform code tests (-m
 
 `ghosting_verify.so`, the run verification module, is not part of this repository. In an official build it sits beside `client.so` and `server.so`, as `ghosting_verify.dll` does on Windows.
 
-SourceSplit in LiveSplit for Linux announces itself to the game through the exported `GhostingLiveSplitAttach` block (`sp/src/game/shared/gh_livesplit_attach.h`). LiveSplit opens its `CoreFxPipe_LiveSplit` pipe by itself, and the in-game timer takes LiveSplit's time through it (`gh_timer_mirror`).
+SourceSplit in LiveSplit for Linux announces itself to the game through the exported `GhostingLiveSplitAttach` block (`sp/src/game/shared/gh_livesplit_attach.h`). LiveSplit opens its `CoreFxPipe_LiveSplit` pipe by itself, and the in-game timer takes LiveSplit's time through it.
 
 ## ☑️Common questions and problems
 

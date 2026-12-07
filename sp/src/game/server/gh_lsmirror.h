@@ -24,7 +24,7 @@
 bool GhLsMirror_GetSeconds(float& flOutSeconds);
 
 // Synchronous one-shot reading of LiveSplit at run end, on its own pipe connection (450 ms in all), independent
-// of the gh_timer_mirror cvar - for the metadata. 2: LiveSplit's timer had ended and szOutText is its final time
+// of the mirror - for the metadata. 2: LiveSplit's timer had ended and szOutText is its final time
 // ("getfinaltime"); 1: it had not ended (within 150 ms) and szOutText is its current time ("getcurrenttime") - never
 // "getfinaltime" then, which answers the personal best's final time while the timer runs; 0: no reading.
 // szOutText receives the raw LiveSplit reply (exact, sub-ms precision).
@@ -43,14 +43,8 @@ bool GhLsMirror_StartCurrentQuery();
 bool GhLsMirror_FinishCurrentQuery(float* pflOutSeconds, double* pdLatency);
 void GhLsMirror_JoinCurrentQuery();
 
-// True while gh_timer_mirror is on, regardless of whether LiveSplit is actually
-// answering. Lets the HUD distinguish "mirroring" from "mirroring requested but
-// nothing coming back", instead of silently showing the local clock with no
-// caption in both cases.
-bool GhLsMirror_IsEnabled();
-
 // The mirror's last pipe open was refused (ERROR_ACCESS_DENIED): LiveSplit runs as administrator and the game
-// does not. The HUD's warning then says so instead of "update LiveSplit".
+// does not. gh_timer_mirror_refresh then says so instead of "update LiveSplit".
 bool GhLsMirror_PipeDenied();
 
 // LiveSplit's timer reset and started by the mirror's worker on its open link, within one poll (a second at most):

@@ -125,7 +125,7 @@ linux/tests/run_tests.sh                              # тесты платфо�
 
 `ghosting_verify.so`, модуля проверки ранов, в этом репозитории нет. В официальной сборке он лежит рядом с `client.so` и `server.so`, как `ghosting_verify.dll` на Windows.
 
-SourceSplit из LiveSplit для Linux сообщает игре о подключении через экспортируемый блок `GhostingLiveSplitAttach` (`sp/src/game/shared/gh_livesplit_attach.h`). LiveSplit сам открывает канал `CoreFxPipe_LiveSplit`, через него игровой таймер берёт время LiveSplit (`gh_timer_mirror`).
+SourceSplit из LiveSplit для Linux сообщает игре о подключении через экспортируемый блок `GhostingLiveSplitAttach` (`sp/src/game/shared/gh_livesplit_attach.h`). LiveSplit сам открывает канал `CoreFxPipe_LiveSplit`, через него игровой таймер берёт время LiveSplit.
 
 ## ☑️Частые вопросы и проблемы
 
