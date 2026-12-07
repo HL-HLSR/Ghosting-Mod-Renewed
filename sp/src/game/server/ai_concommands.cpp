@@ -273,7 +273,7 @@ void CC_AI_Nodes( const CCommand &args )
 static ConCommand ai_nodes("ai_nodes", CC_AI_Nodes, "Toggles node display.  First call displays the nodes for the given network as green objects.  Second call  displays the nodes and their IDs.  Nodes are color coded as follows:\n\tGreen		- ground node\n\tCyan		- air node\n\tMagenta	- climb node\n\tGrey		- node not available for selected hull size\n\tOrange 	- node currently locked", FCVAR_CHEAT);
 
 
-CON_COMMAND(ai_show_node, "Highlight the specified node")
+CON_COMMAND_F(ai_show_node, "Highlight the specified node", FCVAR_CHEAT)
 {
 	if ( args.ArgC() > 1 )
 	{
@@ -593,7 +593,7 @@ void CC_NPC_Freeze( const CCommand &args )
 static ConCommand npc_freeze("npc_freeze", CC_NPC_Freeze, "Selected NPC(s) will freeze in place (or unfreeze). If there are no selected NPCs, uses the NPC under the crosshair.\n\tArguments:	-none-", FCVAR_CHEAT);
 
 
-CON_COMMAND( npc_freeze_unselected, "Freeze all NPCs not selected" )
+CON_COMMAND_F( npc_freeze_unselected, "Freeze all NPCs not selected", FCVAR_CHEAT )
 {
 	CAI_BaseNPC *pNPC = gEntList.NextEntByClass( (CAI_BaseNPC *)NULL );
 
@@ -608,7 +608,7 @@ CON_COMMAND( npc_freeze_unselected, "Freeze all NPCs not selected" )
 }
 
 //------------------------------------------------------------------------------
-CON_COMMAND(npc_thinknow, "Trigger NPC to think")
+CON_COMMAND_F(npc_thinknow, "Trigger NPC to think", FCVAR_CHEAT)
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;
@@ -813,7 +813,7 @@ static ConCommand npc_steering_all("npc_steering_all", CC_NPC_ViewSteeringRegula
 
 //------------------------------------------------------------------------------
 
-CON_COMMAND( npc_heal, "Heals the target back to full health" )
+CON_COMMAND_F( npc_heal, "Heals the target back to full health", FCVAR_CHEAT )
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;
@@ -829,7 +829,7 @@ CON_COMMAND( npc_heal, "Heals the target back to full health" )
 	}
 }
 
-CON_COMMAND( npc_ammo_deplete, "Subtracts half of the target's ammo" )
+CON_COMMAND_F( npc_ammo_deplete, "Subtracts half of the target's ammo", FCVAR_CHEAT )
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;
@@ -845,7 +845,7 @@ CON_COMMAND( npc_ammo_deplete, "Subtracts half of the target's ammo" )
 	}
 }
 
-CON_COMMAND( ai_clear_bad_links, "Clears bits set on nav links indicating link is unusable " )
+CON_COMMAND_F( ai_clear_bad_links, "Clears bits set on nav links indicating link is unusable ", FCVAR_CHEAT )
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;
@@ -862,7 +862,7 @@ CON_COMMAND( ai_clear_bad_links, "Clears bits set on nav links indicating link i
 	}
 }
 
-CON_COMMAND( ai_test_los, "Test AI LOS from the player's POV" )
+CON_COMMAND_F( ai_test_los, "Test AI LOS from the player's POV", FCVAR_CHEAT )
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;

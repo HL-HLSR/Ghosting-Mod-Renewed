@@ -20,7 +20,7 @@
 #include "tier0/memdbgon.h"
 
 #ifdef DEBUG
-ConVar	ai_draw_motor_movement( "ai_draw_motor_movement","0" );
+ConVar	ai_draw_motor_movement( "ai_draw_motor_movement","0", FCVAR_CHEAT );
 #endif
 
 extern float	GetFloorZ(const Vector &origin);

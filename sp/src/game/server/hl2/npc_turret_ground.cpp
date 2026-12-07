@@ -27,7 +27,7 @@
 #define GROUNDTURRET_VIEWCONE		60.0f // (degrees)
 #define GROUNDTURRET_RETIRE_TIME	7.0f
 
-ConVar ai_newgroundturret ( "ai_newgroundturret", "0" );
+ConVar ai_newgroundturret ( "ai_newgroundturret", "0", FCVAR_CHEAT );
 
 
 // memdbgon must be the last include file in a .cpp file!!!

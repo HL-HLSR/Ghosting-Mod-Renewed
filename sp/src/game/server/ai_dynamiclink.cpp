@@ -675,7 +675,7 @@ void CAI_RadialLinkController::PollMotionThink()
 
 //---------------------------------------------------------
 //---------------------------------------------------------
-ConVar ai_radial_max_link_dist( "ai_radial_max_link_dist", "512" );
+ConVar ai_radial_max_link_dist( "ai_radial_max_link_dist", "512", FCVAR_CHEAT );
 void CAI_RadialLinkController::ModifyNodeLinks( bool bMakeStale )
 {
 	int nNodes = g_pBigAINet->NumNodes();

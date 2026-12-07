@@ -26,7 +26,7 @@
 
 #define ACTBUSY_COMBAT_PLAYER_MAX_DIST	720.0f	// NPCs in combat actbusy should try to stay within this distance of the player.
 
-ConVar	ai_actbusy_search_time( "ai_actbusy_search_time","10.0" );
+ConVar	ai_actbusy_search_time( "ai_actbusy_search_time","10.0", FCVAR_CHEAT );
 ConVar  ai_debug_actbusy( "ai_debug_actbusy", "0", FCVAR_CHEAT, "Used to debug actbusy behavior. Usage:\n\
 1: Constantly draw lines from NPCs to the actbusy nodes they've chosen to actbusy at.\n\
 2: Whenever an NPC makes a decision to use an actbusy, show which actbusy they've chosen.\n\

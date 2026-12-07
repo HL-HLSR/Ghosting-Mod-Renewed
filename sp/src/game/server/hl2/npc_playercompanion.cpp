@@ -32,10 +32,10 @@
 #include <KeyValues.h>
 #include "physics_npc_solver.h"
 
-ConVar ai_debug_readiness("ai_debug_readiness", "0" );
-ConVar ai_use_readiness("ai_use_readiness", "1" ); // 0 = off, 1 = on, 2 = on for player squad only
-ConVar ai_readiness_decay( "ai_readiness_decay", "120" );// How many seconds it takes to relax completely
-ConVar ai_new_aiming( "ai_new_aiming", "1" );
+ConVar ai_debug_readiness("ai_debug_readiness", "0", FCVAR_CHEAT );
+ConVar ai_use_readiness("ai_use_readiness", "1", FCVAR_CHEAT ); // 0 = off, 1 = on, 2 = on for player squad only
+ConVar ai_readiness_decay( "ai_readiness_decay", "120", FCVAR_CHEAT );// How many seconds it takes to relax completely
+ConVar ai_new_aiming( "ai_new_aiming", "1", FCVAR_CHEAT );
 
 #define GetReadinessUse()	ai_use_readiness.GetInt()
 

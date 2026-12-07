@@ -133,25 +133,25 @@ extern short		g_sModelIndexLaser;		// holds the index for the laser beam
 extern short		g_sModelIndexLaserDot;	// holds the index for the laser beam dot
 
 // Debugging tools
-ConVar	ai_no_select_box( "ai_no_select_box", "0" );
+ConVar	ai_no_select_box( "ai_no_select_box", "0", FCVAR_CHEAT );
 
-ConVar	ai_show_think_tolerance( "ai_show_think_tolerance", "0" );
-ConVar	ai_debug_think_ticks( "ai_debug_think_ticks", "0" );
-ConVar	ai_debug_doors( "ai_debug_doors", "0" );
-ConVar  ai_debug_enemies( "ai_debug_enemies", "0" );
+ConVar	ai_show_think_tolerance( "ai_show_think_tolerance", "0", FCVAR_CHEAT );
+ConVar	ai_debug_think_ticks( "ai_debug_think_ticks", "0", FCVAR_CHEAT );
+ConVar	ai_debug_doors( "ai_debug_doors", "0", FCVAR_CHEAT );
+ConVar  ai_debug_enemies( "ai_debug_enemies", "0", FCVAR_CHEAT );
 
-ConVar	ai_rebalance_thinks( "ai_rebalance_thinks", "1" );
-ConVar	ai_use_efficiency( "ai_use_efficiency", "1" );
-ConVar	ai_use_frame_think_limits( "ai_use_frame_think_limits", "1" );
-ConVar	ai_default_efficient( "ai_default_efficient", ( IsX360() ) ? "1" : "0" );
-ConVar	ai_efficiency_override( "ai_efficiency_override", "0" );
-ConVar	ai_debug_efficiency( "ai_debug_efficiency", "0" );
-ConVar	ai_debug_dyninteractions( "ai_debug_dyninteractions", "0", FCVAR_NONE, "Debug the NPC dynamic interaction system." );
-ConVar	ai_frametime_limit( "ai_frametime_limit", "50", FCVAR_NONE, "frametime limit for min efficiency AIE_NORMAL (in sec's)." );
+ConVar	ai_rebalance_thinks( "ai_rebalance_thinks", "1", FCVAR_CHEAT );
+ConVar	ai_use_efficiency( "ai_use_efficiency", "1", FCVAR_CHEAT );
+ConVar	ai_use_frame_think_limits( "ai_use_frame_think_limits", "1", FCVAR_CHEAT );
+ConVar	ai_default_efficient( "ai_default_efficient", ( IsX360() ) ? "1" : "0", FCVAR_CHEAT );
+ConVar	ai_efficiency_override( "ai_efficiency_override", "0", FCVAR_CHEAT );
+ConVar	ai_debug_efficiency( "ai_debug_efficiency", "0", FCVAR_CHEAT );
+ConVar	ai_debug_dyninteractions( "ai_debug_dyninteractions", "0", FCVAR_CHEAT, "Debug the NPC dynamic interaction system." );
+ConVar	ai_frametime_limit( "ai_frametime_limit", "50", FCVAR_CHEAT, "frametime limit for min efficiency AIE_NORMAL (in sec's)." );
 
-ConVar	ai_use_think_optimizations( "ai_use_think_optimizations", "1" );
+ConVar	ai_use_think_optimizations( "ai_use_think_optimizations", "1", FCVAR_CHEAT );
 
-ConVar	ai_test_moveprobe_ignoresmall( "ai_test_moveprobe_ignoresmall", "0" );
+ConVar	ai_test_moveprobe_ignoresmall( "ai_test_moveprobe_ignoresmall", "0", FCVAR_CHEAT );
 
 #ifdef HL2_EPISODIC
 extern ConVar ai_vehicle_avoidance;
@@ -190,23 +190,23 @@ ConVar	sk_npc_leg( "sk_npc_leg","1" );
 ConVar	showhitlocation( "showhitlocation", "0" );
 
 // Squad debugging
-ConVar  ai_debug_squads( "ai_debug_squads", "0" );
-ConVar  ai_debug_loners( "ai_debug_loners", "0" );
+ConVar  ai_debug_squads( "ai_debug_squads", "0", FCVAR_CHEAT );
+ConVar  ai_debug_loners( "ai_debug_loners", "0", FCVAR_CHEAT );
 
 // Shoot trajectory
-ConVar	ai_lead_time( "ai_lead_time","0.0" );
-ConVar	ai_shot_stats( "ai_shot_stats", "0" );
-ConVar	ai_shot_stats_term( "ai_shot_stats_term", "1000" );
-ConVar	ai_shot_bias( "ai_shot_bias", "1.0" );
+ConVar	ai_lead_time( "ai_lead_time","0.0", FCVAR_CHEAT );
+ConVar	ai_shot_stats( "ai_shot_stats", "0", FCVAR_CHEAT );
+ConVar	ai_shot_stats_term( "ai_shot_stats_term", "1000", FCVAR_CHEAT );
+ConVar	ai_shot_bias( "ai_shot_bias", "1.0", FCVAR_CHEAT );
 
-ConVar	ai_spread_defocused_cone_multiplier( "ai_spread_defocused_cone_multiplier","3.0" );
-ConVar	ai_spread_cone_focus_time( "ai_spread_cone_focus_time","0.6" );
-ConVar	ai_spread_pattern_focus_time( "ai_spread_pattern_focus_time","0.8" );
+ConVar	ai_spread_defocused_cone_multiplier( "ai_spread_defocused_cone_multiplier","3.0", FCVAR_CHEAT );
+ConVar	ai_spread_cone_focus_time( "ai_spread_cone_focus_time","0.6", FCVAR_CHEAT );
+ConVar	ai_spread_pattern_focus_time( "ai_spread_pattern_focus_time","0.8", FCVAR_CHEAT );
 
-ConVar	ai_reaction_delay_idle( "ai_reaction_delay_idle","0.3" );
-ConVar	ai_reaction_delay_alert( "ai_reaction_delay_alert", "0.1" );
+ConVar	ai_reaction_delay_idle( "ai_reaction_delay_idle","0.3", FCVAR_CHEAT );
+ConVar	ai_reaction_delay_alert( "ai_reaction_delay_alert", "0.1", FCVAR_CHEAT );
 
-ConVar ai_strong_optimizations( "ai_strong_optimizations", ( IsX360() ) ? "1" : "0" );
+ConVar ai_strong_optimizations( "ai_strong_optimizations", ( IsX360() ) ? "1" : "0", FCVAR_CHEAT );
 bool AIStrongOpt( void )
 {
 	return ai_strong_optimizations.GetBool();
@@ -659,7 +659,7 @@ void CAI_BaseNPC::Ignite( float flFlameLifetime, bool bNPCOnly, float flSize, bo
 
 //-----------------------------------------------------------------------------
 
-ConVar	ai_block_damage( "ai_block_damage","0" );
+ConVar	ai_block_damage( "ai_block_damage","0", FCVAR_CHEAT );
 
 bool CAI_BaseNPC::PassesDamageFilter( const CTakeDamageInfo &info )
 {
@@ -3818,7 +3818,7 @@ void CAI_BaseNPC::GetPlayerAvoidBounds( Vector *pMins, Vector *pMaxs )
 	*pMaxs = WorldAlignMaxs();
 }
 
-ConVar ai_debug_avoidancebounds( "ai_debug_avoidancebounds", "0" );
+ConVar ai_debug_avoidancebounds( "ai_debug_avoidancebounds", "0", FCVAR_CHEAT );
 
 void CAI_BaseNPC::SetPlayerAvoidState( void )
 {
@@ -6597,7 +6597,7 @@ void CAI_BaseNPC::SetupVPhysicsHull()
 // Check for problematic physics objects resting on this NPC.
 // They can screw up his navigation, so attach a controller to 
 // help separate the NPC & physics when you encounter these.
-ConVar ai_auto_contact_solver( "ai_auto_contact_solver", "1" );
+ConVar ai_auto_contact_solver( "ai_auto_contact_solver", "1", FCVAR_CHEAT );
 void CAI_BaseNPC::CheckPhysicsContacts()
 {
 	if ( gpGlobals->frametime <= 0.0f || !ai_auto_contact_solver.GetBool() )
@@ -12878,7 +12878,7 @@ float CAI_BaseNPC::LineOfSightDist( const Vector &vecDir, float zEye )
 	return (tr.startpos - tr.endpos ).Length();
 }
 
-ConVar ai_LOS_mode( "ai_LOS_mode", "0", FCVAR_REPLICATED );
+ConVar ai_LOS_mode( "ai_LOS_mode", "0", FCVAR_REPLICATED | FCVAR_CHEAT );
 
 //-----------------------------------------------------------------------------
 // Purpose: Use this to perform AI tracelines that are trying to determine LOS between points.

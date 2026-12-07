@@ -282,7 +282,7 @@ bool CAI_MoveSolver::HaveRegulationForObstacle( CBaseEntity *pEntity)
 //
 
 #ifdef DEBUG
-CON_COMMAND(ai_test_move_solver, "Tests the AI move solver system")
+CON_COMMAND_F(ai_test_move_solver, "Tests the AI move solver system", FCVAR_CHEAT)
 {
 #ifdef DEBUG
 	const float EPS = 0.001;

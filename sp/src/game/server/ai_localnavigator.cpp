@@ -16,7 +16,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar ai_debug_directnavprobe("ai_debug_directnavprobe", "0");
+ConVar ai_debug_directnavprobe("ai_debug_directnavprobe", "0", FCVAR_CHEAT);
 
 const float TIME_DELAY_FULL_DIRECT_PROBE[2] = { 0.25, 0.35 };
 
@@ -244,7 +244,7 @@ bool CAI_LocalNavigator::MoveCalcDirect( AILocalMoveGoal_t *pMoveGoal, bool bOnl
 
 //-------------------------------------
 
-ConVar ai_no_steer( "ai_no_steer", "0" );
+ConVar ai_no_steer( "ai_no_steer", "0", FCVAR_CHEAT );
 
 bool CAI_LocalNavigator::MoveCalcSteer( AILocalMoveGoal_t *pMoveGoal, float distClear, AIMoveResult_t *pResult )
 {

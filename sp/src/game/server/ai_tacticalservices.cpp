@@ -20,11 +20,11 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar ai_find_lateral_cover( "ai_find_lateral_cover", "1" );
-ConVar ai_find_lateral_los( "ai_find_lateral_los", "1" );
+ConVar ai_find_lateral_cover( "ai_find_lateral_cover", "1", FCVAR_CHEAT );
+ConVar ai_find_lateral_los( "ai_find_lateral_los", "1", FCVAR_CHEAT );
 
 #ifdef _DEBUG
-ConVar ai_debug_cover( "ai_debug_cover", "0" );
+ConVar ai_debug_cover( "ai_debug_cover", "0", FCVAR_CHEAT );
 int g_AIDebugFindCoverNode = -1;
 #define DebugFindCover( node, from, to, r, g, b ) \
 	if ( !ai_debug_cover.GetBool() || \
@@ -42,7 +42,7 @@ int g_AIDebugFindCoverNode = -1;
 	else \
 		NDebugOverlay::Line( from, to, r, g, b, false, 1 )
 
-ConVar ai_debug_tactical_los( "ai_debug_tactical_los", "0" );
+ConVar ai_debug_tactical_los( "ai_debug_tactical_los", "0", FCVAR_CHEAT );
 int g_AIDebugFindLosNode = -1;
 #define ShouldDebugLos( node ) ( ai_debug_tactical_los.GetBool() && ( g_AIDebugFindLosNode == -1 || g_AIDebugFindLosNode == ( node ) ) && GetOuter()->m_bSelected )
 #else

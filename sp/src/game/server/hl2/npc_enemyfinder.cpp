@@ -23,7 +23,7 @@
 #define SF_ENEMY_FINDER_SHORT_MEMORY (1 << 18)
 #define SF_ENEMY_FINDER_ENEMY_ALLOWED (1 << 19)
 
-ConVar  ai_debug_enemyfinders( "ai_debug_enemyfinders", "0" );
+ConVar  ai_debug_enemyfinders( "ai_debug_enemyfinders", "0", FCVAR_CHEAT );
 
 
 class CNPC_EnemyFinder : public CAI_BaseNPC
@@ -490,8 +490,8 @@ void CNPC_EnemyFinder::DrawDebugGeometryOverlays( void )
 	m_debugOverlays = oldDebugOverlays;
 }
 
-ConVar  ai_ef_hate_npc_frequency( "ai_ef_hate_npc_frequency", "5" );
-ConVar  ai_ef_hate_npc_duration( "ai_ef_hate_npc_duration", "1.5" );
+ConVar  ai_ef_hate_npc_frequency( "ai_ef_hate_npc_frequency", "5", FCVAR_CHEAT );
+ConVar  ai_ef_hate_npc_duration( "ai_ef_hate_npc_duration", "1.5", FCVAR_CHEAT );
 
 //-----------------------------------------------------------------------------
 // Derived class with a few changes that make the Combine Cannon behave the 

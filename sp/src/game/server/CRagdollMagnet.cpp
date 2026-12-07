@@ -9,7 +9,7 @@
 #include "CRagdollMagnet.h"
 #include "cplane.h"
 
-ConVar ai_debug_ragdoll_magnets( "ai_debug_ragdoll_magnets", "0");
+ConVar ai_debug_ragdoll_magnets( "ai_debug_ragdoll_magnets", "0", FCVAR_CHEAT);
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

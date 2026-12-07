@@ -23,8 +23,8 @@ ConVar flex_minplayertime( "flex_minplayertime", "5" );
 ConVar flex_maxplayertime( "flex_maxplayertime", "7" );
 ConVar flex_minawaytime( "flex_minawaytime", "0.5" );
 ConVar flex_maxawaytime( "flex_maxawaytime", "1.0" );
-ConVar ai_debug_looktargets( "ai_debug_looktargets", "0" );
-ConVar ai_debug_expressions( "ai_debug_expressions", "0", FCVAR_NONE, "Show random expression decisions for NPCs." );
+ConVar ai_debug_looktargets( "ai_debug_looktargets", "0", FCVAR_CHEAT );
+ConVar ai_debug_expressions( "ai_debug_expressions", "0", FCVAR_CHEAT, "Show random expression decisions for NPCs." );
 static ConVar scene_showfaceto( "scene_showfaceto", "0", FCVAR_ARCHIVE, "When playing back, show the directions of faceto events." );
 
 

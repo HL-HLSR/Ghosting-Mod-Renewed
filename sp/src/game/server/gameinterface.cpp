@@ -422,7 +422,7 @@ void ClientPutInServerOverride( ClientPutInServerOverrideFn fn )
 	g_pClientPutInServerOverride = fn;
 }
 
-ConVar ai_post_frame_navigation( "ai_post_frame_navigation", "0" );
+ConVar ai_post_frame_navigation( "ai_post_frame_navigation", "0", FCVAR_CHEAT );
 class CPostFrameNavigationHook;
 extern CPostFrameNavigationHook *PostFrameNavigationSystem( void );
 

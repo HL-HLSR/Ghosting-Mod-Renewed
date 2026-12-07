@@ -53,11 +53,11 @@ const char * g_ppszGoalTypes[] =
 ConVar ai_vehicle_avoidance("ai_vehicle_avoidance", "1", FCVAR_CHEAT );
 
 #ifdef DEBUG_AI_NAVIGATION
-ConVar ai_debug_nav("ai_debug_nav", "0");
+ConVar ai_debug_nav("ai_debug_nav", "0", FCVAR_CHEAT);
 #endif
 
 #ifdef DEBUG
-ConVar ai_test_nav_failure_handling("ai_test_nav_failure_handling", "0");
+ConVar ai_test_nav_failure_handling("ai_test_nav_failure_handling", "0", FCVAR_CHEAT);
 int g_PathFailureCounter;
 int g_MoveFailureCounter;
 #define ShouldTestFailPath() ( ai_test_nav_failure_handling.GetBool() && g_PathFailureCounter++ % 20 == 0 )
@@ -450,8 +450,8 @@ bool CAI_Navigator::FindPath( const AI_NavGoal_t &goal, unsigned flags )
 	return result;
 }
 
-ConVar ai_navigator_generate_spikes( "ai_navigator_generate_spikes", "0" );
-ConVar ai_navigator_generate_spikes_strength( "ai_navigator_generate_spikes_strength", "8" );
+ConVar ai_navigator_generate_spikes( "ai_navigator_generate_spikes", "0", FCVAR_CHEAT );
+ConVar ai_navigator_generate_spikes_strength( "ai_navigator_generate_spikes_strength", "8", FCVAR_CHEAT );
 
 //-----------------------------------------------------------------------------
 
@@ -2724,7 +2724,7 @@ void CAI_Navigator::AdvancePath()
 //-----------------------------------------------------------------------------
 
 #ifdef DEBUG
-ConVar ai_disable_path_simplification( "ai_disable_path_simplification","0" );
+ConVar ai_disable_path_simplification( "ai_disable_path_simplification","0", FCVAR_CHEAT );
 #define IsSimplifyPathDisabled() ai_disable_path_simplification.GetBool()
 #else
 #define IsSimplifyPathDisabled() false
@@ -4002,7 +4002,7 @@ void CAI_Navigator::IgnoreStoppingPath( void )
 
 //-----------------------------------------------------------------------------
 
-ConVar ai_use_clipped_paths( "ai_use_clipped_paths", "1" );
+ConVar ai_use_clipped_paths( "ai_use_clipped_paths", "1", FCVAR_CHEAT );
 
 void CAI_Navigator::SaveStoppingPath( void )
 {

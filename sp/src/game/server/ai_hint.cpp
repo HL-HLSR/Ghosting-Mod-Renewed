@@ -1533,7 +1533,7 @@ void CAI_Hint::NPCStoppedUsing( CAI_BaseNPC *pNPC )
 }
 
 
-CON_COMMAND(ai_dump_hints, "")
+CON_COMMAND_F(ai_dump_hints, "", FCVAR_CHEAT)
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;

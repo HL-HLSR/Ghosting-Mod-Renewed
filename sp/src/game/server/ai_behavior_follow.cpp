@@ -25,9 +25,9 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar	ai_debug_follow( "ai_debug_follow", "0" );
-ConVar	ai_follow_use_points( "ai_follow_use_points", "1" );
-ConVar	ai_follow_use_points_when_moving( "ai_follow_use_points_when_moving", "1" );
+ConVar	ai_debug_follow( "ai_debug_follow", "0", FCVAR_CHEAT );
+ConVar	ai_follow_use_points( "ai_follow_use_points", "1", FCVAR_CHEAT );
+ConVar	ai_follow_use_points_when_moving( "ai_follow_use_points_when_moving", "1", FCVAR_CHEAT );
 #define FollowMsg(s) if ( !GetOuter() || !ai_debug_follow.GetBool() ) ; else DevMsg( GetOuter(), "Follow: " s )
 
 #define WAIT_HINT_MIN_DIST		(16*16)		// Was: Square(GetHullWidth())

@@ -118,8 +118,8 @@ int AE_CITIZEN_HEAL;
 //-------------------------------------
 //-------------------------------------
 
-ConVar	ai_follow_move_commands( "ai_follow_move_commands", "1" );
-ConVar	ai_citizen_debug_commander( "ai_citizen_debug_commander", "1" );
+ConVar	ai_follow_move_commands( "ai_follow_move_commands", "1", FCVAR_CHEAT );
+ConVar	ai_citizen_debug_commander( "ai_citizen_debug_commander", "1", FCVAR_CHEAT );
 #define DebuggingCommanderMode() (ai_citizen_debug_commander.GetBool() && (m_debugOverlays & OVERLAY_NPC_SELECTED_BIT))
 
 //-----------------------------------------------------------------------------

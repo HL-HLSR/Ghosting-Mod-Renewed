@@ -52,7 +52,7 @@ inline void DebugConnectMsg( int node1, int node2, const char *pszFormat, ... )
 	}
 }
 
-CON_COMMAND( ai_debug_node_connect, "Debug the attempted connection between two nodes" )
+CON_COMMAND_F( ai_debug_node_connect, "Debug the attempted connection between two nodes", FCVAR_CHEAT )
 {
 	g_DebugConnectNode1 = atoi( args[1] );
 	g_DebugConnectNode2 = atoi( args[2] );
@@ -68,7 +68,7 @@ CON_COMMAND( ai_debug_node_connect, "Debug the attempted connection between two 
 // always defaults to 0 and must be set at the command
 // line to properly override the node graph building.
 
-ConVar g_ai_norebuildgraph( "ai_norebuildgraph", "0" );
+ConVar g_ai_norebuildgraph( "ai_norebuildgraph", "0", FCVAR_CHEAT );
 
 
 //-----------------------------------------------------------------------------

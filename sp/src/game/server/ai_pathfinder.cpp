@@ -1383,7 +1383,7 @@ AI_Waypoint_t *CAI_Pathfinder::BuildLocalRoute(const Vector &vStart, const Vecto
 //			or nodes
 //-----------------------------------------------------------------------------
 
-ConVar ai_no_local_paths( "ai_no_local_paths", "0" );
+ConVar ai_no_local_paths( "ai_no_local_paths", "0", FCVAR_CHEAT );
 
 AI_Waypoint_t *CAI_Pathfinder::BuildRoute( const Vector &vStart, const Vector &vEnd, CBaseEntity *pTarget, float goalTolerance, Navigation_t curNavType, bool bLocalSucceedOnWithinTolerance )
 {

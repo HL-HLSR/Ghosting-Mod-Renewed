@@ -22,7 +22,7 @@
 
 #define DEBUG_AISPEECH 1
 #ifdef DEBUG_AISPEECH
-ConVar ai_debug_speech( "ai_debug_speech", "0" );
+ConVar ai_debug_speech( "ai_debug_speech", "0", FCVAR_CHEAT );
 #define DebuggingSpeech() ai_debug_speech.GetBool()
 #else
 inline void SpeechMsg( ... ) {}
@@ -977,7 +977,7 @@ void CAI_ExpresserHost_NPC_DoModifyOrAppendCriteria( CAI_BaseNPC *pSpeaker, AI_C
 //=============================================================================
 #ifndef CSTRIKE_DLL
 extern CBaseEntity *FindPickerEntity( CBasePlayer *pPlayer );
-CON_COMMAND( npc_speakall, "Force the npc to try and speak all their responses" )
+CON_COMMAND_F( npc_speakall, "Force the npc to try and speak all their responses", FCVAR_CHEAT )
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;

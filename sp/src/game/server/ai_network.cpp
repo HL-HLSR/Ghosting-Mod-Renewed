@@ -20,7 +20,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar ai_no_node_cache( "ai_no_node_cache", "0" );
+ConVar ai_no_node_cache( "ai_no_node_cache", "0", FCVAR_CHEAT );
 
 extern float MOVE_HEIGHT_EPSILON;
 

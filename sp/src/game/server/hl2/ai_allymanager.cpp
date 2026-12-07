@@ -47,7 +47,7 @@ public:
 	DECLARE_DATADESC();
 };
 
-ConVar ai_ally_manager_debug("ai_ally_manager_debug", "0" );
+ConVar ai_ally_manager_debug("ai_ally_manager_debug", "0", FCVAR_CHEAT );
 
 
 LINK_ENTITY_TO_CLASS( ai_ally_manager, CAI_AllyManager );

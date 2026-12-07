@@ -1165,8 +1165,8 @@ const void *CBaseFlex::FindSceneFile( const char *filename )
 	return g_FlexSceneFileManager.FindSceneFile( this, filename, false );
 }
 
-ConVar	ai_expression_optimization( "ai_expression_optimization", "0", FCVAR_NONE, "Disable npc background expressions when you can't see them." );
-ConVar	ai_expression_frametime( "ai_expression_frametime", "0.05", FCVAR_NONE, "Maximum frametime to still play background expressions." );
+ConVar	ai_expression_optimization( "ai_expression_optimization", "0", FCVAR_CHEAT, "Disable npc background expressions when you can't see them." );
+ConVar	ai_expression_frametime( "ai_expression_frametime", "0.05", FCVAR_CHEAT, "Maximum frametime to still play background expressions." );
 
 //-----------------------------------------------------------------------------
 // Various methods to process facial SceneEvents: 

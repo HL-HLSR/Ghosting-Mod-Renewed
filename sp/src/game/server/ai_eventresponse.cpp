@@ -8,7 +8,7 @@
 #include "ai_eventresponse.h"
 #include "ai_basenpc.h"
 
-ConVar	ai_debug_eventresponses( "ai_debug_eventresponses", "0", FCVAR_NONE, "Set to 1 to see all NPC response events trigger, and which NPCs choose to respond to them." );
+ConVar	ai_debug_eventresponses( "ai_debug_eventresponses", "0", FCVAR_CHEAT, "Set to 1 to see all NPC response events trigger, and which NPCs choose to respond to them." );
 
 //-----------------------------------------------------------------------------
 // Purpose: 

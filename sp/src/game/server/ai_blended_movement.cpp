@@ -1002,9 +1002,9 @@ int CAI_BlendedMotor::BuildInsertNode( int i, float flTime )
 }
 
 
-ConVar ai_path_insert_pause_at_obstruction( "ai_path_insert_pause_at_obstruction", "1" );
-ConVar ai_path_adjust_speed_on_immediate_turns( "ai_path_adjust_speed_on_immediate_turns", "1" );
-ConVar ai_path_insert_pause_at_est_end( "ai_path_insert_pause_at_est_end", "1" );
+ConVar ai_path_insert_pause_at_obstruction( "ai_path_insert_pause_at_obstruction", "1", FCVAR_CHEAT );
+ConVar ai_path_adjust_speed_on_immediate_turns( "ai_path_adjust_speed_on_immediate_turns", "1", FCVAR_CHEAT );
+ConVar ai_path_insert_pause_at_est_end( "ai_path_insert_pause_at_est_end", "1", FCVAR_CHEAT );
 
 #define MIN_VELOCITY 0.0f
 #define MIN_STEER_DOT 0.0f

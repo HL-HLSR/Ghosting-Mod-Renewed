@@ -25,14 +25,14 @@
 #define	LOCAL_STEP_SIZE	16.0 // 8 // 16
 
 // If set to 1, results will be drawn for moveprobes done by player-selected NPCs
-ConVar	ai_moveprobe_debug( "ai_moveprobe_debug", "0" );
-ConVar	ai_moveprobe_jump_debug( "ai_moveprobe_jump_debug", "0" );
-ConVar	ai_moveprobe_usetracelist( "ai_moveprobe_usetracelist", "0" );
+ConVar	ai_moveprobe_debug( "ai_moveprobe_debug", "0", FCVAR_CHEAT );
+ConVar	ai_moveprobe_jump_debug( "ai_moveprobe_jump_debug", "0", FCVAR_CHEAT );
+ConVar	ai_moveprobe_usetracelist( "ai_moveprobe_usetracelist", "0", FCVAR_CHEAT );
 
-ConVar	ai_strong_optimizations_no_checkstand( "ai_strong_optimizations_no_checkstand", "0" );
+ConVar	ai_strong_optimizations_no_checkstand( "ai_strong_optimizations_no_checkstand", "0", FCVAR_CHEAT );
 
 #ifdef DEBUG
-ConVar ai_old_check_stand_position( "ai_old_check_stand_position", "0" );
+ConVar ai_old_check_stand_position( "ai_old_check_stand_position", "0", FCVAR_CHEAT );
 #define UseOldCheckStandPosition() (ai_old_check_stand_position.GetBool())
 #else
 #define UseOldCheckStandPosition() (false)
@@ -48,7 +48,7 @@ ConVar ai_old_check_stand_position( "ai_old_check_stand_position", "0" );
 // function is called, but for now, that appears to not be a problem.
 float MOVE_HEIGHT_EPSILON = 0.0625f;
 
-CON_COMMAND( ai_set_move_height_epsilon, "Set how high AI bumps up ground walkers when checking steps" )
+CON_COMMAND_F( ai_set_move_height_epsilon, "Set how high AI bumps up ground walkers when checking steps", FCVAR_CHEAT )
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;

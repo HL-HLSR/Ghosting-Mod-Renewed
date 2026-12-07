@@ -31,7 +31,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar ai_sequence_debug( "ai_sequence_debug", "0" );
+ConVar ai_sequence_debug( "ai_sequence_debug", "0", FCVAR_CHEAT );
 
 class CIKSaveRestoreOps : public CClassPtrSaveRestoreOps
 {
@@ -1747,7 +1747,7 @@ void CBaseAnimating::BuildMatricesWithBoneMerge(
 }
 
 ConVar sv_pvsskipanimation( "sv_pvsskipanimation", "1", FCVAR_ARCHIVE, "Skips SetupBones when npc's are outside the PVS" );
-ConVar ai_setupbones_debug( "ai_setupbones_debug", "0", 0, "Shows that bones that are setup every think" );
+ConVar ai_setupbones_debug( "ai_setupbones_debug", "0", FCVAR_CHEAT, "Shows that bones that are setup every think" );
 
 
 
