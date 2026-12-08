@@ -1421,6 +1421,12 @@ bool C_BasePlayer::ShouldInterpolate()
 
 bool C_BasePlayer::ShouldDraw()
 {
+	// The demo viewer's cameras show a player a vehicle left hidden: the "yesclip" trick (d1_canals_07) keeps the
+	// EF_NODRAW of the airboat's seat on a player who walks again, and his model was gone for the rest of the demo.
+	// A player who rides or only watches stays hidden, as the game draws him.
+	if ( GhDemoBarCamera() && IsLocalPlayer() && IsEffectActive( EF_NODRAW ) && IsAlive() && GetObserverMode() == OBS_MODE_NONE
+		&& !IsInAVehicle() && !GetMoveParent() )
+		return ShouldDrawThisPlayer() && GetModel() != NULL && GetRenderMode() != kRenderNone;
 	return ShouldDrawThisPlayer() && BaseClass::ShouldDraw();
 }
 
