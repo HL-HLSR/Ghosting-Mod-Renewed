@@ -280,7 +280,7 @@ void CHudCredits::DrawOutroCreditsName( void )
 		if ( pCredit == NULL )
 			 continue;
 
-		vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
+		vgui::HScheme scheme = GetScheme();	// gh: the panel's, so gh_classic_font reaches the credits
 		vgui::HFont m_hTFont = vgui::scheme()->GetIScheme(scheme)->GetFont( pCredit->szFontName, true );
 
 		int iFontTall = surface()->GetFontTall ( m_hTFont );
@@ -431,7 +431,7 @@ void CHudCredits::DrawLogo( void )
 		Q_snprintf( szLogoFont, sizeof( szLogoFont ), "WeaponIcons" );
 	}
 
-	vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
+	vgui::HScheme scheme = GetScheme();	// gh: the panel's, so gh_classic_font reaches the credits
 	vgui::HFont m_hTFont = vgui::scheme()->GetIScheme(scheme)->GetFont( szLogoFont, true );
 
 	int iFontTall = surface()->GetFontTall ( m_hTFont );
@@ -512,7 +512,7 @@ void CHudCredits::DrawIntroCreditsName( void )
 		if ( pCredit->bActive == false )
 			 continue;
 				
-		vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
+		vgui::HScheme scheme = GetScheme();	// gh: the panel's, so gh_classic_font reaches the credits
 		vgui::HFont m_hTFont = vgui::scheme()->GetIScheme(scheme)->GetFont( pCredit->szFontName, true );
 
 		float localTime = gpGlobals->curtime - pCredit->flTimeStart;
@@ -645,7 +645,7 @@ void CHudCredits::PrepareOutroCredits( void )
 		if ( pCredit == NULL )
 			 continue;
 
-		vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
+		vgui::HScheme scheme = GetScheme();	// gh: the panel's, so gh_classic_font reaches the credits
 		vgui::HFont m_hTFont = vgui::scheme()->GetIScheme(scheme)->GetFont( pCredit->szFontName, true );
 
 		pCredit->flYPos = iHeight;
@@ -674,7 +674,7 @@ void CHudCredits::PrepareIntroCredits( void )
 		if ( pCredit == NULL )
 			 continue;
 
-		vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
+		vgui::HScheme scheme = GetScheme();	// gh: the panel's, so gh_classic_font reaches the credits
 		vgui::HFont m_hTFont = vgui::scheme()->GetIScheme(scheme)->GetFont( pCredit->szFontName, true );
 
 		const int nTallNorm = vgui::scheme()->GetProportionalNormalizedValue( surface()->GetFontTall( m_hTFont ) );

@@ -7,7 +7,13 @@
 #include "gh_hud_color.h"
 
 #include <vgui/ISurface.h>
+#include <vgui/IPanel.h>
+#include <vgui/IScheme.h>
 #include <vgui_controls/Controls.h>
+#include <vgui_controls/Panel.h>
+#include <vgui_controls/PanelAnimationVar.h>
+#include "hud.h"
+#include "ienginevgui.h"
 #include "tier1/utlvector.h"
 #include "tier1/utlstring.h"
 #include "tier1/utlbuffer.h"
@@ -611,3 +617,215 @@ static void GhHudColor_Orange_f( void )
 }
 static ConCommand gh_hud_color_orange( "gh_hud_color_orange", GhHudColor_Orange_f,
 	"HUD color preset: orange." );
+
+//=============================================================================
+// gh_classic_font (owner 2026-12-08): the HUD, close captions, credits and the
+// chat in the fonts from before the 20th Anniversary UI (v4.3: Verdana, Tahoma,
+// Trebuchet MS, HalfLife2); the menu (SourceScheme) keeps GorDIN.
+// vgui reads a scheme file once: a second load of the same file name, and
+// ReloadSchemes, hand back the scheme already built (lab 2026-12-08: same font
+// handles, same faces). So the old fonts are schemes of their own, loaded from
+// the mod's classic_font folder under their own file names, and every panel of
+// ours on ClientScheme / ChatScheme is moved onto them - and back on 0.
+//=============================================================================
+static void GhClassicFont_Changed( IConVar *var, const char *pOldValue, float flOldValue );
+
+static ConVar gh_classic_font( "gh_classic_font", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"1 = the HUD, captions, credits and chat in the old fonts (before the 20th Anniversary UI); the menu stays new. 0 = new fonts.",
+	GhClassicFont_Changed );
+
+// [0] ClientScheme, [1] ChatScheme
+static const char *const s_pszStockScheme[2] = { "ClientScheme", "ChatScheme" };
+static const char *const s_pszClassicFile[2] = { "classic_font/resource/ClientScheme.res", "classic_font/resource/ChatScheme.res" };
+static vgui::HScheme s_hStockScheme[2];		// found on first use
+static vgui::HScheme s_hClassicScheme[2];	// loaded on the first 1
+
+// 0 or 1 for a panel on either version of ClientScheme / ChatScheme, -1 for any other.
+static int GhClassicFont_Kind( vgui::HScheme h )
+{
+	for ( int k = 0; k < 2; k++ )
+	{
+		if ( h && ( h == s_hStockScheme[k] || h == s_hClassicScheme[k] ) )
+			return k;
+	}
+	return -1;
+}
+
+struct GhSchemePanel_t
+{
+	vgui::Panel		*pPanel;
+	int				nKind;
+};
+
+// A CPanelAnimationVar font ("NumberFont" "HudNumbers" and the like) is looked
+// up once, when the panel is made, and kept as a handle of that scheme: each is
+// looked up again by its name in the scheme the panel moves to.
+struct GhAnimFont_t
+{
+	vgui::HFont		*pFont;
+	int				nKind;
+	bool			bProportional;
+	CUtlString		sName;
+};
+
+// Every panel of ours that is not on its target yet, nothing changed yet: a child
+// that only inherits its scheme would stop matching once its parent moved.
+static void GhClassicFont_Collect( vgui::VPANEL vp, bool bParentMoves, const vgui::HScheme *phTo,
+	CUtlVector< GhSchemePanel_t > &panels, CUtlVector< GhAnimFont_t > &fonts, CUtlVector< vgui::Panel * > &roots )
+{
+	bool bMoves = false;
+	vgui::Panel *pPanel = vgui::ipanel()->GetPanel( vp, vgui::GetControlsModuleName() );
+	if ( pPanel )
+	{
+		const vgui::HScheme hNow = pPanel->GetScheme();
+		const int nKind = GhClassicFont_Kind( hNow );
+		vgui::IScheme *pScheme = ( nKind >= 0 && hNow != phTo[nKind] ) ? vgui::scheme()->GetIScheme( hNow ) : NULL;
+		if ( pScheme )
+		{
+			bMoves = true;
+			// The topmost that moves: InvalidateLayout( .., true ) walks the children itself.
+			if ( !bParentMoves )
+				roots.AddToTail( pPanel );
+			GhSchemePanel_t &p = panels[ panels.AddToTail() ];
+			p.pPanel = pPanel;
+			p.nKind = nKind;
+			for ( PanelAnimationMap *map = pPanel->GetAnimMap(); map; map = map->baseMap )
+			{
+				for ( int i = 0; i < map->entries.Count(); i++ )
+				{
+					PanelAnimationMapEntry &e = map->entries[i];
+					if ( Q_strcmp( e.type(), "HFont" ) && Q_strcmp( e.type(), "vgui::HFont" ) )
+						continue;
+					vgui::HFont *pFont = (vgui::HFont *)e.m_pfnLookup( pPanel );
+					const char *pszName = ( *pFont != vgui::INVALID_FONT ) ? pScheme->GetFontName( *pFont ) : NULL;
+					if ( !pszName || !pszName[0] )
+						continue;
+					GhAnimFont_t &f = fonts[ fonts.AddToTail() ];
+					f.pFont = pFont;
+					f.nKind = nKind;
+					f.bProportional = pPanel->IsProportional();
+					f.sName = pszName;
+				}
+			}
+		}
+	}
+
+	const int nChildren = vgui::ipanel()->GetChildCount( vp );
+	for ( int i = 0; i < nChildren; i++ )
+		GhClassicFont_Collect( vgui::ipanel()->GetChild( vp, i ), bParentMoves || bMoves, phTo, panels, fonts, roots );
+}
+
+// Lab evidence (developer 1): the face each kind of text is drawn in now.
+static void GhClassicFont_Report( const vgui::HScheme *phTo, int nPanels, int nFonts )
+{
+	struct { int nKind; const char *pszFont; } k[] = {
+		{ 0, "HudSelectionText" },		// HUD
+		{ 0, "CloseCaption_Normal" },	// captions
+		{ 1, "ChatFont" },				// chat
+		{ -1, "MenuLarge" },			// menu (SourceScheme), must stay GorDIN
+	};
+	for ( int i = 0; i < ARRAYSIZE( k ); i++ )
+	{
+		vgui::HScheme hs = ( k[i].nKind >= 0 ) ? phTo[ k[i].nKind ] : vgui::scheme()->GetScheme( "SourceScheme" );
+		vgui::IScheme *ps = hs ? vgui::scheme()->GetIScheme( hs ) : NULL;
+		vgui::HFont hf = ps ? ps->GetFont( k[i].pszFont, true ) : vgui::INVALID_FONT;
+		const char *pszFace = ( hf != vgui::INVALID_FONT ) ? vgui::surface()->GetFontName( hf ) : NULL;
+		DevMsg( "gh_classic_font face: %s = \"%s\"\n", k[i].pszFont, pszFace ? pszFace : "-" );
+	}
+	const char *pszCenter = ( g_hFontTrebuchet24 != vgui::INVALID_FONT ) ? vgui::surface()->GetFontName( g_hFontTrebuchet24 ) : NULL;
+	DevMsg( "gh_classic_font face: CenterPrintText = \"%s\"\n", pszCenter ? pszCenter : "-" );
+	DevMsg( "gh_classic_font moved %d panels, %d panel fonts\n", nPanels, nFonts );
+}
+
+// bLoad: the console variable changed, so the classic schemes may be loaded (and
+// a missing file reported). Without it, only what is already loaded is applied.
+static bool GhClassicFont_Apply( bool bLoad )
+{
+	if ( !vgui::scheme() || !vgui::surface() || !g_pFullFileSystem || !enginevgui )
+		return false;
+
+	// The stock schemes: the viewport and the chat load them at client start,
+	// before any config file runs.
+	for ( int k = 0; k < 2; k++ )
+	{
+		if ( !s_hStockScheme[k] )
+			s_hStockScheme[k] = vgui::scheme()->GetScheme( s_pszStockScheme[k] );
+	}
+	if ( !s_hStockScheme[0] )
+		return false;
+
+	const bool bWant = gh_classic_font.GetBool();
+	if ( bWant && !s_hClassicScheme[0] )
+	{
+		if ( !bLoad )
+			return false;
+		for ( int k = 0; k < 2; k++ )
+		{
+			if ( !g_pFullFileSystem->FileExists( s_pszClassicFile[k], "GAME" ) )
+			{
+				Warning( "gh_classic_font: %s is missing from the mod folder - reinstall the mod. Keeping the new fonts.\n",
+					s_pszClassicFile[k] );
+				return false;
+			}
+		}
+		for ( int k = 0; k < 2; k++ )
+		{
+			s_hClassicScheme[k] = vgui::scheme()->LoadSchemeFromFileEx( enginevgui->GetPanel( PANEL_CLIENTDLL ),
+				s_pszClassicFile[k], k ? "GhClassicChatScheme" : "GhClassicClientScheme" );
+		}
+		// Both or neither: half the old fonts would be a third look.
+		if ( !s_hClassicScheme[0] || !s_hClassicScheme[1] )
+		{
+			s_hClassicScheme[0] = s_hClassicScheme[1] = 0;
+			Warning( "gh_classic_font: the old font schemes would not load. Keeping the new fonts.\n" );
+			return false;
+		}
+	}
+
+	vgui::HScheme hTo[2];
+	for ( int k = 0; k < 2; k++ )
+		hTo[k] = bWant ? s_hClassicScheme[k] : s_hStockScheme[k];
+
+	CUtlVector< GhSchemePanel_t > panels;
+	CUtlVector< GhAnimFont_t > fonts;
+	CUtlVector< vgui::Panel * > roots;
+	GhClassicFont_Collect( vgui::surface()->GetEmbeddedPanel(), false, hTo, panels, fonts, roots );
+
+	for ( int i = 0; i < panels.Count(); i++ )
+		panels[i].pPanel->SetScheme( hTo[ panels[i].nKind ] );
+	for ( int i = 0; i < fonts.Count(); i++ )
+	{
+		if ( vgui::IScheme *pScheme = vgui::scheme()->GetIScheme( hTo[ fonts[i].nKind ] ) )
+			*fonts[i].pFont = pScheme->GetFont( fonts[i].sName.Get(), fonts[i].bProportional );
+	}
+
+	// CHud::InitFonts, which is private: the HudMessage / game_text font.
+	if ( vgui::IScheme *pClient = vgui::scheme()->GetIScheme( hTo[0] ) )
+		g_hFontTrebuchet24 = pClient->GetFont( "CenterPrintText", true );
+
+	// ApplySchemeSettings again on what moved: the chat, the captions and every
+	// panel that takes its fonts there.
+	for ( int i = 0; i < roots.Count(); i++ )
+		roots[i]->InvalidateLayout( false, true );
+
+	if ( bLoad || panels.Count() )
+		GhClassicFont_Report( hTo, panels.Count(), fonts.Count() );
+	return true;
+}
+
+static void GhClassicFont_Changed( IConVar *var, const char *pOldValue, float flOldValue )
+{
+	if ( GhClassicFont_Apply( true ) )
+	{
+		Msg( gh_classic_font.GetBool() ? "gh_classic_font: old fonts on the HUD and in the chat, the menu keeps the new ones.\n"
+									   : "gh_classic_font: new fonts everywhere.\n" );
+	}
+}
+
+// ClientModeShared::ReloadScheme (a resolution change, hud_reloadscheme) puts the
+// viewport back on the stock ClientScheme: move it, and anything made since, again.
+void GhClassicFont_Reapply()
+{
+	if ( gh_classic_font.GetBool() )
+		GhClassicFont_Apply( false );
+}

@@ -97,6 +97,7 @@ if [ -n "${INSTALL_DIR:-}" ]; then
     echo "=== Installing 20th Anniversary VGUI assets & mod cfgs to $INSTALL_DIR/ghostingmod ==="
     mkdir -p "$INSTALL_DIR/ghostingmod/resource/ui" "$INSTALL_DIR/ghostingmod/scripts" "$INSTALL_DIR/ghostingmod/materials/vgui" "$INSTALL_DIR/ghostingmod/cfg"
     cp -rf "$REPO_ROOT/sp/game/mod_hl2/resource/"* "$INSTALL_DIR/ghostingmod/resource/"
+    cp -rf "$REPO_ROOT/sp/game/mod_hl2/classic_font" "$INSTALL_DIR/ghostingmod/"   # gh_classic_font 1
     cp -f  "$REPO_ROOT/sp/game/mod_hl2/scripts/HudLayout.res" \
            "$REPO_ROOT/sp/game/mod_hl2/scripts/HudAnimations.txt" \
            "$REPO_ROOT/sp/game/mod_hl2/scripts/hud_textures.txt" \
@@ -124,6 +125,7 @@ if [ -n "${INSTALL_DIR:-}" ]; then
                      "$INSTALL_DIR/$EP_DIR/materials/vgui/chapters" "$INSTALL_DIR/$EP_DIR/materials/vgui/resource" \
                      "$INSTALL_DIR/$EP_DIR/cfg"
             cp -rf "$REPO_ROOT/sp/game/mod_episodic/resource/"* "$INSTALL_DIR/$EP_DIR/resource/"
+            cp -rf "$REPO_ROOT/sp/game/mod_episodic/classic_font" "$INSTALL_DIR/$EP_DIR/"   # gh_classic_font 1
             cp -f  "$REPO_ROOT/sp/game/mod_episodic/scripts/HudLayout.res" \
                    "$REPO_ROOT/sp/game/mod_episodic/scripts/HudAnimations.txt" \
                    "$REPO_ROOT/sp/game/mod_episodic/scripts/hud_textures.txt" \

@@ -25,6 +25,7 @@
 #include "vgui_int.h"
 #include "hud_macros.h"
 #include "gh_keyshud.h"
+#include "gh_hud_color.h"
 #include "gh_demo_client_api.h"
 #include "ghost_keys.h"
 #include "hltvcamera.h"
@@ -299,6 +300,7 @@ void ClientModeShared::ReloadScheme( void )
 {
 	m_pViewport->ReloadScheme( "resource/ClientScheme.res" );
 	ClearKeyValuesCache();
+	GhClassicFont_Reapply();
 }
 
 

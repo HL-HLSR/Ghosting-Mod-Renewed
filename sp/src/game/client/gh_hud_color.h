@@ -76,4 +76,8 @@ bool GH_ShouldPaintHudIcons();
 // Only compares names: safe on any thread.
 bool GH_IsHudSettingName( const char *pszName );
 
+// gh_classic_font 1 again after ClientModeShared::ReloadScheme put the viewport
+// back on the stock ClientScheme. Does nothing while it is 0.
+void GhClassicFont_Reapply();
+
 #endif // GH_HUD_COLOR_H
