@@ -715,7 +715,8 @@ static unsigned int GhKeys_GhostBitForKey(int code)
 }
 
 static ConVar gh_keyshud("gh_keyshud", "0", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
-	"Show the keystroke display (WASD, jump, duck, attack, mouse buttons and wheel + mouse movement).");
+	"Show the keystroke display (WASD, jump, duck, attack, mouse buttons and wheel + mouse movement): "
+	"0 off, 1 the small block, 2 the whole keyboard (as gh_keyshud_full 1).");
 
 static ConVar gh_keyshud_align("gh_keyshud_align", "9", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"Screen anchor for the keystroke display. 0 = raw x/y, 1-3 = top left/center/right, 4-6 = middle, 7-9 = bottom left/center/right.");
@@ -750,19 +751,6 @@ static ConVar gh_keyshud_full("gh_keyshud_full", "0", (FCVAR_CLIENTDLL | FCVAR_A
 	"console, the chat or a menu shows. While watching a ghost it lights the keys YOUR "
 	"binds put its actions on; a demo shows the small block (it records what was done, "
 	"not which key did it).");
-
-// One switch for both views, the way the request names it: gh_keyhud 0 off, 1 the small block, 2 the keyboard.
-// A command, not a third cvar: the state stays in gh_keyshud and gh_keyshud_full (both archived).
-CON_COMMAND_F(gh_keyhud, "Key display: 0 off, 1 compact, 2 full keyboard (sets gh_keyshud and gh_keyshud_full).", FCVAR_DONTRECORD)
-{
-	if (args.ArgC() >= 2)
-	{
-		const int mode = clamp(atoi(args.Arg(1)), 0, 2);
-		gh_keyshud.SetValue(mode != 0);
-		gh_keyshud_full.SetValue(mode == 2);
-	}
-	Msg("gh_keyhud = %d (0 off, 1 compact, 2 full keyboard)\n", !gh_keyshud.GetBool() ? 0 : gh_keyshud_full.GetBool() ? 2 : 1);
-}
 
 static ConVar gh_keyshud_full_size("gh_keyshud_full_size", "9", (FCVAR_CLIENTDLL | FCVAR_ARCHIVE),
 	"Size of one key cell in the full keyboard view, in HudLayout units. Separate "
@@ -1256,7 +1244,7 @@ void CHudKeystrokes::Paint()
 	// Both views work while watching a ghost. The compact one reads the recorded
 	// actions directly; the full keyboard maps them onto this machine's binds,
 	// because a run never carries the keys that produced them.
-	bool bFull = gh_keyshud_full.GetBool();
+	bool bFull = gh_keyshud_full.GetBool() || gh_keyshud.GetInt() >= 2;
 	// A demo carries the runner's actions, not keys: while one plays the small block shows them.
 	if (bFull && !pWatched && engine->IsPlayingDemo())
 	{
