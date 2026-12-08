@@ -1462,6 +1462,18 @@ static ConVar gh_strafehud_scale("gh_strafehud_scale", "1", (FCVAR_CLIENTDLL | F
 
 #define GH_STRAFE_SAMPLES 121
 
+// Moves cur towards target the same way at any frame rate: 63% of the way after tau seconds.
+static inline float GhStrafeEase(float cur, float target, float dt, float tau)
+{
+	return cur + (target - cur) * (1.0f - expf(-dt / tau));
+}
+// a towards b by t (0..1), the result's alpha times alpha.
+static inline Color GhStrafeMix(const Color& a, const Color& b, float t, float alpha)
+{
+	return Color((int)(a.r() + (b.r() - a.r()) * t), (int)(a.g() + (b.g() - a.g()) * t), (int)(a.b() + (b.b() - a.b()) * t),
+		(int)((a.a() + (b.a() - a.a()) * t) * alpha));
+}
+
 class CHudStrafe : public CHudElement, public vgui::Panel
 {
 	DECLARE_CLASS_SIMPLE(CHudStrafe, vgui::Panel);
@@ -1473,16 +1485,17 @@ public:
 		SetPaintBackgroundEnabled(false);
 		SetHiddenBits(HIDEHUD_PLAYERDEAD);
 		m_hFont = 0;
-		m_bRussian = false;
+		memset(m_Want, 0, sizeof(m_Want));
+		memset(m_Shown, 0, sizeof(m_Shown));
+		m_flWantBest = m_flBest = m_flBestAlpha = m_flAlpha = m_flOff = m_flPercent = 0.0f;
+		m_bWantBest = false;
+		m_flLast = m_flSeen = 0.0;
 	}
 	virtual void ApplySchemeSettings(vgui::IScheme* pScheme)
 	{
 		BaseClass::ApplySchemeSettings(pScheme);
 		m_hFont = pScheme->GetFont("HudLabelBold", true);	// as the key display: never additive
 		if (!m_hFont) m_hFont = pScheme->GetFont("DefaultSmall", true);
-		char lang[64] = "";
-		engine->GetUILanguage(lang, sizeof(lang));
-		m_bRussian = !Q_stricmp(lang, "russian");
 		m_Line = Line();		// measured with the font before
 		m_Legend = Line();
 	}
@@ -1495,17 +1508,28 @@ public:
 private:
 	// A line of text as drawn: converted and measured when it changes, not every frame.
 	struct Line { char utf8[256]; wchar_t wide[256]; int length, width; double at; Line() { utf8[0] = 0; wide[0] = 0; length = width = 0; at = 0.0; } };
-	void Text(Line& cache, int cx, int y, const char* utf8, Color color, double keepSeconds);
+	void Text(Line& cache, int cx, int y, const char* utf8, Color color, double keepSeconds, float alpha);
+	bool Sample(float* gains, int& best, float& now, float& reach);
 
 	vgui::HFont m_hFont;
-	bool m_bRussian;
 	Line m_Line, m_Legend;
+
+	// Nothing on the bar jumps (owner 2026-12-08): what is drawn moves towards what the last tick gave. A part
+	// changes colour over a few frames, the numbers follow, the whole bar fades in and out and stays over the
+	// tick on the ground between two hops.
+	struct Part { float zone, level; };		// zone: -1 loses .. 0 gains nothing .. 1 gains; level: share of the best gain
+	Part m_Want[GH_STRAFE_SAMPLES], m_Shown[GH_STRAFE_SAMPLES];
+	float m_flWantBest, m_flBest, m_flBestAlpha;	// the cyan mark: the sample it stands on, how visible it is
+	bool m_bWantBest;
+	float m_flAlpha;							// the whole bar
+	float m_flOff, m_flPercent;					// the numbers under the bar
+	double m_flLast, m_flSeen;					// the frame before; the last tick that had something to show
 };
 
 DECLARE_HUDELEMENT(CHudStrafe);
 
 // keepSeconds: a text that changes every frame (the numbers) is replaced at most that often, so it can be read.
-void CHudStrafe::Text(Line& cache, int cx, int y, const char* utf8, Color color, double keepSeconds)
+void CHudStrafe::Text(Line& cache, int cx, int y, const char* utf8, Color color, double keepSeconds, float alpha)
 {
 	if (!m_hFont)
 		return;
@@ -1522,31 +1546,31 @@ void CHudStrafe::Text(Line& cache, int cx, int y, const char* utf8, Color color,
 	const wchar_t* w = cache.wide;
 	const int tw = cache.width;
 	surface()->DrawSetTextFont(m_hFont);
-	surface()->DrawSetTextColor(Color(0, 0, 0, 200));
+	surface()->DrawSetTextColor(Color(0, 0, 0, (int)(200 * alpha)));
 	surface()->DrawSetTextPos(cx - tw / 2 + 1, y + 1);
 	surface()->DrawPrintText(w, cache.length, vgui::FONT_DRAW_NONADDITIVE);
-	surface()->DrawSetTextColor(color);
+	surface()->DrawSetTextColor(Color(color.r(), color.g(), color.b(), (int)(color.a() * alpha)));
 	surface()->DrawSetTextPos(cx - tw / 2, y);
 	surface()->DrawPrintText(w, cache.length, vgui::FONT_DRAW_NONADDITIVE);
 }
 
-void CHudStrafe::Paint()
+// This tick's gains over the bar, with the keys now held. False: nothing to show (on the ground, no move key, ...).
+bool CHudStrafe::Sample(float* gains, int& best, float& now, float& reach)
 {
 	C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
 	if (!pPlayer || !s_GhLastMoves.valid || pPlayer->IsInAVehicle() || pPlayer->GetMoveType() != MOVETYPE_WALK
 		|| pPlayer->GetWaterLevel() >= WL_Waist)
-		return;
-	const bool bDemo = engine->IsPlayingDemo();
+		return false;
 	const float fmove = s_GhLastMoves.forwardmove, smove = s_GhLastMoves.sidemove;
 	const int buttons = s_GhLastMoves.buttons;
 	// In the air, or leaving the ground on this tick's jump. No move key: nothing to turn for.
 	const bool bGround = (pPlayer->GetFlags() & FL_ONGROUND) != 0;
 	if ((bGround && !(buttons & IN_JUMP)) || (fmove == 0.0f && smove == 0.0f))
-		return;
+		return false;
 	const Vector vel = pPlayer->GetLocalVelocity();
 	const float speed = sqrtf(vel.x * vel.x + vel.y * vel.y);
 	if (speed < 30.0f)
-		return;
+		return false;
 
 	// The movement constants of this tick (gh_strafe_gain.h says where each comes from).
 	GhStrafe::Consts c;
@@ -1566,14 +1590,82 @@ void CHudStrafe::Paint()
 	// The view: the viewer's own in a live game, the runner's (the demo's command) while a demo plays.
 	QAngle ang;
 	engine->GetViewAngles(ang);
-	const float yaw = bDemo ? s_GhLastMoves.yaw : ang.y;
+	const float yaw = engine->IsPlayingDemo() ? s_GhLastMoves.yaw : ang.y;
 
 	// The bar's reach: three times the angle at which the wish direction leaves the 30 u/s the air rule counts,
 	// so the coloured part fills the middle third at any speed; from 6 to 60 degrees each way.
-	const float reach = clamp(RAD2DEG(asinf(Min(1.0f, 3.0f * c.airCap / speed))), 6.0f, 60.0f);
-	float gains[GH_STRAFE_SAMPLES];
+	reach = clamp(RAD2DEG(asinf(Min(1.0f, 3.0f * c.airCap / speed))), 6.0f, 60.0f);
+	now = GhStrafe::Sample(c, vel.x, vel.y, yaw, reach, fmove, smove, bDucking, false, gains, GH_STRAFE_SAMPLES, &best);
+	return true;
+}
+
+void CHudStrafe::Paint()
+{
+	const double t = Plat_FloatTime();
+	float dt = (float)(t - m_flLast);
+	if (dt < 0.0f || dt > 0.5f)		// the first frame, or the bar was off for a while: it comes in from nothing
+	{
+		m_flAlpha = 0.0f;
+		dt = 0.0f;
+	}
+	m_flLast = t;
+
+	const float eps = 0.001f;
+	const int mid = GH_STRAFE_SAMPLES / 2;
+	float gains[GH_STRAFE_SAMPLES], now = 0.0f, reach = 0.0f;
 	int best = 0;
-	const float now = GhStrafe::Sample(c, vel.x, vel.y, yaw, reach, fmove, smove, bDucking, false, gains, GH_STRAFE_SAMPLES, &best);
+	const bool bLive = Sample(gains, best, now, reach);
+	float off = 0.0f;		// off the best turn by: the best sample's yaw (a sample is reach / 60 wide); + = turn left
+	if (bLive)
+	{
+		const bool bGain = gains[best] > eps;
+		for (int i = 0; i < GH_STRAFE_SAMPLES; ++i)
+		{
+			m_Want[i].zone = gains[i] > eps ? 1.0f : gains[i] < -eps ? -1.0f : 0.0f;
+			m_Want[i].level = (bGain && gains[i] > eps) ? gains[i] / gains[best] : 0.0f;
+		}
+		off = reach * (2.0f * best / (GH_STRAFE_SAMPLES - 1) - 1.0f);
+		const float percent = bGain ? clamp(100.0f * now / gains[best], 0.0f, 100.0f) : 0.0f;
+		// The best turn went far across the bar between two frames (the other strafe key): the mark fades in
+		// there, it does not sweep across the view, and the degrees do not count through turns that never were.
+		if (fabsf(best - m_flWantBest) > GH_STRAFE_SAMPLES / 4)
+		{
+			m_flBest = (float)best;
+			m_flBestAlpha = 0.0f;
+			m_flOff = off;
+		}
+		if (m_flAlpha < 0.02f)		// from nothing: no slide in from what the bar showed a jump ago
+		{
+			memcpy(m_Shown, m_Want, sizeof(m_Shown));
+			m_flBest = (float)best;
+			m_flBestAlpha = bGain ? 1.0f : 0.0f;
+			m_flOff = off;
+			m_flPercent = percent;
+		}
+		m_flWantBest = (float)best;
+		m_bWantBest = bGain;
+		m_flOff = GhStrafeEase(m_flOff, off, dt, 0.10f);
+		m_flPercent = GhStrafeEase(m_flPercent, percent, dt, 0.10f);
+		m_flSeen = t;
+	}
+	// Shown for a quarter of a second after the last tick that had something: the ground between two hops, the
+	// moment between two strafe keys.
+	const bool bShow = bLive || (m_flSeen != 0.0 && t - m_flSeen < 0.25);
+	m_flAlpha = GhStrafeEase(m_flAlpha, bShow ? 1.0f : 0.0f, dt, bShow ? 0.05f : 0.16f);
+	if (m_flAlpha < 0.01f)
+	{
+		if (!bShow)
+			m_flAlpha = 0.0f;
+		return;
+	}
+	for (int i = 0; i < GH_STRAFE_SAMPLES; ++i)
+	{
+		m_Shown[i].zone = GhStrafeEase(m_Shown[i].zone, m_Want[i].zone, dt, 0.06f);
+		m_Shown[i].level = GhStrafeEase(m_Shown[i].level, m_Want[i].level, dt, 0.06f);
+	}
+	m_flBest = GhStrafeEase(m_flBest, m_flWantBest, dt, 0.06f);
+	m_flBestAlpha = GhStrafeEase(m_flBestAlpha, m_bWantBest ? 1.0f : 0.0f, dt, 0.06f);
+	const float a = m_flAlpha;
 
 	int sw, sh;
 	surface()->GetScreenSize(sw, sh);
@@ -1584,59 +1676,59 @@ void CHudStrafe::Paint()
 	const int left = cx - barW / 2;
 
 	// Yaw grows to the left: sample 0 (yaw - reach, a turn to the right) is the bar's right end.
-	const float eps = 0.001f;
-	surface()->DrawSetColor(Color(0, 0, 0, 140));
+	surface()->DrawSetColor(Color(0, 0, 0, (int)(140 * a)));
 	surface()->DrawFilledRect(left - 1, top - 1, left + barW + 1, top + barH + 1);
-	for (int i = 0; i < GH_STRAFE_SAMPLES;)		// one rectangle per run of a colour: three or four in all
+	const Color grey(150, 150, 150, 200), red(225, 65, 65, 230), greenLow(40, 120, 62, 230), greenHigh(92, 240, 122, 240);
+	for (int i = 0; i < GH_STRAFE_SAMPLES; ++i)		// a rectangle per sample: each has its own colour while it changes
 	{
-		const int zone = gains[i] > eps ? 1 : gains[i] < -eps ? -1 : 0;
-		int j = i + 1;
-		while (j < GH_STRAFE_SAMPLES && (gains[j] > eps ? 1 : gains[j] < -eps ? -1 : 0) == zone)
-			++j;
-		surface()->DrawSetColor(zone > 0 ? Color(70, 205, 95, 230) : zone < 0 ? Color(225, 65, 65, 230) : Color(150, 150, 150, 200));
-		surface()->DrawFilledRect(left + barW - (j * barW) / GH_STRAFE_SAMPLES, top, left + barW - (i * barW) / GH_STRAFE_SAMPLES, top + barH);
-		i = j;
+		const float z = m_Shown[i].zone;
+		// Green is brighter the nearer the part's gain is to the best one: the eye is led to the cyan mark.
+		const Color to = z >= 0.0f ? GhStrafeMix(greenLow, greenHigh, clamp(m_Shown[i].level, 0.0f, 1.0f), 1.0f) : red;
+		surface()->DrawSetColor(GhStrafeMix(grey, to, clamp(fabsf(z), 0.0f, 1.0f), a));
+		surface()->DrawFilledRect(left + barW - ((i + 1) * barW) / GH_STRAFE_SAMPLES, top, left + barW - (i * barW) / GH_STRAFE_SAMPLES, top + barH);
 	}
 	const int mark = Max(2, barH / 4);
-	if (gains[best] > eps)
+	if (m_flBestAlpha > 0.01f)
 	{
-		const int bx = left + barW - ((2 * best + 1) * barW) / (2 * GH_STRAFE_SAMPLES);
-		surface()->DrawSetColor(Color(0, 235, 255, 255));
+		const int bx = left + barW - (int)((m_flBest + 0.5f) * barW / GH_STRAFE_SAMPLES);
+		surface()->DrawSetColor(Color(0, 235, 255, (int)(255 * a * m_flBestAlpha)));
 		surface()->DrawFilledRect(bx - mark / 2, top - mark, bx + mark - mark / 2, top + barH + mark);
 	}
-	surface()->DrawSetColor(Color(255, 255, 255, 255));
+	surface()->DrawSetColor(Color(255, 255, 255, (int)(255 * a)));
 	surface()->DrawFilledRect(cx - mark / 2, top - mark * 2, cx + mark - mark / 2, top + barH + mark * 2);
 
-	// The line under the bar. Off the best turn by: the best sample's yaw (a sample is reach / 60 wide).
-	const int mid = GH_STRAFE_SAMPLES / 2;
-	const float off = reach * (2.0f * best / (GH_STRAFE_SAMPLES - 1) - 1.0f);		// + = turn left
+	// The line under the bar. While the bar fades out it keeps the text it had.
 	char line[256];
-	if (gains[best] <= eps)
-		Q_strncpy(line, m_bRussian ? "\xD0\xB7\xD0\xB4\xD0\xB5\xD1\x81\xD1\x8C \xD0\xBD\xD0\xB8 \xD0\xBE\xD0\xB4\xD0\xB8\xD0\xBD \xD0\xBF\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x80\xD0\xBE\xD1\x82 \xD0\xBD\xD0\xB5 \xD0\xB4\xD0\xB0\xD1\x91\xD1\x82 \xD1\x81\xD0\xBA\xD0\xBE\xD1\x80\xD0\xBE\xD1\x81\xD1\x82\xD0\xB8" : "no turn here gains speed", sizeof(line));
-	else
+	Q_strncpy(line, m_Line.utf8, sizeof(line));
+	if (bLive)
 	{
-		const int percent = clamp((int)(100.0f * now / gains[best] + 0.5f), 0, 100);
-		const char* arrow = off > 0.0f ? "\xC2\xAB" : "\xC2\xBB";
-		// Too little or too far: the red part lies past the best turn, the grey one before it. The first part
-		// that is not green, walking from the best sample towards the view (then away from it), says which side
-		// of the best turn the view is on.
-		int side = 0;	// 1: the view is on the grey side (too little), -1: on the red side (too far)
-		const int dir = mid > best ? 1 : -1;
-		for (int pass = 0; pass < 2 && !side; ++pass)
-			for (int i = best; i >= 0 && i < GH_STRAFE_SAMPLES && !side; i += pass ? -dir : dir)
-				if (gains[i] <= eps)
-					side = (gains[i] < -eps ? -1 : 1) * (pass ? -1 : 1);
-		if (best == mid)
-			Q_snprintf(line, sizeof(line), m_bRussian ? "\xD0\xBB\xD1\x83\xD1\x87\xD1\x88\xD0\xB8\xD0\xB9 \xD0\xBF\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x80\xD0\xBE\xD1\x82 \xC2\xB7 \xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xB9\xD1\x84 %d%%" : "the best turn \xC2\xB7 strafe %d%%", percent);
+		if (gains[best] <= eps)
+			Q_strncpy(line, "no turn here gains speed", sizeof(line));
 		else
-			Q_snprintf(line, sizeof(line), side > 0 ? (m_bRussian ? "\xD0\xBD\xD0\xB5\xD0\xB4\xD0\xBE\xD0\xBA\xD1\x80\xD1\x83\xD1\x82 %.1f\xC2\xB0 %s \xC2\xB7 \xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xB9\xD1\x84 %d%%" : "turned %.1f\xC2\xB0 too little %s \xC2\xB7 strafe %d%%")
-				: side < 0 ? (m_bRussian ? "\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBA\xD1\x80\xD1\x83\xD1\x82 %.1f\xC2\xB0 %s \xC2\xB7 \xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xB9\xD1\x84 %d%%" : "turned %.1f\xC2\xB0 too far %s \xC2\xB7 strafe %d%%") : (m_bRussian ? "%.1f\xC2\xB0 \xD0\xB4\xD0\xBE \xD0\xBB\xD1\x83\xD1\x87\xD1\x88\xD0\xB5\xD0\xB3\xD0\xBE \xD0\xBF\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x80\xD0\xBE\xD1\x82\xD0\xB0 %s \xC2\xB7 \xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xB9\xD1\x84 %d%%" : "%.1f\xC2\xB0 from the best turn %s \xC2\xB7 strafe %d%%"),
-				fabsf(off), arrow, percent);
+		{
+			const int percent = clamp((int)(m_flPercent + 0.5f), 0, 100);
+			const char* arrow = off > 0.0f ? "\xC2\xAB" : "\xC2\xBB";
+			// Too little or too far: the red part lies past the best turn, the grey one before it. The first part
+			// that is not green, walking from the best sample towards the view (then away from it), says which side
+			// of the best turn the view is on.
+			int side = 0;	// 1: the view is on the grey side (too little), -1: on the red side (too far)
+			const int dir = mid > best ? 1 : -1;
+			for (int pass = 0; pass < 2 && !side; ++pass)
+				for (int i = best; i >= 0 && i < GH_STRAFE_SAMPLES && !side; i += pass ? -dir : dir)
+					if (gains[i] <= eps)
+						side = (gains[i] < -eps ? -1 : 1) * (pass ? -1 : 1);
+			if (best == mid)
+				Q_snprintf(line, sizeof(line), "the best turn \xC2\xB7 strafe %d%%", percent);
+			else
+				Q_snprintf(line, sizeof(line), side > 0 ? "turned %.1f\xC2\xB0 too little %s \xC2\xB7 strafe %d%%"
+					: side < 0 ? "turned %.1f\xC2\xB0 too far %s \xC2\xB7 strafe %d%%" : "%.1f\xC2\xB0 from the best turn %s \xC2\xB7 strafe %d%%",
+					fabsf(m_flOff), arrow, percent);
+		}
 	}
 	const int th = m_hFont ? surface()->GetFontTall(m_hFont) : 12;
-	Text(m_Line, cx, top + barH + mark * 2 + 2, line, GH_GetHudColor(Color(255, 255, 255, 235)), 0.1);
+	Text(m_Line, cx, top + barH + mark * 2 + 2, line, GH_GetHudColor(Color(255, 255, 255, 235)), 0.1, a);
 	char legend[256];
-	Q_snprintf(legend, sizeof(legend), m_bRussian ? "\xD0\xB7\xD0\xB5\xD0\xBB\xD1\x91\xD0\xBD\xD1\x8B\xD0\xB9: \xD1\x81\xD0\xBA\xD0\xBE\xD1\x80\xD0\xBE\xD1\x81\xD1\x82\xD1\x8C \xD1\x80\xD0\xB0\xD1\x81\xD1\x82\xD1\x91\xD1\x82 \xC2\xB7 \xD0\xB3\xD0\xBE\xD0\xBB\xD1\x83\xD0\xB1\xD0\xBE\xD0\xB9: \xD0\xBB\xD1\x83\xD1\x87\xD1\x88\xD0\xB8\xD0\xB9 \xD0\xBF\xD0\xBE\xD0\xB2\xD0\xBE\xD1\x80\xD0\xBE\xD1\x82 \xC2\xB7 \xD0\xBA\xD1\x80\xD0\xB0\xD1\x81\xD0\xBD\xD1\x8B\xD0\xB9: \xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBA\xD1\x80\xD1\x83\xD1\x82 \xC2\xB7 \xD1\x81\xD0\xB5\xD1\x80\xD1\x8B\xD0\xB9: \xD0\xBD\xD0\xB5\xD0\xB4\xD0\xBE\xD0\xBA\xD1\x80\xD1\x83\xD1\x82 \xC2\xB7 \xD0\xB1\xD0\xB5\xD0\xBB\xD1\x8B\xD0\xB9: %s" : "green gains speed \xC2\xB7 cyan best \xC2\xB7 red turned too far \xC2\xB7 grey too little \xC2\xB7 white %s",
-		bDemo ? (m_bRussian ? "\xD0\xB2\xD0\xB7\xD0\xB3\xD0\xBB\xD1\x8F\xD0\xB4 \xD1\x80\xD0\xB0\xD0\xBD\xD0\xBD\xD0\xB5\xD1\x80\xD0\xB0" : "the runner's view") : (m_bRussian ? "\xD0\xB2\xD0\xB0\xD1\x88 \xD0\xB2\xD0\xB7\xD0\xB3\xD0\xBB\xD1\x8F\xD0\xB4" : "your view"));
-	Text(m_Legend, cx, top + barH + mark * 2 + 4 + th, legend, Color(205, 205, 205, 200), 0.0);
+	Q_snprintf(legend, sizeof(legend), "green gains speed \xC2\xB7 cyan best \xC2\xB7 red turned too far \xC2\xB7 grey too little \xC2\xB7 white %s",
+		engine->IsPlayingDemo() ? "the runner's view" : "your view");
+	Text(m_Legend, cx, top + barH + mark * 2 + 4 + th, legend, Color(205, 205, 205, 200), 0.0, a);
 }
