@@ -1542,10 +1542,10 @@ void CServerGameDLL::GameFrame( bool simulating )
 				user.MakeReliable();
 				UserMessageBegin(user, "BlaTimer_Time");
 				WRITE_FLOAT(flLsSeconds / gpGlobals->interval_per_tick);
-				// 1 = the number above came from LiveSplit. The HUD draws its
-				// "LIVE" caption off this bit, so the caption appears
-				// only while the mirror is actually feeding the display and
-				// vanishes the moment we fall back to the local clock.
+				// 1 = the number above came from LiveSplit. The HUD shows the
+				// split delta off this bit, so the delta appears only while the
+				// mirror is actually feeding the display and vanishes the moment
+				// we fall back to the local clock.
 				WRITE_BYTE(1);
 
 				// Split delta, verbatim from LiveSplit ("-13.6"). Appended after

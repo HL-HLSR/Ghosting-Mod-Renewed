@@ -637,56 +637,14 @@ void CHudTimer::Paint(void)
 	int padX = th / 2;
 	int padY = th / 4;
 
-	// Верх плашки таймера опущен на зарезервированную полосу: над ней живёт
-	// подпись источника. Резерв постоянный, поэтому таймер не двигается,
-	// когда LiveSplit подключается или отваливается.
+	// The plate sits below a reserved strip. The "LIVE" caption lived in that strip until 2026-12-08
+	// (the owner asked to drop it); the strip stays, so the timer keeps the place it had on screen.
 	int x0 = (int)text_xpos - padX;
 	int y0 = (int)text_ypos - padY + m_nLabelReserve;
 	if (x0 < 0) x0 = 0;
 	if (y0 < 0) y0 = 0;
 	int boxW = tw + padX * 2;
 	int boxH = th + padY * 2;
-
-	// Подпись рисуется ТОЛЬКО когда цифры действительно пришли из LiveSplit
-	// (источник 1). Источник 2 — зеркало включено, но LiveSplit молчит — это
-	// наши собственные часы, и подписи быть не должно: она сообщала бы источник,
-	// которому число не принадлежит. Диагностика молчащего зеркала ушла в
-	// консоль, чтобы не держать на экране постоянную надпись об ошибке.
-	if (!recordedLocal && m_nTimeSource == 1)
-	{
-		// ASCII on purpose: this file is UTF-8 without a BOM, and VS2013 reads
-		// such sources in the system ANSI codepage - Cyrillic inside a wide
-		// literal would come out as garbage on screen. The Russian text in this
-		// file is all in comments, which the compiler throws away.
-		const wchar_t* const pwMirrorLabel = L"LIVE";
-		HFont small = m_hMirrorFont ? m_hMirrorFont : font;
-
-		int lw = 0, lh = 0;
-		surface()->GetTextSize(small, pwMirrorLabel, lw, lh);
-
-		int labelPadX = padX;	// левый край совпадает с плашкой таймера
-		int labelBoxH = lh + m_nLabelPadY * 2;
-		int labelBoxY = y0 - labelBoxH - 2;
-		if (labelBoxY < 0) labelBoxY = 0;
-
-		// The timer hand-draws its own boxes instead of using
-		// Panel::PaintBackground, so the central override in CHudNumericDisplay
-		// never reached it.
-		//
-		// gh_timer_bg alone decides, deliberately. The plate used to answer to
-		// the global gh_hud_bg as well, which meant clearing the plates off the
-		// health and ammo blocks also took the one behind the clock - and the
-		// clock is the one thing a runner reads against bright scenery, so it is
-		// the last plate anyone wants gone. It has its own switch for exactly
-		// this, and now that switch is the whole answer.
-		if (gh_timer_bg.GetBool())
-			DrawBox(x0, labelBoxY, lw + labelPadX * 2, labelBoxH, Color(0, 0, 0, 170), 1.0f);
-
-		surface()->DrawSetTextFont(small);
-		surface()->DrawSetTextColor(GH_GetHudColor(GetFgColor()));
-		surface()->DrawSetTextPos(x0 + labelPadX, labelBoxY + m_nLabelPadY);
-		surface()->DrawPrintText(pwMirrorLabel, wcslen(pwMirrorLabel));
-	}
 
 	if (gh_timer_bg.GetBool())
 		DrawBox(x0, y0, boxW, boxH, Color(0, 0, 0, 170), 1.0f);
@@ -697,7 +655,7 @@ void CHudTimer::Paint(void)
 	surface()->DrawPrintText(m_pwCurrentTime, wcslen(m_pwCurrentTime));
 
 	// --- Split delta, directly under the timer plate ------------------------
-	// Anchored to y0/x0 like the LIVE caption above, so gh_timer_align/_x/_y
+	// Anchored to y0/x0 like the timer plate above, so gh_timer_align/_x/_y
 	// move the whole stack as one. Only drawn when the digits themselves came
 	// from LiveSplit: our own clock has nothing to compare against.
 	if (!recordedLocal && m_nTimeSource == 1 && gh_timer_mirror_splits.GetBool() && m_szSplitDelta[0])
