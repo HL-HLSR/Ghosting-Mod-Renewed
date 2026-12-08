@@ -11,7 +11,7 @@
 // In the free camera W, A, S, D fly it, Shift flies it faster, and the wheel sets that camera's speed in place
 // of the playback's.
 // Going back in a demo is the engine loading it again, so every step back takes a moment.
-// Included by cdll_client_int.cpp after gh_demo_playback.h and gh_demo_render.h.
+// Included by cdll_client_int.cpp after gh_demo_playback.h, gh_demo_render.h and gh_demo_path.h.
 #include <vgui/IInput.h>
 #include <vgui/ISurface.h>
 #include <vgui/IVGui.h>
@@ -23,7 +23,7 @@ static ConVar gh_demo_bar("gh_demo_bar", "1", FCVAR_ARCHIVE | FCVAR_DONTRECORD,
 
 namespace GhBar {
 enum { CAM_RECORDED, CAM_ORBIT, CAM_FREE, CAM_COUNT };
-enum { HELP_ROWS = 9 };
+enum { HELP_ROWS = 10 };
 enum { T_CAM_RECORDED, T_CAM_ORBIT, T_CAM_FREE, T_FREE, T_TICK, T_LOADING, T_NOTE_BACK, T_NOTE_FREE, T_KEYS, T_COUNT = T_KEYS + HELP_ROWS * 2 };
 // English, Russian (UTF-8). From T_KEYS on: a key, then what it does. Escapes keep this file ASCII.
 static const char* const kText[T_COUNT][2] = {
@@ -51,6 +51,8 @@ static const char* const kText[T_COUNT][2] = {
     { "Camera: first person, orbit, free", "\xD0\x9A\xD0\xB0\xD0\xBC\xD0\xB5\xD1\x80\xD0\xB0: \xD0\xBE\xD1\x82 \xD0\xBF\xD0\xB5\xD1\x80\xD0\xB2\xD0\xBE\xD0\xB3\xD0\xBE \xD0\xBB\xD0\xB8\xD1\x86\xD0\xB0, \xD0\xB2\xD0\xBE\xD0\xBA\xD1\x80\xD1\x83\xD0\xB3 \xD0\xB8\xD0\xB3\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB0, \xD1\x81\xD0\xB2\xD0\xBE\xD0\xB1\xD0\xBE\xD0\xB4\xD0\xBD\xD0\xB0\xD1\x8F" },
     { "RMB", "\xD0\x9F\xD0\x9A\xD0\x9C" },
     { "Cursor for the bar's buttons", "\xD0\x9A\xD1\x83\xD1\x80\xD1\x81\xD0\xBE\xD1\x80 \xD0\xB4\xD0\xBB\xD1\x8F \xD0\xBA\xD0\xBD\xD0\xBE\xD0\xBF\xD0\xBE\xD0\xBA \xD0\xBF\xD0\xB0\xD0\xBD\xD0\xB5\xD0\xBB\xD0\xB8" },
+    { "P", "P" },
+    { "Show or hide the path ahead", "\xD0\x9F\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xB7\xD0\xB0\xD1\x82\xD1\x8C \xD0\xB8\xD0\xBB\xD0\xB8 \xD1\x81\xD0\xBA\xD1\x80\xD1\x8B\xD1\x82\xD1\x8C \xD0\xBF\xD1\x83\xD1\x82\xD1\x8C \xD0\xB2\xD0\xBF\xD0\xB5\xD1\x80\xD1\x91\xD0\xB4" },
     { "Shift+F2", "Shift+F2" },
     { "Hide or show the bar", "\xD0\xA1\xD0\xBA\xD1\x80\xD1\x8B\xD1\x82\xD1\x8C \xD0\xB8\xD0\xBB\xD0\xB8 \xD0\xBF\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xB7\xD0\xB0\xD1\x82\xD1\x8C \xD0\xBF\xD0\xB0\xD0\xBD\xD0\xB5\xD0\xBB\xD1\x8C" },
 };
@@ -570,6 +572,7 @@ bool GhDemoBarKey(int down, int key) {
         return true;
     case MOUSE_WHEEL_UP: Wheel(1); return true;
     case MOUSE_WHEEL_DOWN: Wheel(-1); return true;
+    case KEY_P: gh_demo_path.SetValue(!gh_demo_path.GetBool()); return true; // gh_demo_path.h
     case MOUSE_LEFT: s_camera = (s_camera + 1) % CAM_COUNT; return true;
     case MOUSE_RIGHT: s_cursor = true; s_hidden = false; return true;
     default: return false;
@@ -577,7 +580,7 @@ bool GhDemoBarKey(int down, int key) {
 }
 
 CON_COMMAND_F(gh_demo_bar_do, "The viewer bar's actions, for binds: pause, start, map_next, map_prev, tick_next, tick_prev, "
-    "forward, back, faster, slower, wheel_up, wheel_down, camera, cursor, help, hide, seek <0..1>, state.", FCVAR_DONTRECORD) {
+    "forward, back, faster, slower, wheel_up, wheel_down, camera, cursor, help, path, hide, seek <0..1>, state.", FCVAR_DONTRECORD) {
     using namespace GhBar;
     if (!On() || args.ArgC() < 2) return;
     Build(); // the command can come before the bar's first frame
@@ -597,6 +600,7 @@ CON_COMMAND_F(gh_demo_bar_do, "The viewer bar's actions, for binds: pause, start
     else if (!Q_stricmp(what, "camera")) s_camera = (s_camera + 1) % CAM_COUNT;
     else if (!Q_stricmp(what, "cursor")) { s_cursor = !s_cursor; if (s_cursor) s_hidden = false; }
     else if (!Q_stricmp(what, "help")) s_help = !s_help;
+    else if (!Q_stricmp(what, "path")) gh_demo_path.SetValue(!gh_demo_path.GetBool());
     else if (!Q_stricmp(what, "hide")) GhDemoBarToggle();
     else if (!Q_stricmp(what, "seek") && args.ArgC() == 3) SeekTo((float)atof(args.Arg(2)));
     else if (!Q_stricmp(what, "click") && args.ArgC() == 4 && s_GhDemoBar) s_GhDemoBar->Click(atoi(args.Arg(2)), atoi(args.Arg(3))); // a press at x y
@@ -610,5 +614,6 @@ CON_COMMAND_F(gh_demo_bar_do, "The viewer bar's actions, for binds: pause, start
             g_GhDemoPlayback.Paused() ? 1 : 0, SpeedNow(), s_camera, kFly[s_fly], s_hidden ? 1 : 0, s_cursor ? 1 : 0,
             engine->IsPlayingDemo() ? 1 : 0, g_GhDemoPlayback.Seeking() ? 1 : 0);
         if (args.ArgC() == 3 && s_GhDemoBar) s_GhDemoBar->PrintLayout(); // state rects: where the buttons are
+        if (gh_demo_path.GetBool()) Msg("[GH path] samples %d landings %d read %d\n", GhPath::s_samples.Count(), GhPath::s_landings.Count(), GhPath::s_done ? 1 : 0);
     }
 }

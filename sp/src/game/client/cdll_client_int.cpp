@@ -29,6 +29,7 @@
 #include "gh_demo_clock.h"
 #include "gh_demo_playback.h"
 #include "gh_demo_render.h"
+#include "gh_demo_path.h"
 #include "gh_demo_bar.h"
 #include "gh_demo_client_api.h"
 #include "gh_cmdflags.h"
@@ -92,7 +93,7 @@ static void GhLoadFrameHitch()
 static CGhDemoOverlay* s_GhDemoOverlay = NULL;
 void GhDemoUpdate() {
     if(!ThreadInMainThread())return;
-    g_GhDemoRecorder.Update(); g_GhDemoPlayback.Update(); g_GhDemoRender.Update(); GhDemoBarUpdate();
+    g_GhDemoRecorder.Update(); g_GhDemoPlayback.Update(); g_GhDemoRender.Update(); GhDemoBarUpdate(); GhPath::Update();
     if (!s_GhDemoOverlay && enginevgui && engine->IsPlayingDemo()) s_GhDemoOverlay = new CGhDemoOverlay;
     if (s_GhDemoOverlay) s_GhDemoOverlay->Refresh();
 }
@@ -2666,6 +2667,7 @@ void CHLClient::OnDemoPlaybackStart( char const* pDemoBaseName )
 {
     GhKeys_ResetDemoInput();
     g_GhDemoPlayback.OnStarted( pDemoBaseName );
+    GhPath::Started( pDemoBaseName );
     if ( !g_GhDemoPlayback.IsActive() ) g_GhDemoRdView.Reset(); // a plain playdemo
 #if defined( REPLAY_ENABLED )
 	// Load any ragdoll override frames from disk
@@ -2679,6 +2681,7 @@ void CHLClient::OnDemoPlaybackStop()
 {
     GhKeys_ResetDemoInput();
     g_GhDemoPlayback.OnStopped();
+    GhPath::Stopped();
 #ifdef DEMOPOLISH_ENABLED
 	if ( DemoPolish_GetController().m_bInit )
 	{
