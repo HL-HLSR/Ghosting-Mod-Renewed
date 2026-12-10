@@ -186,6 +186,20 @@ bool Flashlight_UseLegacyVersion( void )
 	return g_bUseLegacyFlashlight;
 }
 
+bool GH_IsEpisodeOne( void )
+{
+	static int s_iEpisodeOne = -1;	// the game folder cannot change during a session
+	if ( s_iEpisodeOne < 0 )
+	{
+		char modDir[MAX_PATH];
+		if ( UTIL_GetModDir( modDir, sizeof(modDir) ) == false )
+			return false;
+
+		s_iEpisodeOne = !Q_stricmp( modDir, "episodic" );
+	}
+	return s_iEpisodeOne != 0;
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Used to relay outputs/inputs from the player to the world and viceversa
 //-----------------------------------------------------------------------------
@@ -419,11 +433,9 @@ CHL2_Player::CHL2_Player()
 	CSuitPowerDevice SuitDeviceSprint( bits_SUIT_DEVICE_SPRINT, 12.5f );				// 100 units in 8 seconds
 #endif
 
-#ifdef HL2_EPISODIC
-	CSuitPowerDevice SuitDeviceFlashlight( bits_SUIT_DEVICE_FLASHLIGHT, 1.111 );	// 100 units in 90 second
-#else
-	CSuitPowerDevice SuitDeviceFlashlight( bits_SUIT_DEVICE_FLASHLIGHT, 2.222 );	// 100 units in 45 second
-#endif
+// Ghosting: Episode One drains it at the HL2 rate, as in the 4104 episodes pack (Valve's episode uses 1.111, 90 seconds).
+// Episode Two does not use this device: its flashlight has its own battery (FLASH_DRAIN_TIME).
+CSuitPowerDevice SuitDeviceFlashlight( bits_SUIT_DEVICE_FLASHLIGHT, 2.222 );	// 100 units in 45 second
 CSuitPowerDevice SuitDeviceBreather( bits_SUIT_DEVICE_BREATHER, 6.7f );		// 100 units in 15 seconds (plus three padded seconds)
 
 
@@ -981,6 +993,11 @@ void CHL2_Player::HandleAdmireGlovesAnimation( void )
 
 #define HL2PLAYER_RELOADGAME_ATTACK_DELAY 1.0f
 
+#ifdef HL2_EPISODIC
+ConVar gh_load_attack_delay( "gh_load_attack_delay", "0", FCVAR_NONE,
+	"Episode One: 1 = no attacks for 1 s after a save load or a level change (original game), 0 = no delay. Episode Two always has the delay" );
+#endif
+
 void CHL2_Player::Activate( void )
 {
 	BaseClass::Activate();
@@ -989,7 +1006,7 @@ void CHL2_Player::Activate( void )
 #ifdef HL2_EPISODIC
 
 	// Delay attacks by 1 second after loading a game.
-	if ( GetActiveWeapon() )
+	if ( GetActiveWeapon() && ( gh_load_attack_delay.GetBool() || !GH_IsEpisodeOne() ) )
 	{
 		float flRemaining = GetActiveWeapon()->m_flNextPrimaryAttack - gpGlobals->curtime;
 
@@ -2364,6 +2381,10 @@ void CHL2_Player::NotifyFriendsOfDamage( CBaseEntity *pAttackerEntity )
 	}
 }
 
+// Valve pauses +use for 0.5 s on a melee hit; a toggle crank (ep1_c17_01 gate) then turns backwards while E is still held.
+ConVar gh_use_melee_interrupt( "gh_use_melee_interrupt", "0", FCVAR_NONE,
+	"Episode One: 1 = a melee hit stops the player using a rotating button for 0.5 s (original game), 0 = the hit does not interrupt it. Episode Two always interrupts" );
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -2463,7 +2484,7 @@ int CHL2_Player::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 	}
 
 
-	if( (info.GetDamageType() & DMG_SLASH) && hl2_episodic.GetBool() )
+	if( (info.GetDamageType() & DMG_SLASH) && hl2_episodic.GetBool() && ( gh_use_melee_interrupt.GetBool() || !GH_IsEpisodeOne() ) )
 	{
 		if( m_afPhysicsFlags & PFLAG_USING )
 		{

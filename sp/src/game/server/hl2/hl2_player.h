@@ -60,6 +60,9 @@ struct commandgoal_t
 
 //=============================================================================
 //=============================================================================
+// Ghosting: true in Episode One (game folder "episodic"). The rules taken from the 4104 episodes pack apply only there.
+bool GH_IsEpisodeOne( void );
+
 class CSuitPowerDevice
 {
 public:
@@ -72,7 +75,8 @@ public:
 	int		GetDeviceID( void ) const { return m_bitsDeviceID; }
 	float	GetDeviceDrainRate( void ) const
 	{	
-		if( g_pGameRules->GetSkillLevel() == SKILL_EASY && hl2_episodic.GetBool() && !(GetDeviceID()&bits_SUIT_DEVICE_SPRINT) )
+		// Ghosting: the flashlight keeps the full rate on Easy, as in the 4104 episodes pack.
+		if( g_pGameRules->GetSkillLevel() == SKILL_EASY && hl2_episodic.GetBool() && !(GetDeviceID()&(bits_SUIT_DEVICE_SPRINT|bits_SUIT_DEVICE_FLASHLIGHT)) )
 			return m_flDrainRate * 0.5f;
 		else
 			return m_flDrainRate; 

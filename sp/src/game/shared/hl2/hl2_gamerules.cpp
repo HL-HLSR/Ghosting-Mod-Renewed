@@ -1596,6 +1596,9 @@ bool CHalfLife2::ShouldCollide( int collisionGroup0, int collisionGroup1 )
 }
 
 #ifndef CLIENT_DLL
+// Ghosting: Episode One takes x1.5 on Hard, as in the 4104 episodes pack (Valve's episodes use sk_dmg_take_scale3 = 2.0).
+ConVar	gh_ep1_dmg_take_scale3( "gh_ep1_dmg_take_scale3", "1.50", FCVAR_NONE, "Episode One: scale of the damage the player takes on Hard (original game: 2.0)" );
+
 //---------------------------------------------------------
 //---------------------------------------------------------
 void CHalfLife2::AdjustPlayerDamageTaken( CTakeDamageInfo *pInfo )
@@ -1617,7 +1620,7 @@ void CHalfLife2::AdjustPlayerDamageTaken( CTakeDamageInfo *pInfo )
 		break;
 
 	case SKILL_HARD:
-		pInfo->ScaleDamage( sk_dmg_take_scale3.GetFloat() );
+		pInfo->ScaleDamage( GH_IsEpisodeOne() ? gh_ep1_dmg_take_scale3.GetFloat() : sk_dmg_take_scale3.GetFloat() );
 		break;
 	}
 }
