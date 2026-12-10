@@ -1278,11 +1278,13 @@ private:
                     if (!found) { Q_strncpy(offender, "quit, exit or disconnect more than 64 times", (int)size); found = true; }
                 }
             }
-            bool bad = (!Q_strnicmp(name, "gh_", 3) || !Q_strnicmp(name, "_gh", 3)) && Q_stricmp(name, "_ghrd");
+            // A command that sets a cvar by name is judged by the cvar it sets (GhViewer::JudgedName).
+            const char* judged = GhViewer::JudgedName(name, args.Arg(1));
+            bool bad = (!Q_strnicmp(judged, "gh_", 3) || !Q_strnicmp(judged, "_gh", 3)) && Q_stricmp(judged, "_ghrd");
             // A HUD look setting (a config the runner executed while recording): -ghrender puts it back the
             // moment a recording changes it (gh_demo_render.h, PinChanged), so there it changes nothing.
             // A viewer's game still refuses it.
-            if (bad && GH_IsHudSettingName(name) && GhDemoRenderPinning()) bad = false;
+            if (bad && GH_IsHudSettingName(judged) && GhDemoRenderPinning()) bad = false;
             for (int i = 0; !bad && i < ARRAYSIZE(deny); ++i) bad = !Q_stricmp(name, deny[i]);
             if (!Q_stricmp(name, "exec") && args.ArgC() > 1) {
                 // the engine's own map-load configs are harmless

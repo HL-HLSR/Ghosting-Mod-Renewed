@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux unit tests of the game's platform code (LiveSplit detector, attach handshake, pipe transport, crash handler,
-# the LiveSplit overlay of libtogl.so).
+# the LiveSplit overlay of libtogl.so) and of the demo command filter's engine-free part.
 # Built 32-bit like server.so (-m32) when multilib is present, else native; both must pass.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +18,19 @@ for arch in 32 64; do
         cat "$OUT/build.$arch.log"; exit 1
     fi
     echo "== livesplit_attach_tests (-m$arch)"
+    "$exe" || status=1
+done
+
+# The demo command filter's pure part (client/gh_demo_viewer_state.h): no engine, so it runs here too.
+for arch in 32 64; do
+    exe="$OUT/demo_filter_tests.$arch"
+    if ! g++ -m$arch "${CXXFLAGS[@]}" -I"$SRC/client" "$HERE/demo_filter_tests.cpp" -o "$exe" 2>"$OUT/build.filter.$arch.log"; then
+        if [ "$arch" = 32 ] && grep -q -E "cannot find|skipping incompatible|bits/" "$OUT/build.filter.$arch.log"; then
+            echo "[skip] -m32: no multilib"; continue
+        fi
+        cat "$OUT/build.filter.$arch.log"; exit 1
+    fi
+    echo "== demo_filter_tests (-m$arch)"
     "$exe" || status=1
 done
 

@@ -306,6 +306,18 @@ inline bool SameNoCase(const char* a,const char* b,size_t n) {
     for(size_t i=0;i<n;++i)if(LowerAscii(a[i])!=LowerAscii(b[i]))return false;
     return true;
 }
+// The name a demo's recorded command is judged by. toggle, incrementvar and multvar set the cvar their first
+// argument names, and setinfo sets a userinfo one, so they are judged by that name: a recorded
+// "incrementvar gh_demo_allow_commands 0 1 1" is the mod's own cvar like any other, not a harmless engine
+// command that opens the filter for the next segment.
+inline const char* JudgedName(const char* name,const char* first) {
+    static const char* const setters[]={"toggle","incrementvar","multvar","setinfo"};
+    for(size_t i=0;first&&*first&&i<sizeof(setters)/sizeof(setters[0]);++i) {
+        const size_t n=strlen(setters[i]);
+        if(strlen(name)==n&&SameNoCase(name,setters[i],n))return first;
+    }
+    return name;
+}
 // Completion emits only a complete first argument; never a segment, another
 // path level or a command tail. The filesystem caller supplies folder entries
 // that have a finalized playlist.
