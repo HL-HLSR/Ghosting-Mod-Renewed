@@ -28,6 +28,7 @@
 	#include "tactical_mission.h"
 	#include "gamestats.h"
 	#include "gh_load_profile.h"
+	#include "filesystem.h"
 
 #endif
 
@@ -250,6 +251,43 @@ bool CGameRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBaseCombatWeapon *pWe
 	return TRUE;
 }
 
+#ifdef HL2_DLL
+// gh: a cfg's lines applied now, without the engine's command queue (see RefreshSkillData). A plain
+// "cvar value" line sets the cvar, "exec file" is read the same way, and any other line goes to the
+// queue as before, where it runs once the level is up.
+static void GhExecCfgNow( const char *pName, int nDepth = 0 )
+{
+	char szPath[MAX_PATH];
+	Q_snprintf( szPath, sizeof( szPath ), "cfg/%s", pName );
+	Q_DefaultExtension( szPath, ".cfg", sizeof( szPath ) );
+	CUtlBuffer buf( 0, 0, CUtlBuffer::TEXT_BUFFER );
+	if ( nDepth > 4 || !filesystem->ReadFile( szPath, NULL, buf ) )
+	{
+		Msg( "exec: couldn't exec %s\n", pName );
+		return;
+	}
+	DevMsg( "execing %s\n", pName );
+
+	const int kHeld = FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY | FCVAR_SPONLY | FCVAR_NOT_CONNECTED;	// the engine checks these
+	char szLine[1024];
+	while ( buf.IsValid() )
+	{
+		buf.GetLine( szLine, sizeof( szLine ) );
+		CCommand args;
+		if ( !args.Tokenize( szLine ) || args.ArgC() < 1 )
+			continue;
+		const bool bPlain = args.ArgC() == 2 && !strchr( szLine, ';' );
+		ConVar *pVar = bPlain ? cvar->FindVar( args[0] ) : NULL;
+		if ( bPlain && !Q_stricmp( args[0], "exec" ) )
+			GhExecCfgNow( args[1], nDepth + 1 );
+		else if ( pVar && !pVar->IsFlagSet( kHeld ) )
+			pVar->SetValue( args[1] );
+		else
+			engine->ServerCommand( UTIL_VarArgs( "%s\n", args.GetCommandString() ) );
+	}
+}
+#endif
+
 //=========================================================
 // load the SkillData struct with the proper values based on the skill level.
 //=========================================================
@@ -263,9 +301,9 @@ void CGameRules::RefreshSkillData ( bool forceUpdate )
 	}
 	GlobalEntity_Add( "skill.cfg", STRING(gpGlobals->mapname), GLOBAL_ON );
 
-#if !defined( TF_DLL ) && !defined( DOD_DLL )
+#if !defined( TF_DLL ) && !defined( DOD_DLL ) && !defined( HL2_DLL )
 	char	szExec[256];
-#endif 
+#endif
 
 	ConVarRef skill( "skill" );
 
@@ -274,20 +312,16 @@ void CGameRules::RefreshSkillData ( bool forceUpdate )
 #ifdef HL2_DLL
 	// HL2 current only uses one skill config file that represents MEDIUM skill level and
 	// synthesizes EASY and HARD. (sjb)
-	Q_snprintf( szExec,sizeof(szExec), "exec skill_manifest.cfg\n" );
-
 	{
 		// gh_load_profile 1: a part of server LevelInit (the game rules are made in CWorld::Precache,
 		// inside its engine->LoadGameState or MapEntity_ParseAllEntities); see CServerGameDLL::LevelInit.
 		CGhLoadPart ghPart( "  LevelInit: skill cfg exec" , __FILE__, __LINE__ );
-		// gh: ServerExecute runs the whole command queue, here in the middle of a level's start. A load the
-		// player's key queued on the frame a level change began ran here: the engine's load disconnects the
-		// client at once, which frees the half-started level's world (crash in PhysCreateWorld_Shared,
-		// 2026-11-10 and 2026-12-10). The cfg goes to the front of the queue with a wait behind it, so only
-		// the cfg runs here; what was queued before it runs once the level is up, in its order.
-		engine->InsertServerCommand( "wait\n" );
-		engine->InsertServerCommand( szExec );
-		engine->ServerExecute();
+		// gh: no ServerExecute here. It runs every queued command whose time has come, in the middle of a
+		// level's start: a load the player's key queued as a level change began ran here, and the engine's
+		// load frees the half-started level's world (crash in PhysCreateWorld_Shared, 2026-11-10 and
+		// 2026-12-10). A lone "wait" in front of it does not hold the queue: the engine reads wait only as a
+		// delay for what follows it in the same text (tier1/commandbuffer.cpp, AddText).
+		GhExecCfgNow( "skill_manifest.cfg" );
 	}
 #else
 
