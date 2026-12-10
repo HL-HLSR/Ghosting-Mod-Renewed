@@ -995,7 +995,7 @@ void CHL2_Player::HandleAdmireGlovesAnimation( void )
 
 #ifdef HL2_EPISODIC
 ConVar gh_load_attack_delay( "gh_load_attack_delay", "0", FCVAR_NONE,
-	"Episode One: 1 = no attacks for 1 s after a save load or a level change (original game), 0 = no delay. Episode Two always has the delay" );
+	"Episodes: 1 = no attacks for 1 s after a save load or a level change (original game), 0 = no delay" );	// Episode Two as well (owner 2026-12-10)
 #endif
 
 void CHL2_Player::Activate( void )
@@ -1006,7 +1006,7 @@ void CHL2_Player::Activate( void )
 #ifdef HL2_EPISODIC
 
 	// Delay attacks by 1 second after loading a game.
-	if ( GetActiveWeapon() && ( gh_load_attack_delay.GetBool() || !GH_IsEpisodeOne() ) )
+	if ( GetActiveWeapon() && gh_load_attack_delay.GetBool() )
 	{
 		float flRemaining = GetActiveWeapon()->m_flNextPrimaryAttack - gpGlobals->curtime;
 
