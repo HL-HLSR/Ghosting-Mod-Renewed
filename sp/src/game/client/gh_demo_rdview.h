@@ -11,7 +11,7 @@
 #include "vgui/ILocalize.h"
 
 static ConVar gh_demo_overlay("gh_demo_overlay", "1", FCVAR_ARCHIVE | FCVAR_DONTRECORD,
-    "Show the GH runtime-data check (chain, timer, anti-cheat events) during demo playback.");
+    "The GH runtime-data check during demo playback: 0 = never drawn, 1 = only a problem (broken data, anti-cheat events), 2 = the status lines always.");
 void GhDemoRenderTimerEvent(unsigned event, float timer); // gh_demo_render.h
 
 class CGhDemoRdView {
@@ -97,9 +97,13 @@ public:
     }
 
     void Paint(int screenWide, int screenTall, vgui::HFont font) {
-        if (!gh_demo_overlay.GetBool() || !m_seenAny || font == vgui::INVALID_FONT) return;
+        const int mode = gh_demo_overlay.GetInt();
+        if (mode <= 0 || !m_seenAny || font == vgui::INVALID_FONT) return;
         char line1[160], line2[160];
         const bool ok = m_bad == 0 && m_gaps == 0;
+        // Owner 2026-12-10: the all-good status is not on the screen. 1 is every player's saved value, so it now
+        // means "a problem only"; the render's stamp (gh_demo_render.h) asks for 2.
+        if (mode < 2 && ok && !m_detections && !(m_event[0] && Plat_FloatTime() - m_eventTime < 6.0)) return;
         // "Intact" is an integrity seal (nothing edited, cut or reordered), not
         // proof of a legitimate run. The chain MACs are checked only by the
         // verification module (gh_verify_api.h): without it, "UNVERIFIED".

@@ -29,6 +29,9 @@ bool GhLsMirror_GetSeconds(float& flOutSeconds);
 // "getfinaltime" then, which answers the personal best's final time while the timer runs; 0: no reading.
 // szOutText receives the raw LiveSplit reply (exact, sub-ms precision).
 int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds);
+// The last GhLsMirror_QueryFinal's answer (its return value and seconds), handed out once: 0 after it. For the
+// display-only time file beside a run's demos (GhostRecord::endRun), with no second wait on the pipe. Game thread.
+int GhLsMirror_TakeFinal(float* pflOutSeconds);
 
 // One-shot "getcurrenttime" for mid-run sampling, independent of the mirror
 // setting, taken on a worker thread so a map change never waits for it. Used to

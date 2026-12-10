@@ -600,6 +600,7 @@ void GhostRecord::endRun(float finalTickCount) {
 
 		// The verification module finishes its evidence first (gh_verify_api.h),
 		// then the load/reload hooks go (a demo restart may keep them).
+		GhLsMirror_TakeFinal(NULL);	// an earlier run's reading is not this run's (the time file below)
 		{ CGhLoadScope scope("  endRun: verify module", 0.0f, __FILE__, __LINE__ ); GhVerify()->OnRunFinalize(finalTickCount); }
 		RemoveCheatHooks();
 
@@ -670,6 +671,12 @@ void GhostRecord::endRun(float finalTickCount) {
 			if (GhBuildPublicPlaylist(playlist)) {
 				GhDemoWritePlaylistFile(runMetadata.demoRunName, (const unsigned char*)playlist.Base(), playlist.TellPut());
 				bPlaylistWritten = true;
+				// LiveSplit's time for the main menu's "My demos": the module's reading at the finish, the one in
+				// the run package. No new wait on LiveSplit here; without the module there is no file.
+				float flLiveSplit = -1.0f;
+				const int nLiveSplit = GhLsMirror_TakeFinal(&flLiveSplit);
+				if (nLiveSplit)
+					GhDemoWriteTimeFile(runMetadata.demoRunName, flLiveSplit, nLiveSplit == 2);
 			}
 		}
 

@@ -45,7 +45,7 @@ inline const char* GhNotice_Url(int index) {
 	switch (index) {
 	case GH_NOTICE_URL_HLSR_INDEX: return "https://hlsr.pro";
 	case GH_NOTICE_URL_DISCORD_INDEX: return "https://discord.com/invite/8Np6brWBuz";
-	case GH_NOTICE_URL_GITHUB_INDEX: return "https://github.com/prolert/Ghosting-Mod-Renewed";
+	case GH_NOTICE_URL_GITHUB_INDEX: return "https://github.com/HL-HLSR/Ghosting-Mod-Renewed";
 	default: return NULL;
 	}
 }

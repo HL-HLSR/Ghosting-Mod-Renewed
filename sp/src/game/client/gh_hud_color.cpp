@@ -11,6 +11,7 @@
 #include <vgui/IScheme.h>
 #include <vgui_controls/Controls.h>
 #include <vgui_controls/Panel.h>
+#include <vgui_controls/Label.h>
 #include <vgui_controls/PanelAnimationVar.h>
 #include "hud.h"
 #include "ienginevgui.h"
@@ -668,10 +669,21 @@ struct GhAnimFont_t
 	CUtlString		sName;
 };
 
+// A Label with no "font" of its own (the LOADING / PAUSED plaque) keeps the handle
+// the old scheme gave it: Label::ApplySchemeSettings only fills an empty one. Its
+// font is looked up again by name, like the animation fonts.
+struct GhLabelFont_t
+{
+	vgui::Label		*pLabel;
+	int				nKind;
+	CUtlString		sName;
+};
+
 // Every panel of ours that is not on its target yet, nothing changed yet: a child
 // that only inherits its scheme would stop matching once its parent moved.
 static void GhClassicFont_Collect( vgui::VPANEL vp, bool bParentMoves, const vgui::HScheme *phTo,
-	CUtlVector< GhSchemePanel_t > &panels, CUtlVector< GhAnimFont_t > &fonts, CUtlVector< vgui::Panel * > &roots )
+	CUtlVector< GhSchemePanel_t > &panels, CUtlVector< GhAnimFont_t > &fonts, CUtlVector< GhLabelFont_t > &labels,
+	CUtlVector< vgui::Panel * > &roots )
 {
 	bool bMoves = false;
 	vgui::Panel *pPanel = vgui::ipanel()->GetPanel( vp, vgui::GetControlsModuleName() );
@@ -707,16 +719,28 @@ static void GhClassicFont_Collect( vgui::VPANEL vp, bool bParentMoves, const vgu
 					f.sName = pszName;
 				}
 			}
+			if ( vgui::Label *pLabel = dynamic_cast< vgui::Label * >( pPanel ) )
+			{
+				const vgui::HFont hFont = pLabel->GetFont();
+				const char *pszName = ( hFont != vgui::INVALID_FONT ) ? pScheme->GetFontName( hFont ) : NULL;
+				if ( pszName && pszName[0] )
+				{
+					GhLabelFont_t &l = labels[ labels.AddToTail() ];
+					l.pLabel = pLabel;
+					l.nKind = nKind;
+					l.sName = pszName;
+				}
+			}
 		}
 	}
 
 	const int nChildren = vgui::ipanel()->GetChildCount( vp );
 	for ( int i = 0; i < nChildren; i++ )
-		GhClassicFont_Collect( vgui::ipanel()->GetChild( vp, i ), bParentMoves || bMoves, phTo, panels, fonts, roots );
+		GhClassicFont_Collect( vgui::ipanel()->GetChild( vp, i ), bParentMoves || bMoves, phTo, panels, fonts, labels, roots );
 }
 
 // Lab evidence (developer 1): the face each kind of text is drawn in now.
-static void GhClassicFont_Report( const vgui::HScheme *phTo, int nPanels, int nFonts )
+static void GhClassicFont_Report( const vgui::HScheme *phTo, int nPanels, int nFonts, int nLabels )
 {
 	struct { int nKind; const char *pszFont; } k[] = {
 		{ 0, "HudSelectionText" },		// HUD
@@ -734,7 +758,7 @@ static void GhClassicFont_Report( const vgui::HScheme *phTo, int nPanels, int nF
 	}
 	const char *pszCenter = ( g_hFontTrebuchet24 != vgui::INVALID_FONT ) ? vgui::surface()->GetFontName( g_hFontTrebuchet24 ) : NULL;
 	DevMsg( "gh_classic_font face: CenterPrintText = \"%s\"\n", pszCenter ? pszCenter : "-" );
-	DevMsg( "gh_classic_font moved %d panels, %d panel fonts\n", nPanels, nFonts );
+	DevMsg( "gh_classic_font moved %d panels, %d panel fonts, %d labels\n", nPanels, nFonts, nLabels );
 }
 
 // bLoad: the console variable changed, so the classic schemes may be loaded (and
@@ -788,8 +812,9 @@ static bool GhClassicFont_Apply( bool bLoad )
 
 	CUtlVector< GhSchemePanel_t > panels;
 	CUtlVector< GhAnimFont_t > fonts;
+	CUtlVector< GhLabelFont_t > labels;
 	CUtlVector< vgui::Panel * > roots;
-	GhClassicFont_Collect( vgui::surface()->GetEmbeddedPanel(), false, hTo, panels, fonts, roots );
+	GhClassicFont_Collect( vgui::surface()->GetEmbeddedPanel(), false, hTo, panels, fonts, labels, roots );
 
 	for ( int i = 0; i < panels.Count(); i++ )
 		panels[i].pPanel->SetScheme( hTo[ panels[i].nKind ] );
@@ -797,6 +822,13 @@ static bool GhClassicFont_Apply( bool bLoad )
 	{
 		if ( vgui::IScheme *pScheme = vgui::scheme()->GetIScheme( hTo[ fonts[i].nKind ] ) )
 			*fonts[i].pFont = pScheme->GetFont( fonts[i].sName.Get(), fonts[i].bProportional );
+	}
+	for ( int i = 0; i < labels.Count(); i++ )
+	{
+		vgui::IScheme *pScheme = vgui::scheme()->GetIScheme( hTo[ labels[i].nKind ] );
+		const vgui::HFont hFont = pScheme ? pScheme->GetFont( labels[i].sName.Get(), labels[i].pLabel->IsProportional() ) : vgui::INVALID_FONT;
+		if ( hFont != vgui::INVALID_FONT )
+			labels[i].pLabel->SetFont( hFont );
 	}
 
 	// CHud::InitFonts, which is private: the HudMessage / game_text font.
@@ -809,7 +841,7 @@ static bool GhClassicFont_Apply( bool bLoad )
 		roots[i]->InvalidateLayout( false, true );
 
 	if ( bLoad || panels.Count() )
-		GhClassicFont_Report( hTo, panels.Count(), fonts.Count() );
+		GhClassicFont_Report( hTo, panels.Count(), fonts.Count(), labels.Count() );
 	return true;
 }
 
@@ -823,7 +855,8 @@ static void GhClassicFont_Changed( IConVar *var, const char *pOldValue, float fl
 }
 
 // ClientModeShared::ReloadScheme (a resolution change, hud_reloadscheme) puts the
-// viewport back on the stock ClientScheme: move it, and anything made since, again.
+// viewport back on the stock ClientScheme, and the LOADING / PAUSED plaque is made
+// on its first show, on the stock one: move it, and anything made since, again.
 void GhClassicFont_Reapply()
 {
 	if ( gh_classic_font.GetBool() )

@@ -43,6 +43,8 @@
 #include <vgui_controls/PHandle.h>
 #include <vgui_controls/QueryBox.h>
 
+#include "gh_mydemos.h"	// the My Demos dialog (GhMyDemos_Open)
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -865,6 +867,10 @@ public:
 		{
 			GhServerList_Open();
 		}
+		else if ( Q_strcmp( command, "gh_mydemos" ) == 0 )
+		{
+			GhMyDemos_Open();
+		}
 		else if ( Q_strcmp( command, "gh_disconnect" ) == 0 )
 		{
 			engine->ClientCmd_Unrestricted( "gh_servers_disconnect\n" );
@@ -1181,6 +1187,8 @@ private:
 			AddSpacer();
 			AddButton( "Main_Servers", "#GameUI_GameMenu_FindServers", "Find Servers",
 				"\xD0\x9D\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB8 \xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80\xD1\x8B", "gh_servers" );
+			AddButton( "Main_MyDemos", "#GameUI_GhMyDemos", "My Demos",
+				"\xD0\x9C\xD0\xBE\xD0\xB8 \xD0\xB4\xD0\xB5\xD0\xBC\xD0\xBE", "gh_mydemos" );
 			AddButton( "Main_Extras", "#GameUI_Extras", "Extras",
 				"\xD0\x94\xD0\xBE\xD0\xBF. \xD0\xBC\xD0\xB0\xD1\x82\xD0\xB5\xD1\x80\xD0\xB8\xD0\xB0\xD0\xBB\xD1\x8B", "cat_extras" );
 			AddButton( "Main_Options", "#GameUI_GameMenu_Options", "Options",
@@ -1221,8 +1229,9 @@ private:
 			return;
 
 		const int x = Scale( 76 );
-		const int itemH = Scale( 22 ); // Matches SourceScheme MainMenu.MenuItemHeight = 22
-		const int spacerH = Scale( 22 );
+		// Tighter than the stock MainMenu.MenuItemHeight 22 (owner 2026-12-08); MenuLarge is 12 tall.
+		const int itemH = Scale( 16 );
+		const int spacerH = Scale( 16 );
 		const int bottomMargin = Scale( 32 );
 
 		// Compute total stack height first so we never clip off the bottom edge.

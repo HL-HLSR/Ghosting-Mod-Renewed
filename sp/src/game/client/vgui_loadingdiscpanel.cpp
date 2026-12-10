@@ -12,6 +12,7 @@
 #include "vgui_controls/Label.h"
 #include "hud_numericdisplay.h"
 #include "vgui/ISurface.h"
+#include "gh_hud_color.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -148,6 +149,7 @@ public:
 		if ( bVisible && !loadingDiscPanel )
 		{
 			loadingDiscPanel = vgui::SETUP_PANEL(new CLoadingDiscPanel( m_hParent ) );
+			GhClassicFont_Reapply();	// gh: made on the stock ClientScheme
 		}
 
 		if ( loadingDiscPanel )
@@ -163,6 +165,7 @@ public:
 		{
 			m_pPauseDiscPanel = vgui::SETUP_PANEL(new CLoadingDiscPanel( m_hParent ) );
 			m_pPauseDiscPanel->SetText( "#gameui_paused" );
+			GhClassicFont_Reapply();	// gh: made on the stock ClientScheme
 		}
 
 		if ( m_pPauseDiscPanel )

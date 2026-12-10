@@ -77,7 +77,8 @@ bool GH_ShouldPaintHudIcons();
 bool GH_IsHudSettingName( const char *pszName );
 
 // gh_classic_font 1 again after ClientModeShared::ReloadScheme put the viewport
-// back on the stock ClientScheme. Does nothing while it is 0.
+// back on the stock ClientScheme, or after a panel was made on it (the LOADING /
+// PAUSED plaque). Does nothing while it is 0.
 void GhClassicFont_Reapply();
 
 #endif // GH_HUD_COLOR_H

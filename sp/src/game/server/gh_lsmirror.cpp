@@ -760,7 +760,20 @@ bool GhLsMirror_GetSeconds(float& flOutSeconds) {
 	return true;
 }
 
+static int s_nTakeFinalKind = 0;	// GhLsMirror_TakeFinal: the last QueryFinal's answer, until taken
+static float s_flTakeFinalSeconds = -1.0f;
+
+int GhLsMirror_TakeFinal(float* pflOutSeconds) {
+	const int nKind = s_nTakeFinalKind;
+	if (pflOutSeconds)
+		*pflOutSeconds = s_flTakeFinalSeconds;
+	s_nTakeFinalKind = 0;
+	s_flTakeFinalSeconds = -1.0f;
+	return nKind;
+}
+
 int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
+	s_nTakeFinalKind = 0;
 	if (szOutText && nOutSize > 0)
 		szOutText[0] = 0;
 	if (pflOutSeconds)
@@ -800,6 +813,8 @@ int GhLsMirror_QueryFinal(char* szOutText, int nOutSize, float* pflOutSeconds) {
 		Q_strncpy(szOutText, f.time, nOutSize);
 	if (pflOutSeconds)
 		*pflOutSeconds = flSeconds;
+	s_flTakeFinalSeconds = flSeconds;
+	s_nTakeFinalKind = f.ended ? 2 : 1;
 	return f.ended ? 2 : 1;
 }
 

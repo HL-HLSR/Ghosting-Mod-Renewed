@@ -312,7 +312,7 @@ private:
         SetCvar("snd_mute_losefocus","0");SetCvar("engine_no_focus_sleep","0");
         SetCvar("snd_mix_async","0"); // mixed in the frame that starts a sound, as measured
         SetCvar("gh_demo_seamless","0");SetCvar("gh_demo_skip_empty","1");
-        SetCvar("gh_demo_overlay",intact?"1":"0");
+        SetCvar("gh_demo_overlay",intact?"2":"0"); // 2: the status lines always (1 draws only a problem)
         if(keyshud>=0)SetCvar("gh_keyshud",keyshud?"1":"0");
         SetCvar("cl_showpos","0");SetCvar("cl_showfps","0");SetCvar("net_graph","0");SetCvar("con_drawnotify","0");
         // The keystroke display's own one-time layout update must not be taken for a recording's change.

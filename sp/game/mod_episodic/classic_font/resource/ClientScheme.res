@@ -215,41 +215,41 @@ Scheme
 		{
 			"1"
 			{
-				"name"		"Verdana"
+				"name"		"Tahoma"
 				"tall"		"8"
-				"weight"	"600"
+				"weight"	"0"
 				"antialias"	"1"
 				"yres"		"1 599"
 			}
 			"2"
 			{
-				"name"		"Verdana"
+				"name"		"Tahoma"
 				"tall"		"10"
-				"weight"	"600"
+				"weight"	"0"
 				"antialias"	"1"
 				"yres"		"600 767"
 			}
 			"3"
 			{
-				"name"		"Verdana"
+				"name"		"Tahoma"
 				"tall"		"12"
-				"weight"	"600"
+				"weight"	"0"
 				"antialias"	"1"
 				"yres"		"768 1023"
 			}
 			"4"
 			{
-				"name"		"Verdana"
+				"name"		"Tahoma"
 				"tall"		"15"
-				"weight"	"600"
+				"weight"	"0"
 				"antialias"	"1"
 				"yres"		"1024 1199"
 			}
 			"5"
 			{
-				"name"		"Verdana"
+				"name"		"Tahoma"
 				"tall"		"7"
-				"weight"	"600"
+				"weight"	"0"
 				"antialias"	"1"
 			}
 		}

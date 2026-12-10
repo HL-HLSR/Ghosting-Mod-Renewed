@@ -458,3 +458,15 @@ static void GhDemoWritePlaylistFile(const char* stem, const unsigned char* data,
     if(!GhDemoArtifactDestination(file,full,sizeof(full))||
        !GhDemoArtifact::WriteFinalizedArtifact(full,data,(size_t)length))Warning("Could not publish %s\n",file);
 }
+
+// LiveSplit's game time at the run's end as text beside the segments: "<seconds> final" (its timer had ended) or
+// "<seconds> current". Only the main menu's "My demos" reads it (client gh_mydemos.h): display, never evidence -
+// it is in no .zip and the verifier does not know it.
+static void GhDemoWriteTimeFile(const char* stem, float seconds, bool ended) {
+    char file[180],text[64],full[MAX_PATH];
+    if(!GhDemoPath::SessionFolder(stem)||!GhInput::SaneNumber(seconds,31536000.0f)||seconds<=0.0f)return;
+    Q_snprintf(file,sizeof(file),"demos/%s/livesplit.txt",stem);
+    const int length=Q_snprintf(text,sizeof(text),"%.3f %s\n",seconds,ended?"final":"current");
+    if(!GhDemoArtifactDestination(file,full,sizeof(full))||
+       !GhDemoArtifact::WriteFinalizedArtifact(full,(const unsigned char*)text,(size_t)length))Warning("Could not publish %s\n",file);
+}
