@@ -280,7 +280,13 @@ void CGameRules::RefreshSkillData ( bool forceUpdate )
 		// gh_load_profile 1: a part of server LevelInit (the game rules are made in CWorld::Precache,
 		// inside its engine->LoadGameState or MapEntity_ParseAllEntities); see CServerGameDLL::LevelInit.
 		CGhLoadPart ghPart( "  LevelInit: skill cfg exec" , __FILE__, __LINE__ );
-		engine->ServerCommand( szExec );
+		// gh: ServerExecute runs the whole command queue, here in the middle of a level's start. A load the
+		// player's key queued on the frame a level change began ran here: the engine's load disconnects the
+		// client at once, which frees the half-started level's world (crash in PhysCreateWorld_Shared,
+		// 2026-11-10 and 2026-12-10). The cfg goes to the front of the queue with a wait behind it, so only
+		// the cfg runs here; what was queued before it runs once the level is up, in its order.
+		engine->InsertServerCommand( "wait\n" );
+		engine->InsertServerCommand( szExec );
 		engine->ServerExecute();
 	}
 #else
