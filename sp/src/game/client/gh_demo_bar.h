@@ -56,11 +56,19 @@ static const char* const kText[T_COUNT][2] = {
     { "Shift+F2", "Shift+F2" },
     { "Hide or show the bar", "\xD0\xA1\xD0\xBA\xD1\x80\xD1\x8B\xD1\x82\xD1\x8C \xD0\xB8\xD0\xBB\xD0\xB8 \xD0\xBF\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xB7\xD0\xB0\xD1\x82\xD1\x8C \xD0\xBF\xD0\xB0\xD0\xBD\xD0\xB5\xD0\xBB\xD1\x8C" },
 };
-inline const wchar_t* Tr(int id) {
-    static wchar_t wide[T_COUNT][112]; static int language = -1;
-    if (language < 0) {
+inline bool IsRussian() {
+    static int ru = -1;
+    if (ru < 0) {
         char ui[64] = ""; engine->GetUILanguage(ui, sizeof(ui));
-        language = !Q_stricmp(ui, "russian") ? 1 : 0;
+        ru = !Q_stricmp(ui, "russian") ? 1 : 0;
+    }
+    return ru != 0;
+}
+inline const wchar_t* Tr(int id) {
+    static wchar_t wide[T_COUNT][112]; static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        const int language = IsRussian() ? 1 : 0;
         for (int i = 0; i < T_COUNT; ++i) V_UTF8ToUnicode(kText[i][language], wide[i], sizeof(wide[i]));
     }
     return wide[id >= 0 && id < T_COUNT ? id : 0];
@@ -467,10 +475,20 @@ private:
         // A font made in code loses its glyphs when the engine resets its font caches (a resolution change):
         // it gets them again, on the handle it has.
         if (at < m_fontCount && vgui::surface()->GetFontTall(m_font[at]) > 0) return m_font[at];
+#ifdef WIN32
         static const char* const names[] = { "GorDIN", "Tahoma", "DejaVu Sans", "Liberation Sans", "Arial" };
+        const char* const* list = names;
+        const int listCount = ARRAYSIZE(names);
+#else
+        // GorDIN omits Cyrillic Ы/Э/ы/э/Ё/ё; on Linux FreeType lacks GDI font-linking for missing glyphs.
+        static const char* const enNames[] = { "GorDIN", "DejaVu Sans", "Liberation Sans", "Noto Sans", "Arial" };
+        static const char* const ruNames[] = { "DejaVu Sans", "Liberation Sans", "Noto Sans", "Arial", "GorDIN" };
+        const char* const* list = GhBar::IsRussian() ? ruNames : enNames;
+        const int listCount = GhBar::IsRussian() ? ARRAYSIZE(ruNames) : ARRAYSIZE(enNames);
+#endif
         const vgui::HFont font = at < m_fontCount ? m_font[at] : vgui::surface()->CreateFont();
-        for (int i = 0; i < ARRAYSIZE(names); ++i)
-            if (vgui::surface()->SetFontGlyphSet(font, names[i], tall, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)) break;
+        for (int i = 0; i < listCount; ++i)
+            if (vgui::surface()->SetFontGlyphSet(font, list[i], tall, 500, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS)) break;
         if (at == m_fontCount) {
             if (m_fontCount == ARRAYSIZE(m_font)) m_fontCount = 0; // another screen size: start over
             at = m_fontCount++; m_fontTall[at] = tall;

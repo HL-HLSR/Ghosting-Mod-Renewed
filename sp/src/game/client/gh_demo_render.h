@@ -54,9 +54,14 @@ void GhKeysHud_MigrateLayout(); // bla_speedmeter.cpp
 #ifdef WIN32
 typedef HANDLE GhRenderFileHandle;
 #define GH_RENDER_INVALID_FILE INVALID_HANDLE_VALUE
+#define GH_RENDER_PATH_MAX MAX_PATH
 #else
 typedef int GhRenderFileHandle;
 #define GH_RENDER_INVALID_FILE (-1)
+#define GH_RENDER_PATH_MAX 1024
+#ifndef O_LARGEFILE
+#define O_LARGEFILE 0
+#endif
 #endif
 
 // IMatRenderContext::ReadPixelsAndStretch as a plain function: this in ecx on Windows, the
@@ -166,6 +171,26 @@ public:
     }
     // The engine's own shutdown (a closed window): the hook must not outlive this DLL.
     void Shutdown() {
+        for(int i=0;i<m_hookCount;++i) {
+#ifdef WIN32
+            DWORD old=0;
+            if(VirtualProtect(m_hooks[i].entry,sizeof(*m_hooks[i].entry),PAGE_READWRITE,&old)) {
+                *m_hooks[i].entry=(void*)m_hooks[i].original;
+                VirtualProtect(m_hooks[i].entry,sizeof(*m_hooks[i].entry),old,&old);
+            }
+#else
+            *m_hooks[i].entry=(void*)m_hooks[i].original;
+#endif
+        }
+        m_hookCount=0;
+        if(m_pipe!=GH_RENDER_INVALID_FILE) {
+#ifdef WIN32
+            CloseHandle(m_pipe);
+#else
+            close(m_pipe);
+#endif
+            m_pipe=GH_RENDER_INVALID_FILE;
+        }
         if(Enabled()&&g_pCVar)g_pCVar->RemoveGlobalChangeCallback(PinChanged);
         m_target.Shutdown();m_luma.Shutdown();m_chroma.Shutdown();
     }
@@ -281,7 +306,7 @@ private:
         for(char* p=m_dir;*p;++p)if(*p=='\\')*p='/';
 #endif
         filesystem->CreateDirHierarchy(m_out,"DEFAULT_WRITE_PATH");
-        char path[MAX_PATH];Path(path,sizeof(path),"ghrender.log");
+        char path[GH_RENDER_PATH_MAX];Path(path,sizeof(path),"ghrender.log");
 #ifdef WIN32
         m_journal=CreateFileA(path,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_DELETE,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
 #else
@@ -357,7 +382,7 @@ private:
     }
     // Samples in the raw WAV now, or -1.
     long long AudioSamples() {
-        char path[MAX_PATH];Path(path,sizeof(path),"raw_.wav");
+        char path[GH_RENDER_PATH_MAX];Path(path,sizeof(path),"raw_.wav");
 #ifdef WIN32
         WIN32_FILE_ATTRIBUTE_DATA data;
         if(!GetFileAttributesExA(path,GetFileExInfoStandard,&data))return -1;
@@ -371,16 +396,25 @@ private:
             if(!m_format.rate)return -1;
         }
 #else
+        int fd=open(path,O_RDONLY|O_LARGEFILE);
+        if(fd<0)return -1;
+#ifdef __linux__
+        struct stat64 st;
+        const bool okStat=(fstat64(fd,&st)==0&&st.st_size>=0);
+#else
         struct stat st;
-        if(stat(path,&st)!=0||st.st_size<0)return -1;
+        const bool okStat=(fstat(fd,&st)==0&&st.st_size>=0);
+#endif
+        if(!okStat) { close(fd);return -1; }
         const unsigned long long size=(unsigned long long)st.st_size;
         if(!m_format.rate) {
-            int fd=open(path,O_RDONLY);
-            if(fd<0)return -1;
-            unsigned char head[64];ssize_t got=read(fd,head,sizeof(head));
+            unsigned char head[64];ssize_t got;
+            do { got=read(fd,head,sizeof(head)); } while(got<0&&errno==EINTR);
             close(fd);
             if(got<=0||!GhRender::ParseWav(head,(size_t)got,size,m_format))m_format.rate=0;
             if(!m_format.rate)return -1;
+        } else {
+            close(fd);
         }
 #endif
         return size<m_format.offset?-1:(long long)((size-m_format.offset)/(m_format.channels*m_format.bits/8));
@@ -392,7 +426,7 @@ private:
         m_samples=AudioSamples();
         if(m_piped)return; // no frame files
         for(;;) {
-            char raw[MAX_PATH],leaf[32];Q_snprintf(leaf,sizeof(leaf),"raw_%04d.tga",m_raw);Path(raw,sizeof(raw),leaf);
+            char raw[GH_RENDER_PATH_MAX],leaf[32];Q_snprintf(leaf,sizeof(leaf),"raw_%04d.tga",m_raw);Path(raw,sizeof(raw),leaf);
 #ifdef WIN32
             if(GetFileAttributesA(raw)==INVALID_FILE_ATTRIBUTES)return;
 #else
@@ -403,7 +437,7 @@ private:
             if(!m_decided)Decide(before);
             bool done;
             if(m_keep) {
-                char name[MAX_PATH];Q_snprintf(leaf,sizeof(leaf),"f_%04d.tga",m_frames);Path(name,sizeof(name),leaf);
+                char name[GH_RENDER_PATH_MAX];Q_snprintf(leaf,sizeof(leaf),"f_%04d.tga",m_frames);Path(name,sizeof(name),leaf);
 #ifdef WIN32
                 done=MoveFileExA(raw,name,MOVEFILE_REPLACE_EXISTING)!=0;
 #else
@@ -531,7 +565,9 @@ private:
         filesystem->CreateDirHierarchy("shaders/fxc","DEFAULT_WRITE_PATH");
         CUtlBuffer file;file.Put(data,size);
         if(!filesystem->WriteFile(fresh,"DEFAULT_WRITE_PATH",file))return false;
+#ifdef WIN32
         filesystem->RemoveFile(path,"DEFAULT_WRITE_PATH");
+#endif
         filesystem->RenameFile(fresh,path,"DEFAULT_WRITE_PATH");
         filesystem->RemoveFile(fresh,"DEFAULT_WRITE_PATH"); // still there: another copy was first
         return ShaderIs(path,data,size);
@@ -720,8 +756,17 @@ private:
         LARGE_INTEGER at;at.QuadPart=(LONGLONG)pos;DWORD got=0;
         return SetFilePointerEx(file,at,NULL,FILE_BEGIN)&&ReadFile(file,data,(DWORD)bytes,&got,NULL)&&got==bytes;
 #else
+#ifdef __linux__
+        if(lseek64(file,(off64_t)pos,SEEK_SET)!=(off64_t)pos)return false;
+#else
         if(lseek(file,(off_t)pos,SEEK_SET)!=(off_t)pos)return false;
-        for(size_t done=0;done<bytes;) { const ssize_t got=read(file,data+done,bytes-done);if(got<=0)return false;done+=(size_t)got; }
+#endif
+        for(size_t done=0;done<bytes;) {
+            const ssize_t got=read(file,data+done,bytes-done);
+            if(got<0&&errno==EINTR)continue;
+            if(got<=0)return false;
+            done+=(size_t)got;
+        }
         return true;
 #endif
     }
@@ -731,7 +776,12 @@ private:
         DWORD written=0;
         return WriteFile(file,data,(DWORD)bytes,&written,NULL)&&written==bytes;
 #else
-        for(size_t done=0;done<bytes;) { const ssize_t put=write(file,data+done,bytes-done);if(put<=0)return false;done+=(size_t)put; }
+        for(size_t done=0;done<bytes;) {
+            const ssize_t put=write(file,data+done,bytes-done);
+            if(put<0&&errno==EINTR)continue;
+            if(put<=0)return false;
+            done+=(size_t)put;
+        }
         return true;
 #endif
     }
@@ -762,7 +812,7 @@ private:
     }
     // audio.wav: the raw WAV's audio of exactly the kept frames (GhRender::AudioMap).
     bool Audio(long long& samples) {
-        char raw[MAX_PATH],out[MAX_PATH];Path(raw,sizeof(raw),"raw_.wav");Path(out,sizeof(out),"audio.wav");
+        char raw[GH_RENDER_PATH_MAX],out[GH_RENDER_PATH_MAX];Path(raw,sizeof(raw),"raw_.wav");Path(out,sizeof(out),"audio.wav");
         if(!m_audioKnown||m_audio.Frames()!=m_frames) { Line("WARN code=AUDIO_MISSING");return false; }
 #ifdef WIN32
         HANDLE in=CreateFileA(raw,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,NULL);
@@ -784,20 +834,32 @@ private:
         if(!ok) { DeleteFileA(out);Line("WARN code=AUDIO_FAILED");return false; }
         DeleteFileA(raw);
 #else
-        int in=open(raw,O_RDONLY);
+        int in=open(raw,O_RDONLY|O_LARGEFILE);
         if(in<0) { Line("WARN code=AUDIO_MISSING");return false; }
-        unsigned char head[4096];struct stat st;GhRender::Wav wav={};
-        ssize_t got=(fstat(in,&st)==0&&st.st_size>=0)?read(in,head,sizeof(head)):-1;
+        unsigned char head[4096];GhRender::Wav wav={};
+#ifdef __linux__
+        struct stat64 st;
+        const bool okStat=(fstat64(in,&st)==0&&st.st_size>=0);
+#else
+        struct stat st;
+        const bool okStat=(fstat(in,&st)==0&&st.st_size>=0);
+#endif
+        ssize_t got=-1;
+        if(okStat) { do { got=read(in,head,sizeof(head)); } while(got<0&&errno==EINTR); }
         bool ok=got>0&&GhRender::ParseWav(head,(size_t)got,(unsigned long long)st.st_size,wav)
             &&wav.rate==m_format.rate&&wav.channels==m_format.channels&&wav.bits==m_format.bits;
         const long long bytesPerSample=m_format.channels*m_format.bits/8,have=ok?(long long)(wav.bytes/bytesPerSample):0;
-        int file=ok?open(out,O_WRONLY|O_CREAT|O_TRUNC,0644):-1;
+        int file=ok?open(out,O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE,0644):-1;
         unsigned char header[44]={};unsigned long long total=0;
-        ok=ok&&file>=0&&write(file,header,sizeof(header))==(ssize_t)sizeof(header);
+        ok=ok&&file>=0&&WriteAll(file,header,sizeof(header));
         ok=ok&&Cut(in,file,wav,have,total);
         if(ok) {
             GhRender::WavHeader(header,m_format.channels,m_format.rate,m_format.bits,(unsigned long)total);
-            ok=(lseek(file,0,SEEK_SET)==0&&write(file,header,sizeof(header))==(ssize_t)sizeof(header));
+#ifdef __linux__
+            ok=(lseek64(file,0,SEEK_SET)==0&&WriteAll(file,header,sizeof(header)));
+#else
+            ok=(lseek(file,0,SEEK_SET)==0&&WriteAll(file,header,sizeof(header)));
+#endif
         }
         if(file>=0)close(file);
         close(in);
@@ -817,7 +879,7 @@ private:
     struct Hook { void** entry;GhRenderReadPixels original; };
     int m_slot;Hook m_hooks[4];int m_hookCount;
     int m_width,m_height;std::vector<unsigned char> m_pixels;double m_started;
-    char m_out[100],m_dir[MAX_PATH],m_lastMap[32];
+    char m_out[100],m_dir[GH_RENDER_PATH_MAX],m_lastMap[32];
     int m_fps,m_raw,m_retries,m_frames;
     bool m_decided,m_keep;int m_keepIndex;bool m_keepForced;unsigned m_keepSerial;long long m_keepStart;
     unsigned m_paintSerial,m_usedSerial;bool m_good;int m_goodIndex;bool m_goodForced;

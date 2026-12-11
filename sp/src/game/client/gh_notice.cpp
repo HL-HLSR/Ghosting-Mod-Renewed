@@ -51,6 +51,7 @@
 #undef GetClassName
 #undef CreateEvent
 #else
+#include <errno.h>
 #include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -191,6 +192,7 @@ static void GhNotice_OpenUrl(int url)
 		{
 			setsid();
 			unsetenv("LD_LIBRARY_PATH");
+			unsetenv("LD_PRELOAD");
 			execlp("xdg-open", "xdg-open", pszUrl, (char*)NULL);
 			_exit(127);
 		}
@@ -199,7 +201,7 @@ static void GhNotice_OpenUrl(int url)
 	if (pid > 0)
 	{
 		int status = 0;
-		waitpid(pid, &status, 0);
+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
 		DevMsg("[GH notice] link opened: %s\n", pszUrl);
 	}
 #endif

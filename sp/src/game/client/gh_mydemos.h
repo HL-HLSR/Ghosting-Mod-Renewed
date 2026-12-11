@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <time.h>
 #ifndef WIN32
+#include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #endif
@@ -234,11 +236,49 @@ static void GhMyDemos_Scan( CUtlVector<GhMyDemo_t> &runs )
 		filesystem->FindClose( find );
 }
 
+#ifndef WIN32
+// Percent-encode a POSIX absolute path into a file:// URI for FileManager1.ShowItems.
+static bool GhMyDemos_FileUri( const char *pszPath, char *pszOut, size_t nOut )
+{
+	if ( !pszPath || pszPath[0] != '/' || nOut < 10 )
+		return false;
+	static const char kHex[] = "0123456789ABCDEF";
+	size_t n = 0;
+	const char *pszPrefix = "array:string:file://";
+	while ( *pszPrefix && n + 1 < nOut )
+		pszOut[n++] = *pszPrefix++;
+	for ( const unsigned char *p = (const unsigned char *)pszPath; *p; ++p )
+	{
+		const unsigned char c = *p;
+		const bool bSafe = ( c >= 'A' && c <= 'Z' ) || ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' )
+			|| c == '/' || c == '-' || c == '_' || c == '.' || c == '~';
+		if ( bSafe )
+		{
+			if ( n + 1 >= nOut ) return false;
+			pszOut[n++] = (char)c;
+		}
+		else
+		{
+			if ( n + 3 >= nOut ) return false;
+			pszOut[n++] = '%';
+			pszOut[n++] = kHex[c >> 4];
+			pszOut[n++] = kHex[c & 15];
+		}
+	}
+	pszOut[n] = 0;
+	return true;
+}
+#endif
+
 // The run's .zip selected in the file manager, or its demo folder when it has no .zip (or the .zip's name is one
 // this code page cannot spell). Started the way gh_notice.cpp opens a link: explorer.exe, nothing waited for.
 static void GhMyDemos_Reveal( const GhMyDemo_t &r, bool bDry )
 {
+#ifdef WIN32
 	char szRelative[220], szFull[MAX_PATH];
+#else
+	char szRelative[220], szFull[1024];
+#endif
 	bool bSelect = r.szZip[0] != 0;
 	if ( !bSelect || !filesystem->RelativePathToFullPath( r.szZip, GH_MYDEMOS_PATH, szFull, sizeof( szFull ) ) )
 	{
@@ -271,8 +311,12 @@ static void GhMyDemos_Reveal( const GhMyDemo_t &r, bool bDry )
 		CloseHandle( pi.hProcess );
 	}
 #else
+	char szUri[3200];
+	const bool bDbusSelect = bSelect && GhMyDemos_FileUri( szFull, szUri, sizeof( szUri ) );
+	char szFolder[1024];
+	Q_strncpy( szFolder, szFull, sizeof( szFolder ) );
 	if ( bSelect )
-		V_StripFilename( szFull );	// xdg-open cannot select a file: its folder
+		V_StripFilename( szFolder );
 	const pid_t pid = fork();
 	if ( pid == 0 )
 	{
@@ -280,7 +324,33 @@ static void GhMyDemos_Reveal( const GhMyDemo_t &r, bool bDry )
 		{
 			setsid();
 			unsetenv( "LD_LIBRARY_PATH" );
-			execlp( "xdg-open", "xdg-open", szFull, (char *)NULL );
+			unsetenv( "LD_PRELOAD" );
+			if ( bDbusSelect )
+			{
+				const pid_t dbusPid = fork();
+				if ( dbusPid == 0 )
+				{
+					const int devNull = open( "/dev/null", O_WRONLY );
+					if ( devNull >= 0 )
+					{
+						dup2( devNull, STDOUT_FILENO );
+						dup2( devNull, STDERR_FILENO );
+						close( devNull );
+					}
+					execlp( "dbus-send", "dbus-send", "--session", "--print-reply=literal", "--reply-timeout=2000",
+						"--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+						"org.freedesktop.FileManager1.ShowItems", szUri, "string:", (char *)NULL );
+					_exit( 127 );
+				}
+				if ( dbusPid > 0 )
+				{
+					int dbusStatus = 0;
+					while ( waitpid( dbusPid, &dbusStatus, 0 ) < 0 && errno == EINTR ) {}
+					if ( WIFEXITED( dbusStatus ) && WEXITSTATUS( dbusStatus ) == 0 )
+						_exit( 0 );
+				}
+			}
+			execlp( "xdg-open", "xdg-open", szFolder, (char *)NULL );
 			_exit( 127 );
 		}
 		_exit( 0 );
@@ -288,7 +358,7 @@ static void GhMyDemos_Reveal( const GhMyDemo_t &r, bool bDry )
 	if ( pid > 0 )
 	{
 		int status = 0;
-		waitpid( pid, &status, 0 );
+		while ( waitpid( pid, &status, 0 ) < 0 && errno == EINTR ) {}
 	}
 #endif
 }

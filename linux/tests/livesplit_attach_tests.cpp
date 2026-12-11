@@ -211,8 +211,12 @@ static void* PipeServer(void* arg) {
 		while ((nl = strchr(buf, '\n')) != NULL) {
 			*nl = 0;
 			if (nl > buf && nl[-1] == '\r') nl[-1] = 0;
-			const char* reply = !strcmp(buf, "getcurrenttime") ? "1:23.45\n" : "?\n";
-			send(c, reply, strlen(reply), MSG_NOSIGNAL);
+			if (!strcmp(buf, "reset")) {
+				// One-way command (GhLsPipe_Send): no reply.
+			} else {
+				const char* reply = !strcmp(buf, "getcurrenttime") ? "1:23.45\n" : "?\n";
+				send(c, reply, strlen(reply), MSG_NOSIGNAL);
+			}
 			const int rest = have - (int)(nl + 1 - buf);
 			memmove(buf, nl + 1, rest);
 			have = rest;
@@ -248,6 +252,7 @@ static void TestPipe() {
 	char out[64];
 	CHECK(GhLsPipe_Query(pipe, "getcurrenttime\r\n", out, sizeof(out), 500) == GH_LSQ_OK);
 	CHECK(!strcmp(out, "1:23.45"));
+	CHECK(GhLsPipe_Send(pipe, "reset\r\n", 500));
 	CHECK(GhLsPipe_Query(pipe, "getdelta\r\n", out, sizeof(out), 500) == GH_LSQ_OK);
 	CHECK(!strcmp(out, "?"));
 	GhLsPipe_Close(pipe);
@@ -263,6 +268,15 @@ static void TestTexts() {
 	CHECK(strstr(GhLsd_ConsoleText(GH_LSD_ATTACHED, true), "runs can start") != NULL);	// shared with Windows
 	CHECK(strstr(GhLsd_PipeHintText(), "CoreFxPipe_LiveSplit") != NULL);
 	CHECK(GhLsd_ScreenText(GH_LSD_ATTACHED, true) == NULL);
+	const char* const uncheckedScreen = GhLsd_ScreenText(GH_LSD_UNCHECKED, false);
+	CHECK(uncheckedScreen != NULL);
+	CHECK(strlen(uncheckedScreen) <= 254);
+	CHECK(strstr(uncheckedScreen, "same user") != NULL);
+	CHECK(strstr(uncheckedScreen, "administrator") == NULL);
+	CHECK(strlen(GhLsd_ScreenText(GH_LSD_NONE, false)) <= 254);
+	CHECK(strlen(GhLsd_ScreenText(GH_LSD_RUNNING, false)) <= 254);
+	CHECK(strlen(GhLsd_ScreenText(GH_LSD_RUNNING, true)) <= 254);
+	CHECK(strlen(GhLsd_ScreenText(GH_LSD_UNKNOWN, false)) <= 254);
 }
 
 int main() {

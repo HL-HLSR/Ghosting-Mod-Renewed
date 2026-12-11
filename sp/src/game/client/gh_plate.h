@@ -42,7 +42,12 @@ static vgui::HFont GhPlate_WideFont(int tall)
 		++at;
 	if (at < s_count && (!s_font[at] || vgui::surface()->GetFontTall(s_font[at]) > 0))
 		return s_font[at];
+#ifdef WIN32
 	static const char* const names[] = { "Tahoma", "DejaVu Sans", "Liberation Sans", "Arial" };
+#else
+	// Fontconfig matches "Tahoma" to an arbitrary alias on Linux; pick a clean sans-serif with full Cyrillic first.
+	static const char* const names[] = { "DejaVu Sans", "Liberation Sans", "Noto Sans", "Arial", "Tahoma" };
+#endif
 	const vgui::HFont font = at < s_count ? s_font[at] : vgui::surface()->CreateFont();
 	bool ok = false;
 	for (int i = 0; font && !ok && i < ARRAYSIZE(names); ++i)
