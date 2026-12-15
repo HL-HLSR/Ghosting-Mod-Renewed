@@ -387,6 +387,9 @@ $Project
 		$File	"gh_episodes.h"
 		$File	"gh_mainmenu.cpp"
 		$File	"gh_mainmenu.h"
+		// gh: Lightweight WebView2/CEF GameUI main menu replacement.
+		$File	"gh_cef_ui.cpp"
+		$File	"gh_cef_ui.h"
 		$File	"gh_emotes.cpp"
 		$File	"gh_emotes.h"
 		$File	"gh_hud_layout.h"

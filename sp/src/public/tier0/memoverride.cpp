@@ -7,7 +7,143 @@
 //=============================================================================//
 
 
-#if !defined(STEAM) && !defined(NO_MALLOC_OVERRIDE)
+#if defined(_WIN32) && defined(_MSC_VER) && _MSC_VER >= 1900 && !defined(STEAM) && !defined(NO_MALLOC_OVERRIDE)
+
+// Clean UCRT (VS2015-VS2026) memoverride: forwards all C/C++ allocations to tier0's g_pMemAlloc
+#include "tier0/dbg.h"
+#include "tier0/memalloc.h"
+#include <string.h>
+#include <new>
+#include "memdbgoff.h"
+
+extern "C" {
+
+void * __cdecl malloc( size_t nSize )
+{
+	return g_pMemAlloc->Alloc( nSize );
+}
+
+void __cdecl free( void *pMem )
+{
+	g_pMemAlloc->Free( pMem );
+}
+
+void * __cdecl realloc( void *pMem, size_t nSize )
+{
+	return g_pMemAlloc->Realloc( pMem, nSize );
+}
+
+void * __cdecl calloc( size_t nCount, size_t nElementSize )
+{
+	size_t nTotal = nCount * nElementSize;
+	void *pMem = g_pMemAlloc->Alloc( nTotal );
+	if ( pMem )
+		memset( pMem, 0, nTotal );
+	return pMem;
+}
+
+size_t __cdecl _msize( void *pMem )
+{
+	return g_pMemAlloc->GetSize( pMem );
+}
+
+void * __cdecl _recalloc( void *pMem, size_t nCount, size_t nElementSize )
+{
+	size_t nNewSize = nCount * nElementSize;
+	size_t nOldSize = pMem ? g_pMemAlloc->GetSize( pMem ) : 0;
+	void *pNew = g_pMemAlloc->Realloc( pMem, nNewSize );
+	if ( pNew && nNewSize > nOldSize )
+		memset( static_cast<char *>( pNew ) + nOldSize, 0, nNewSize - nOldSize );
+	return pNew;
+}
+
+void * __cdecl _expand( void *pMem, size_t nSize )
+{
+	return g_pMemAlloc->Expand_NoLongerSupported( pMem, nSize );
+}
+
+void * __cdecl _malloc_base( size_t nSize ) { return g_pMemAlloc->Alloc( nSize ); }
+void __cdecl _free_base( void *pMem ) { g_pMemAlloc->Free( pMem ); }
+void * __cdecl _realloc_base( void *pMem, size_t nSize ) { return g_pMemAlloc->Realloc( pMem, nSize ); }
+void * __cdecl _calloc_base( size_t nCount, size_t nSize ) { return calloc( nCount, nSize ); }
+size_t __cdecl _msize_base( void *pMem ) noexcept { return g_pMemAlloc->GetSize( pMem ); }
+void * __cdecl _recalloc_base( void *pMem, size_t nCount, size_t nSize ) { return _recalloc( pMem, nCount, nSize ); }
+int __cdecl _heapmin( void ) { return 1; }
+int __cdecl _heapchk( void ) { return -2; /* _HEAPOK */ }
+
+} // extern "C"
+
+void * __cdecl operator new( size_t nSize )
+{
+	return g_pMemAlloc->Alloc( nSize );
+}
+
+void * __cdecl operator new( size_t nSize, const std::nothrow_t & ) noexcept
+{
+	return g_pMemAlloc->Alloc( nSize );
+}
+
+void * __cdecl operator new( size_t nSize, int /*nBlockUse*/, const char *pFileName, int nLine )
+{
+	return g_pMemAlloc->Alloc( nSize, pFileName, nLine );
+}
+
+void * __cdecl operator new[]( size_t nSize )
+{
+	return g_pMemAlloc->Alloc( nSize );
+}
+
+void * __cdecl operator new[]( size_t nSize, const std::nothrow_t & ) noexcept
+{
+	return g_pMemAlloc->Alloc( nSize );
+}
+
+void * __cdecl operator new[]( size_t nSize, int /*nBlockUse*/, const char *pFileName, int nLine )
+{
+	return g_pMemAlloc->Alloc( nSize, pFileName, nLine );
+}
+
+void __cdecl operator delete( void *pMem ) noexcept
+{
+	g_pMemAlloc->Free( pMem );
+}
+
+void __cdecl operator delete( void *pMem, size_t ) noexcept
+{
+	g_pMemAlloc->Free( pMem );
+}
+
+void __cdecl operator delete( void *pMem, const std::nothrow_t & ) noexcept
+{
+	g_pMemAlloc->Free( pMem );
+}
+
+void __cdecl operator delete( void *pMem, int /*nBlockUse*/, const char *pFileName, int nLine )
+{
+	g_pMemAlloc->Free( pMem, pFileName, nLine );
+}
+
+void __cdecl operator delete[]( void *pMem ) noexcept
+{
+	g_pMemAlloc->Free( pMem );
+}
+
+void __cdecl operator delete[]( void *pMem, size_t ) noexcept
+{
+	g_pMemAlloc->Free( pMem );
+}
+
+void __cdecl operator delete[]( void *pMem, const std::nothrow_t & ) noexcept
+{
+	g_pMemAlloc->Free( pMem );
+}
+
+void __cdecl operator delete[]( void *pMem, int /*nBlockUse*/, const char *pFileName, int nLine )
+{
+	g_pMemAlloc->Free( pMem, pFileName, nLine );
+}
+
+#elif !defined(STEAM) && !defined(NO_MALLOC_OVERRIDE) && (!defined(_MSC_VER) || _MSC_VER < 1900)
 
 #undef PROTECTED_THINGS_ENABLE   // allow use of _vsnprintf
 

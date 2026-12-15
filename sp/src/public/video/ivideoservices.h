@@ -27,7 +27,7 @@
 #endif
 
 
-#ifndef nullptr
+#if !defined(nullptr) && (!defined(_MSC_VER) || _MSC_VER < 1600) && (__cplusplus < 201103L)
 	#define nullptr		( 0 )
 #endif
 #ifndef INT32_MAX

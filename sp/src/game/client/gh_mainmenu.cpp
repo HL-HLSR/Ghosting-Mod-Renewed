@@ -18,6 +18,7 @@
 #endif
 
 #include "gh_mainmenu.h"
+#include "gh_cef_ui.h"
 #include "gh_episodes.h"
 #include "gh_serverlist.h"
 #include "gh_notice_logic.h"	// the links the game opens (GhNotice_Url)
@@ -1663,18 +1664,34 @@ static void GhMainMenu_SyncOverride()
 	if ( !enginevgui || !surface() || !ipanel() )
 		return;
 
+	VPANEL root = enginevgui->GetPanel( PANEL_GAMEUIDLL );
+	VPANEL base = root ? GhMenu_FindBasePanel( root ) : 0;
+	IGameUI *pGameUI = GhMenu_GetGameUI();
+
+	if ( GhCefUi_IsWantActive() )
+	{
+		// Do NOT call SetMainMenuOverride(NULL) here: let GhCefUi_SyncOverride
+		// atomically take over SetMainMenuOverride so stock VGUI CGameMenu never flashes.
+		s_bOverrideInstalled = false;
+		if ( s_hMainMenu.Get() && s_hMainMenu->IsVisible() )
+			s_hMainMenu->SetVisible( false );
+		if ( s_hMainMenuBackdrop.Get() && s_hMainMenuBackdrop->IsVisible() )
+			s_hMainMenuBackdrop->SetVisible( false );
+
+		GhCefUi_SyncOverride( pGameUI, base, GhMenu_GameUIVisible() );
+		return;
+	}
+
+	GhCefUi_SyncOverride( pGameUI, base, false );
+
 	const bool bWant = gh_new_ui.GetBool();
 	if ( bWant )
 	{
 		GhMenu_LoadLocalization();
 
-		VPANEL root = enginevgui->GetPanel( PANEL_GAMEUIDLL );
-		VPANEL base = root ? GhMenu_FindBasePanel( root ) : 0;
-
 		if ( base && !s_hMainMenuBackdrop.Get() )
 			s_hMainMenuBackdrop = new CGhMainMenuBackdrop( base );
 
-		IGameUI *pGameUI = GhMenu_GetGameUI();
 		if ( pGameUI )
 		{
 			if ( base && !s_hMainMenu.Get() )
@@ -1700,7 +1717,7 @@ static void GhMainMenu_SyncOverride()
 	{
 		if ( s_bOverrideInstalled )
 		{
-			if ( IGameUI *pGameUI = GhMenu_GetGameUI() )
+			if ( pGameUI )
 				pGameUI->SetMainMenuOverride( NULL );
 			s_bOverrideInstalled = false;
 		}
@@ -1713,11 +1730,15 @@ static void GhMainMenu_SyncOverride()
 
 bool GhMainMenu_IsActive()
 {
+	if ( GhCefUi_IsActive() )
+		return true;
 	return gh_new_ui.GetBool() && s_bOverrideInstalled && s_hMainMenu.Get() != NULL;
 }
 
 bool GhMainMenu_IsSettled()
 {
+	if ( GhCefUi_IsActive() )
+		return true;
 	if ( !gh_new_ui.GetBool() )
 		return true;
 	return s_hMainMenu.Get() != NULL && s_hMainMenu->IsRevealComplete();
@@ -1903,6 +1924,7 @@ public:
 	virtual void Shutdown()
 	{
 		s_bMenuShutdown = true;	// first: see GhMenu_GameUIVisible
+		GhCefUi_Shutdown( GhMenu_GetGameUI() );
 		if ( s_bOverrideInstalled )
 		{
 			if ( IGameUI *pGameUI = GhMenu_GetGameUI() )

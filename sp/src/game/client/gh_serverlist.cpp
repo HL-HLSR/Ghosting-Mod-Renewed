@@ -558,6 +558,98 @@ public:
 	bool Connect( const char *pszAddressOrNull );	// a listed address, or the current tab's selection
 	void OpenInfo( const char *pszAddress );
 	void ShowTab( int tab );
+	void BuildCefJson( char *pOut, int nOutSize )
+	{
+		if ( !pOut || nOutSize < 32 ) return;
+		int pos = 0;
+		auto appendRaw = [&]( const char *s ) {
+			while ( *s && pos < nOutSize - 1 ) pOut[pos++] = *s++;
+			pOut[pos] = '\0';
+		};
+		auto appendQuoted = [&]( const char *s ) {
+			if ( pos < nOutSize - 1 ) pOut[pos++] = '"';
+			if ( s ) {
+				for ( const unsigned char *p = reinterpret_cast<const unsigned char *>( s ); *p && pos < nOutSize - 8; ++p ) {
+					if ( *p == '"' ) { pOut[pos++] = '\\'; pOut[pos++] = '"'; }
+					else if ( *p == '\\' ) { pOut[pos++] = '\\'; pOut[pos++] = '\\'; }
+					else if ( *p == '\n' ) { pOut[pos++] = '\\'; pOut[pos++] = 'n'; }
+					else if ( *p == '\r' ) { pOut[pos++] = '\\'; pOut[pos++] = 'r'; }
+					else if ( *p == '\t' ) { pOut[pos++] = '\\'; pOut[pos++] = 't'; }
+					else if ( *p >= 0x20 ) { pOut[pos++] = static_cast<char>( *p ); }
+				}
+			}
+			if ( pos < nOutSize - 1 ) pOut[pos++] = '"';
+			pOut[pos] = '\0';
+		};
+
+		char numBuf[64];
+		ConVarRef cvIp( "gh_online_ip" );
+		ConVarRef cvPort( "gh_online_port" );
+		const bool bOnline = GhMenu_Connected();
+
+		appendRaw( "{\"online\":" );
+		appendRaw( bOnline ? "true" : "false" );
+		appendRaw( ",\"connectedIp\":" );
+		appendQuoted( cvIp.IsValid() ? cvIp.GetString() : "" );
+		appendRaw( ",\"connectedPort\":" );
+		Q_snprintf( numBuf, sizeof( numBuf ), "%d", cvPort.IsValid() ? cvPort.GetInt() : 0 );
+		appendRaw( numBuf );
+
+		static const char *const kTabKeys[GHSL_PAGE_COUNT] = { "favorites", "history", "lan" };
+		for ( int tab = 0; tab < GHSL_PAGE_COUNT; ++tab )
+		{
+			appendRaw( ",\"" );
+			appendRaw( kTabKeys[tab] );
+			appendRaw( "\":[" );
+			for ( int i = 0; i < m_Entries[tab].Count(); ++i )
+			{
+				if ( i > 0 ) appendRaw( "," );
+				const GhSlEntry &e = m_Entries[tab][i];
+				const char *name = ( e.bHaveInfo && e.info.szName[0] ) ? e.info.szName : ( e.szSavedName[0] ? e.szSavedName : e.szAddress );
+				appendRaw( "{\"address\":" ); appendQuoted( e.szAddress );
+				appendRaw( ",\"name\":" ); appendQuoted( name );
+				appendRaw( ",\"state\":" ); Q_snprintf( numBuf, sizeof( numBuf ), "%d", (int)e.state ); appendRaw( numBuf );
+				appendRaw( ",\"haveInfo\":" ); appendRaw( e.bHaveInfo ? "true" : "false" );
+				appendRaw( ",\"ping\":" ); Q_snprintf( numBuf, sizeof( numBuf ), "%d", e.bHaveInfo ? e.nPingMs : -1 ); appendRaw( numBuf );
+				appendRaw( ",\"players\":" ); Q_snprintf( numBuf, sizeof( numBuf ), "%d", e.bHaveInfo ? (int)e.info.players : 0 ); appendRaw( numBuf );
+				appendRaw( ",\"maxPlayers\":" ); Q_snprintf( numBuf, sizeof( numBuf ), "%d", e.bHaveInfo ? (int)e.info.maxPlayers : 0 ); appendRaw( numBuf );
+				appendRaw( ",\"race\":" ); Q_snprintf( numBuf, sizeof( numBuf ), "%d", e.bHaveInfo ? (int)e.info.race : 0 ); appendRaw( numBuf );
+				appendRaw( ",\"map\":" ); appendQuoted( e.bHaveInfo ? e.info.szMap : "" );
+				appendRaw( ",\"version\":" ); appendQuoted( e.bHaveInfo ? e.info.szVersion : "" );
+				appendRaw( ",\"playerList\":[" );
+				if ( e.bHaveInfo )
+				{
+					const int n = e.info.nListed < GH_SL_MAX_LISTED ? e.info.nListed : GH_SL_MAX_LISTED;
+					for ( int k = 0; k < n; ++k )
+					{
+						if ( k > 0 ) appendRaw( "," );
+						const GhSlPlayer &pl = e.info.list[k];
+						appendRaw( "{\"name\":" ); appendQuoted( pl.szName );
+						appendRaw( ",\"hlsr\":" ); appendRaw( ( pl.flags & GH_SL_PLAYER_HLSR ) ? "true" : "false" );
+						appendRaw( ",\"op\":" ); appendRaw( ( pl.flags & GH_SL_PLAYER_OP ) ? "true" : "false" );
+						appendRaw( ",\"spectating\":" ); appendRaw( ( pl.flags & GH_SL_PLAYER_SPECTATING ) ? "true" : "false" );
+						appendRaw( ",\"runner\":" ); appendRaw( ( pl.flags & GH_SL_PLAYER_RUNNER ) ? "true" : "false" );
+						appendRaw( "}" );
+					}
+				}
+				appendRaw( "]}" );
+			}
+			appendRaw( "]" );
+		}
+		appendRaw( "}" );
+	}
+
+	void RefreshAllHeadless()
+	{
+		EnsureLoadedHeadless();
+		Refresh();
+	}
+
+	void EnsureLoadedHeadless()
+	{
+		// Constructor already loads Favorites and History from disk.
+	}
+
 	void PrintToConsole();
 	// Reads the replies and runs the retries. Called from the panel's tick and from a per-frame game
 	// system (CGhServerListSystem): a hidden panel (the menu closed in game) may not be ticked, and
@@ -1787,6 +1879,59 @@ static bool GhMenu_Connected()
 bool GhServerList_IsOnlineConnected()
 {
 	return GhMenu_Connected();
+}
+
+void GhServerList_CefEnsureLoaded()
+{
+	if ( CGhServerBrowser *pDialog = GhSl_Dialog() )
+		pDialog->EnsureLoadedHeadless();
+}
+
+void GhServerList_CefRefresh()
+{
+	if ( CGhServerBrowser *pDialog = GhSl_Dialog() )
+		pDialog->RefreshAllHeadless();
+}
+
+bool GhServerList_CefAdd( const char *pszAddress )
+{
+	CGhServerBrowser *pDialog = GhSl_Dialog();
+	if ( !pDialog || !pszAddress || !pszAddress[0] )
+		return false;
+	pDialog->EnsureLoadedHeadless();
+	pDialog->AddAddress( pszAddress );
+	return true;
+}
+
+bool GhServerList_CefRemove( const char *pszAddress )
+{
+	CGhServerBrowser *pDialog = GhSl_Dialog();
+	if ( !pDialog || !pszAddress || !pszAddress[0] )
+		return false;
+	pDialog->EnsureLoadedHeadless();
+	pDialog->RemoveAddress( pszAddress );
+	return true;
+}
+
+bool GhServerList_CefConnect( const char *pszAddress )
+{
+	CGhServerBrowser *pDialog = GhSl_Dialog();
+	if ( !pDialog || !pszAddress || !pszAddress[0] )
+		return false;
+	pDialog->EnsureLoadedHeadless();
+	return pDialog->Connect( pszAddress );
+}
+
+void GhServerList_CefBuildJson( char *pOut, int nOutSize )
+{
+	CGhServerBrowser *pDialog = GhSl_Dialog();
+	if ( !pDialog )
+	{
+		Q_strncpy( pOut, "{\"online\":false,\"favorites\":[],\"history\":[],\"lan\":[]}", nOutSize );
+		return;
+	}
+	pDialog->EnsureLoadedHeadless();
+	pDialog->BuildCefJson( pOut, nOutSize );
 }
 
 // The first panel of class pszClass under panel, depth first (read only).

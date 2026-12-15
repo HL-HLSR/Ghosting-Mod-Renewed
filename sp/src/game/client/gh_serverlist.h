@@ -21,3 +21,11 @@ void GhServerList_Open();
 
 // True while server.dll reports an active ghost-server connection.
 bool GhServerList_IsOnlineConnected();
+
+// Headless CEF/WebView2 bridge API (uses the same UDP browser without showing VGUI).
+void GhServerList_CefEnsureLoaded();
+void GhServerList_CefRefresh();
+bool GhServerList_CefAdd( const char *pszAddress );
+bool GhServerList_CefRemove( const char *pszAddress );
+bool GhServerList_CefConnect( const char *pszAddress );
+void GhServerList_CefBuildJson( char *pOut, int nOutSize );
