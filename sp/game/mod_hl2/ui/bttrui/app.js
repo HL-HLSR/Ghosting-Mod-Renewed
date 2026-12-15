@@ -481,6 +481,75 @@
     if (activeView === 'servers') renderServers();
   }
 
+  const WEAPON_LABELS = {
+    weapon_crowbar:   ['Монтировка', 'Crowbar'],
+    weapon_physcannon:['Гравипушка', 'Gravity Gun'],
+    weapon_pistol:    ['Пистолет 9мм', '9mm Pistol'],
+    weapon_357:       ['Револьвер .357', '.357 Magnum'],
+    weapon_smg1:      ['Пистолет-пулемёт', 'SMG'],
+    weapon_ar2:       ['Импульсная винтовка', 'Pulse Rifle'],
+    weapon_shotgun:   ['Дробовик', 'Shotgun'],
+    weapon_crossbow:  ['Арбалет', 'Crossbow'],
+    weapon_frag:      ['Граната', 'Grenade'],
+    weapon_rpg:       ['РПГ', 'RPG'],
+    weapon_bugbait:   ['Фероподы', 'Bugbait'],
+    weapon_stunstick: ['Электродубинка', 'Stunstick'],
+    weapon_annabelle: ['Аннабель', 'Annabelle'],
+  };
+
+  let lastActiveWep = '';
+  let wepFlashUntil = 0;
+
+  function weaponDisplayName(cls) {
+    const entry = WEAPON_LABELS[cls];
+    if (entry) return lang === 'ru' ? entry[0] : entry[1];
+    return String(cls || '').replace(/^weapon_/, '').toUpperCase();
+  }
+
+  function renderWeaponSelection(h) {
+    const box = $('#hud-wepsel');
+    if (!box) return;
+    const weps = Array.isArray(h.weapons) ? h.weapons : [];
+    const now = Date.now();
+    if (h.activeWep && h.activeWep !== lastActiveWep) {
+      if (lastActiveWep) wepFlashUntil = now + 1500;
+      lastActiveWep = h.activeWep;
+    }
+
+    const show = (!!h.wepSelOpen || now < wepFlashUntil) && weps.length > 0;
+    box.classList.toggle('hidden', !show);
+    if (!show) return;
+
+    // Group weapons into HL2's 6 slots (0..5)
+    const buckets = [[], [], [], [], [], []];
+    let focusSlot = -1;
+    weps.forEach((w) => {
+      if (w.slot >= 0 && w.slot < 6) {
+        buckets[w.slot].push(w);
+        if (h.wepSelOpen ? w.selected : w.active) focusSlot = w.slot;
+      }
+    });
+    buckets.forEach((b) => b.sort((a, c) => a.pos - c.pos));
+
+    box.innerHTML = '';
+    for (let s = 0; s < 6; s++) {
+      if (!buckets[s].length) continue;
+      const expanded = (s === focusSlot);
+      const col = document.createElement('div');
+      col.className = 'wepsel-bucket' + (expanded ? ' expanded' : '');
+      let html = `<div class="wepsel-slot-num">${s + 1}</div>`;
+      if (expanded) {
+        buckets[s].forEach((w) => {
+          const isSel = h.wepSelOpen ? w.selected : w.active;
+          const cls = 'wepsel-item' + (isSel ? ' selected' : '') + (!w.hasAmmo ? ' no-ammo' : '');
+          html += `<div class="${cls}">${weaponDisplayName(w.cls)}</div>`;
+        });
+      }
+      col.innerHTML = html;
+      box.appendChild(col);
+    }
+  }
+
   function updateHudUi() {
     const isHud = !!state.hudMode;
     $('#app').classList.toggle('is-hud-mode', isHud);
@@ -520,6 +589,8 @@
       altEl.classList.toggle('hidden', !(h.ammo2 > 0));
       if (h.ammo2 > 0) altEl.textContent = `+${h.ammo2}`;
     }
+
+    renderWeaponSelection(h);
   }
 
   function updateStateUi() {

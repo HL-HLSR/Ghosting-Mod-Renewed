@@ -23,6 +23,9 @@ bool GhCefUi_IsWantActive();
 // True while the WebView2 main menu override is installed and active.
 bool GhCefUi_IsActive();
 
+// True when CEF HUD is active (gh_cef_ui 1 && gh_cef_hud 1).
+bool GhCefUi_IsHudActive();
+
 // True when stock HL2 VGUI HUD elements should be hidden because the CEF HUD replaces them.
 bool GhCefUi_ShouldHideVguiHud( const char *pszElementName );
 

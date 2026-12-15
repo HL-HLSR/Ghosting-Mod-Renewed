@@ -8,6 +8,7 @@
 #include "weapon_selection.h"
 #include "iclientmode.h"
 #include "gh_hud_color.h"
+#include "gh_cef_ui.h"
 #include "history_resource.h"
 #include "input.h"
 #include "../hud_crosshair.h"
@@ -431,6 +432,9 @@ void CHudWeaponSelection::Paint()
 	int ypos;
 
 	if (!ShouldDraw())
+		return;
+
+	if ( GhCefUi_IsHudActive() )
 		return;
 
 	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();

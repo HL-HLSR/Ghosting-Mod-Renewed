@@ -31,6 +31,7 @@
 #include "c_baseplayer.h"
 #include "c_basehlplayer.h"
 #include "basecombatweapon_shared.h"
+#include "weapon_selection.h"
 
 #include <vgui/Cursor.h>
 #include <vgui/IPanel.h>
@@ -94,9 +95,15 @@ static ConVar gh_cef_crosshair(
 	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"Enable customizable HTML/SVG crosshair in CEF HUD and hide VGUI crosshairs." );
 
+bool GhCefUi_IsHudActive()
+{
+	return gh_cef_ui.GetBool() && gh_cef_hud.GetBool();
+}
+
 bool GhCefUi_ShouldHideVguiHud( const char *pszElementName )
 {
-	if ( !pszElementName || !pszElementName[0] )
+	// When switched to Classic VGUI (gh_cef_ui 0), restore ALL stock VGUI HUD elements!
+	if ( !gh_cef_ui.GetBool() || !pszElementName || !pszElementName[0] )
 		return false;
 
 	if ( gh_cef_hud.GetBool() && gh_cef_crosshair.GetBool() )
@@ -109,8 +116,10 @@ bool GhCefUi_ShouldHideVguiHud( const char *pszElementName )
 	if ( !gh_cef_hud.GetBool() )
 		return false;
 
-	// Permanently suppress stock HL2 VGUI HUD + Ghosting VGUI speedometer
-	// replaced by the CEF HUD, while preserving chat and race/ghost HUD.
+	// Suppress stock HL2 VGUI HUD + Ghosting VGUI speedometer replaced by the CEF HUD,
+	// while preserving chat, race/ghost HUD, and CHudWeaponSelection's ShouldDraw()
+	// (CHudWeaponSelection checks BaseClass::ShouldDraw() for input handling; its Paint() is
+	// skipped directly in hud_weaponselection.cpp when GhCefUi_IsHudActive() is true).
 	return ( Q_strcmp( pszElementName, "CHudHealth" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudBattery" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudAmmo" ) == 0 ||
@@ -1776,10 +1785,14 @@ private:
 		int sw = 0, sh = 0;
 		if ( engine ) engine->GetScreenSize( sw, sh );
 
-		// Live in-game HUD telemetry directly from C_BasePlayer
+		// Live in-game HUD telemetry + weapon selection directly from C_BasePlayer
 		int hp = 0, armor = 0, clip1 = -1, ammo1 = -1, ammo2 = -1;
 		float speed = 0.0f;
 		bool alive = false, suit = false;
+		bool wepSelOpen = false;
+		std::string activeWepCls;
+		std::ostringstream wepsJson;
+		wepsJson << "[";
 		if ( playable )
 		{
 			C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
@@ -1794,17 +1807,46 @@ private:
 					armor = static_cast<int>( pHL->m_HL2Local.m_flSuitPower + 0.5f );
 				}
 
-				C_BaseCombatWeapon *pWep = pPlayer->GetActiveWeapon();
-				if ( pWep )
+				C_BaseCombatWeapon *pActiveWep = pPlayer->GetActiveWeapon();
+				if ( pActiveWep )
 				{
-					clip1 = pWep->Clip1();
-					int primType = pWep->GetPrimaryAmmoType();
-					int secType = pWep->GetSecondaryAmmoType();
+					if ( pActiveWep->GetName() ) activeWepCls = pActiveWep->GetName();
+					clip1 = pActiveWep->Clip1();
+					int primType = pActiveWep->GetPrimaryAmmoType();
+					int secType = pActiveWep->GetSecondaryAmmoType();
 					if ( primType >= 0 ) ammo1 = pPlayer->GetAmmoCount( primType );
 					if ( secType >= 0 ) ammo2 = pPlayer->GetAmmoCount( secType );
 				}
+
+				CBaseHudWeaponSelection *pWepSel = GetHudWeaponSelection();
+				C_BaseCombatWeapon *pSelWep = NULL;
+				if ( pWepSel )
+				{
+					wepSelOpen = pWepSel->IsInSelectionMode();
+					pSelWep = pWepSel->GetSelectedWeapon();
+				}
+
+				bool firstW = true;
+				const int wc = pPlayer->WeaponCount();
+				for ( int i = 0; i < wc; ++i )
+				{
+					C_BaseCombatWeapon *pW = pPlayer->GetWeapon( i );
+					if ( !pW ) continue;
+					if ( !firstW ) wepsJson << ",";
+					firstW = false;
+					const char *wname = pW->GetName() ? pW->GetName() : "";
+					wepsJson << "{"
+					         << "\"slot\":" << pW->GetSlot() << ","
+					         << "\"pos\":" << pW->GetPosition() << ","
+					         << "\"cls\":" << JsonQuote( wname ) << ","
+					         << "\"hasAmmo\":" << ( pW->HasAnyAmmo() ? "true" : "false" ) << ","
+					         << "\"selected\":" << ( pW == pSelWep ? "true" : "false" ) << ","
+					         << "\"active\":" << ( pW == pActiveWep ? "true" : "false" )
+					         << "}";
+				}
 			}
 		}
+		wepsJson << "]";
 
 		std::ostringstream os;
 		os << "{"
@@ -1828,7 +1870,10 @@ private:
 		   << "\"speed\":" << static_cast<int>( speed + 0.5f ) << ","
 		   << "\"clip1\":" << clip1 << ","
 		   << "\"ammo1\":" << ammo1 << ","
-		   << "\"ammo2\":" << ammo2
+		   << "\"ammo2\":" << ammo2 << ","
+		   << "\"activeWep\":" << JsonQuote( activeWepCls ) << ","
+		   << "\"wepSelOpen\":" << ( wepSelOpen ? "true" : "false" ) << ","
+		   << "\"weapons\":" << wepsJson.str()
 		   << "}"
 		   << "}";
 		return os.str();
