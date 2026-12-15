@@ -92,15 +92,16 @@ bool GhCefUi_ShouldHideVguiHud( const char *pszElementName )
 	if ( !gh_cef_hud.GetBool() || !pszElementName || !pszElementName[0] )
 		return false;
 
-	// Permanently suppress stock HL2 VGUI HUD elements replaced by the CEF HUD
-	// while preserving crosshairs, chat, and Ghosting Mod's GhostHud timer.
+	// Permanently suppress stock HL2 VGUI HUD + Ghosting VGUI speedometer
+	// replaced by the CEF HUD, while preserving crosshairs, chat, and race/ghost HUD.
 	return ( Q_strcmp( pszElementName, "CHudHealth" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudBattery" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudAmmo" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudSecondaryAmmo" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudSuitPower" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudQuickInfo" ) == 0 ||
-	         Q_strcmp( pszElementName, "CHudDamageIndicator" ) == 0 );
+	         Q_strcmp( pszElementName, "CHudDamageIndicator" ) == 0 ||
+	         Q_strcmp( pszElementName, "CHudSpeedMeter" ) == 0 );
 }
 
 #ifndef WIN32
@@ -1104,26 +1105,8 @@ public:
 			return;
 		m_gameHwnd = gameHwnd;
 
-		// F9 global toggle between WebView2 UI and VGUI UI
-		HWND fg = GetForegroundWindow();
-		HWND rootFg = fg ? GetAncestor( fg, GA_ROOT ) : NULL;
-		const bool bAppFocused = ( fg == gameHwnd || fg == m_hostHwnd || rootFg == gameHwnd || rootFg == m_hostHwnd ||
-		                           ( fg && ( IsChild( m_hostHwnd, fg ) || IsChild( gameHwnd, fg ) ) ) );
-		if ( bAppFocused )
-		{
-			typedef SHORT (WINAPI *FnGetAsyncKeyState)( int );
-			static FnGetAsyncKeyState s_pfnKey = reinterpret_cast<FnGetAsyncKeyState>(
-				GetProcAddress( GetModuleHandleW( L"user32.dll" ), "GetAsyncKeyState" ) );
-			bool f9 = s_pfnKey ? ( ( s_pfnKey( VK_F9 ) & 0x8000 ) != 0 ) : false;
-			if ( f9 && !m_bPrevF9 )
-			{
-				m_bPrevF9 = true;
-				gh_cef_ui.SetValue( 0 );
-				SetOverlayMode( CEF_MODE_HIDDEN );
-				return;
-			}
-			m_bPrevF9 = f9;
-		}
+		// Always suppress stock VGUI CGameMenu every frame so it never flashes
+		SuppressStockGameMenu( basePanel );
 
 		if ( !m_bReady && !m_bInitializing && !m_bInitFailed )
 		{
@@ -1149,8 +1132,10 @@ public:
 		const bool bMinimized = IsIconic( gameHwnd ) != FALSE;
 		const bool bPlayable = engine && engine->IsInGame() && !engine->IsLevelMainMenuBackground();
 
+		// Do NOT gate on bAppFocused: owned WS_POPUP stays naturally pinned above
+		// gameHwnd in Z-order and behind other foreground apps without vanishing!
 		CefOverlayMode desiredMode = CEF_MODE_HIDDEN;
-		if ( !bLoading && !bMinimized && bAppFocused )
+		if ( !bLoading && !bMinimized )
 		{
 			if ( bGameUIVisible && !m_bNativeBypass && !bConsole )
 			{
@@ -1168,8 +1153,6 @@ public:
 		if ( m_mode != CEF_MODE_HIDDEN )
 		{
 			SyncPopupBounds();
-			if ( m_mode == CEF_MODE_MENU )
-				SuppressStockGameMenu( basePanel );
 		}
 
 		// Push live state to JS: 30 Hz in HUD mode, ~4 Hz or on-change in Menu mode
@@ -1504,7 +1487,7 @@ private:
 		if ( memcmp( &screenRc, &m_lastScreenRect, sizeof( RECT ) ) != 0 )
 		{
 			m_lastScreenRect = screenRc;
-			SetWindowPos( m_hostHwnd, HWND_TOP, topLeft.x, topLeft.y, w, h, SWP_NOACTIVATE );
+			SetWindowPos( m_hostHwnd, NULL, topLeft.x, topLeft.y, w, h, SWP_NOZORDER | SWP_NOACTIVATE );
 		}
 
 		if ( m_controller )
@@ -1540,10 +1523,14 @@ private:
 			exStyle &= ~( WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_LAYERED );
 			SetWindowLongPtrW( m_hostHwnd, GWL_EXSTYLE, exStyle );
 			SyncPopupBounds();
-			SetWindowPos( m_hostHwnd, HWND_TOP, 0, 0, 0, 0,
-				SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW );
+			HWND fg = GetForegroundWindow();
+			HWND rootFg = fg ? GetAncestor( fg, GA_ROOT ) : NULL;
+			const bool bGameActive = ( fg == m_gameHwnd || fg == m_hostHwnd || rootFg == m_gameHwnd || rootFg == m_hostHwnd );
+			SetWindowPos( m_hostHwnd, NULL, 0, 0, 0, 0,
+				SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW | ( bGameActive ? 0 : SWP_NOACTIVATE ) );
 			m_controller->put_IsVisible( TRUE );
-			m_controller->MoveFocus( COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC );
+			if ( bGameActive )
+				m_controller->MoveFocus( COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC );
 		}
 		else if ( newMode == CEF_MODE_HUD )
 		{
@@ -1553,8 +1540,8 @@ private:
 			SetWindowLongPtrW( m_hostHwnd, GWL_EXSTYLE, exStyle );
 			SetLayeredWindowAttributes( m_hostHwnd, 0, 255, LWA_ALPHA );
 			SyncPopupBounds();
-			SetWindowPos( m_hostHwnd, HWND_TOP, 0, 0, 0, 0,
-				SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW );
+			SetWindowPos( m_hostHwnd, NULL, 0, 0, 0, 0,
+				SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW );
 			m_controller->put_IsVisible( TRUE );
 			if ( prevMode == CEF_MODE_MENU )
 				ReturnFocusToGame();

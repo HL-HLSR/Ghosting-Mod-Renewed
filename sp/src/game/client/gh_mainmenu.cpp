@@ -1668,15 +1668,23 @@ static void GhMainMenu_SyncOverride()
 	VPANEL base = root ? GhMenu_FindBasePanel( root ) : 0;
 	IGameUI *pGameUI = GhMenu_GetGameUI();
 
+	// VGUI main menu is replaced permanently by CEF/WebView UI when active.
 	if ( GhCefUi_IsWantActive() )
 	{
-		// Do NOT call SetMainMenuOverride(NULL) here: let GhCefUi_SyncOverride
-		// atomically take over SetMainMenuOverride so stock VGUI CGameMenu never flashes.
 		s_bOverrideInstalled = false;
-		if ( s_hMainMenu.Get() && s_hMainMenu->IsVisible() )
+		if ( s_hMainMenu.Get() )
+		{
+			ivgui()->RemoveTickSignal( s_hMainMenu->GetVPanel() );
 			s_hMainMenu->SetVisible( false );
-		if ( s_hMainMenuBackdrop.Get() && s_hMainMenuBackdrop->IsVisible() )
+			s_hMainMenu->MarkForDeletion();
+			s_hMainMenu = NULL;
+		}
+		if ( s_hMainMenuBackdrop.Get() )
+		{
 			s_hMainMenuBackdrop->SetVisible( false );
+			s_hMainMenuBackdrop->MarkForDeletion();
+			s_hMainMenuBackdrop = NULL;
+		}
 
 		GhCefUi_SyncOverride( pGameUI, base, GhMenu_GameUIVisible() );
 		return;

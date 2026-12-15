@@ -540,7 +540,7 @@
     });
     $('#btn-console').addEventListener('click', () => window.bttrui.cmd('toggleconsole'));
     $('#btn-reload').addEventListener('click', () => window.bttrui.reload());
-    $('#btn-vgui').addEventListener('click', () => window.bttrui.setEnabled(false));
+    if ($('#btn-vgui')) $('#btn-vgui').addEventListener('click', () => window.bttrui.setEnabled(false));
 
     // Saves
     $('#save-search').addEventListener('input', renderSaves);
