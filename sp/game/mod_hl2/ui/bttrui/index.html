@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div id="app" class="launcher-root" data-theme="hlsr">
+  <div id="app" class="launcher-root" data-theme="hlsr" data-ui-style="hlsr">
     <!-- Left HLSR Icon Rail -->
     <aside class="sidebar-rail">
       <div class="rail-brand" title="Ghosting Mod: Renewed">
@@ -30,7 +30,7 @@
         <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
       </button>
 
-      <button class="rail-btn" data-view="settings" title="Настройки и Темы HLSR">
+      <button class="rail-btn" data-view="settings" title="Настройки, HUD и Темы HLSR">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
       </button>
 
@@ -58,7 +58,7 @@
         </div>
       </header>
 
-      <!-- VIEW: Home / Pause Hero -->
+      <!-- VIEW: Home / Pause Hero (HLSR Launcher style) -->
       <section id="view-home" class="view-home">
         <div class="hero-eyebrow">HLSR · GHOSTING MOD: RENEWED</div>
         <h1 class="hero-title">HALF-LIFE²</h1>
@@ -77,11 +77,27 @@
         <div class="quick-links">
           <button class="chip-btn" data-jump="saves" data-i18n="loadGame">Загрузить игру</button>
           <button class="chip-btn" id="btn-mydemos" data-i18n="myDemos">Мои демки</button>
-          <button class="chip-btn" id="btn-source-options" data-i18n="classicOptions">Настройки Source</button>
           <button class="chip-btn" id="btn-bonus-maps" data-i18n="bonusMaps">Бонусные карты</button>
-          <button class="chip-btn" data-jump="settings" data-i18n="themesAndSettings">Темы и настройки</button>
+          <button class="chip-btn" data-jump="settings" data-i18n="options">Настройки</button>
           <button class="chip-btn" id="btn-home-quit" data-i18n="quit">Выход</button>
         </div>
+      </section>
+
+      <!-- VIEW: Classic VGUI2 GameUI Recreation in HTML -->
+      <section id="view-classic" class="classic-vgui2 hidden">
+        <div class="classic-title">HALF-LIFE<span class="classic-sup">2</span></div>
+        <nav class="classic-menu">
+          <button class="classic-item hidden" id="cl-resume" data-i18n="resume">Продолжить игру</button>
+          <button class="classic-item" id="cl-newgame" data-i18n="newGame">Новая игра</button>
+          <button class="classic-item" id="cl-bonus" data-i18n="bonusMaps">Бонусные карты</button>
+          <button class="classic-item" id="cl-load" data-i18n="loadGame">Загрузить игру</button>
+          <button class="classic-item hidden" id="cl-save" data-i18n="saveGame">Сохранить игру</button>
+          <button class="classic-item" id="cl-servers" data-i18n="servers">Найти серверы</button>
+          <button class="classic-item" id="cl-options" data-i18n="options">Настройки</button>
+          <button class="classic-item hidden" id="cl-race" data-i18n="startRace">Начать гонку</button>
+          <button class="classic-item hidden" id="cl-disconnect" data-i18n="disconnect">Отключиться</button>
+          <button class="classic-item" id="cl-quit" data-i18n="quit">Выход</button>
+        </nav>
       </section>
 
       <!-- VIEW: Chapters -->
@@ -99,10 +115,7 @@
       <section id="view-saves" class="content-sheet hidden">
         <div class="sheet-header">
           <h2 data-i18n="savesTitle">Сохранения</h2>
-          <div class="topbar-right">
-            <button id="btn-native-load" class="topbar-btn" data-i18n="nativeDialog">Окно VGUI</button>
-            <button class="topbar-btn" data-jump="home">✕</button>
-          </div>
+          <button class="topbar-btn" data-jump="home">✕</button>
         </div>
         <div class="sheet-body">
           <div class="toolbar-row">
@@ -175,78 +188,379 @@
         </div>
       </section>
 
-      <!-- VIEW: Settings & HLSR Themes -->
+      <!-- VIEW: Complete Settings (All VGUI Options + HLSR Themes + HUD + Layout) -->
       <section id="view-settings" class="content-sheet hidden">
         <div class="sheet-header">
-          <h2 data-i18n="themesAndSettings">Темы HLSR и настройки</h2>
-          <button class="topbar-btn" data-jump="home">✕</button>
+          <h2 data-i18n="options">Настройки</h2>
+          <div class="topbar-right">
+            <button id="btn-legacy-vgui-opts" class="topbar-btn" data-i18n="legacyOpts">VGUI Окно</button>
+            <button class="topbar-btn" data-jump="home">✕</button>
+          </div>
         </div>
-        <div class="sheet-body">
-          <h3 class="section-title" data-i18n="secThemes">Темы оформления (HLSR Launcher)</h3>
-          <div id="themes-grid" class="themes-grid"></div>
-          <div id="paper-accents-row" class="paper-accents hidden">
-            <span data-i18n="paperAccent">Акцент «Бумаги»:</span>
-            <div id="paper-accents-dots" style="display:flex;gap:8px;"></div>
-          </div>
+        <div class="settings-split">
+          <nav class="settings-nav" id="settings-nav">
+            <button class="snav-btn active" data-stab="appearance" data-i18n="stabAppearance">Интерфейс и Темы</button>
+            <button class="snav-btn" data-stab="hud" data-i18n="stabHud">Настройка HUD</button>
+            <button class="snav-btn" data-stab="controls" data-i18n="stabControls">Управление</button>
+            <button class="snav-btn" data-stab="video" data-i18n="stabVideo">Видео</button>
+            <button class="snav-btn" data-stab="audio" data-i18n="stabAudio">Аудио</button>
+            <button class="snav-btn" data-stab="ghosting" data-i18n="stabGhosting">Ghosting и Оптимизация</button>
+          </nav>
 
-          <h3 class="section-title" data-i18n="secGameplay">Геймплей и графика</h3>
-          <div class="setting-row">
-            <label for="cv-fov">FOV (<code>fov_desired</code>)</label>
-            <div class="setting-ctrl gx-slider">
-              <div class="gx-slider__track" id="track-fov" style="--from:0%;--to:42.8%;--default:42.8%;">
-                <span class="gx-slider__default"></span>
-                <input id="cv-fov" class="gx-range" type="range" min="75" max="110" step="1" data-default="90" />
+          <div class="settings-content">
+            <!-- TAB 1: Appearance, Menu Style (HLSR vs Classic VGUI2), Themes & Layout -->
+            <div class="stab-pane" id="stab-appearance">
+              <h3 class="section-title" data-i18n="secMenuStyle">Стиль меню</h3>
+              <div class="setting-row">
+                <div>
+                  <div data-i18n="menuStyleLabel">Режим главного меню</div>
+                  <div class="item-sub" data-i18n="menuStyleDesc">Переключение между современным HLSR Launcher и воссозданным классическим VGUI2 на HTML</div>
+                </div>
+                <div class="tabs" id="ui-style-tabs">
+                  <button class="tab-btn active" data-style="hlsr">HLSR Launcher</button>
+                  <button class="tab-btn" data-style="classic">Classic VGUI2</button>
+                </div>
               </div>
-              <span id="val-fov" class="val-badge">90</span>
-            </div>
-          </div>
-          <div class="setting-row">
-            <label for="cv-fps">FPS Limit (<code>fps_max</code>)</label>
-            <input id="cv-fps" class="input input-sm" type="number" min="0" max="1000" step="10" />
-          </div>
-          <div class="setting-row">
-            <label for="cv-sens">Sensitivity (<code>sensitivity</code>)</label>
-            <input id="cv-sens" class="input input-sm" type="number" min="0.1" max="20" step="0.1" />
-          </div>
-          <div class="setting-row">
-            <label for="cv-vol">Volume (<code>volume</code>)</label>
-            <div class="setting-ctrl gx-slider">
-              <div class="gx-slider__track" id="track-vol" style="--from:0%;--to:50%;--default:50%;">
-                <span class="gx-slider__default"></span>
-                <input id="cv-vol" class="gx-range" type="range" min="0" max="1" step="0.05" data-default="0.5" />
-              </div>
-              <span id="val-vol" class="val-badge">0.50</span>
-            </div>
-          </div>
-          <div class="setting-row">
-            <label for="cv-cef-hud">CEF HUD (<code>gh_cef_hud</code>)</label>
-            <label class="gx-switch"><input id="cv-cef-hud" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-          </div>
-          <div class="setting-row">
-            <label for="cv-showpos">Show Position (<code>cl_showpos</code>)</label>
-            <label class="gx-switch"><input id="cv-showpos" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-          </div>
-          <div class="setting-row">
-            <label for="cv-showfps">Show FPS (<code>cl_showfps</code>)</label>
-            <label class="gx-switch"><input id="cv-showfps" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-          </div>
 
-          <h3 class="section-title" style="margin-top:18px;" data-i18n="secOptimize">SourceOptimizeTool</h3>
-          <div class="setting-row">
-            <label for="cv-opt-all">Все оптимизации (<code>gh_optimize_all</code>)</label>
-            <label class="gx-switch"><input id="cv-opt-all" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-          </div>
-          <div class="setting-row">
-            <label for="cv-opt-load">Быстрая загрузка (<code>gh_optimize_load</code>)</label>
-            <label class="gx-switch"><input id="cv-opt-load" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-          </div>
-          <div class="setting-row">
-            <label for="cv-opt-mat">Кэш материалов (<code>gh_optimize_materials</code>)</label>
-            <label class="gx-switch"><input id="cv-opt-mat" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-          </div>
-          <div class="setting-row">
-            <label for="cv-opt-freeze">Фикс фризов save/load (<code>gh_optimize_saveloadfreeze</code>)</label>
-            <label class="gx-switch"><input id="cv-opt-freeze" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              <h3 class="section-title" style="margin-top:18px;" data-i18n="secThemes">Темы оформления (HLSR Launcher)</h3>
+              <div id="themes-grid" class="themes-grid"></div>
+              <div id="paper-accents-row" class="paper-accents hidden">
+                <span data-i18n="paperAccent">Акцент «Бумаги»:</span>
+                <div id="paper-accents-dots" style="display:flex;gap:8px;"></div>
+              </div>
+
+              <h3 class="section-title" data-i18n="secLayout">Верстка интерфейса</h3>
+              <div class="setting-row">
+                <label data-i18n="uiScale">Масштаб интерфейса</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-ui-scale" style="--from:0%;--to:50%;--default:50%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="opt-ui-scale" class="gx-range" type="range" min="0.8" max="1.3" step="0.05" data-default="1.0" />
+                  </div>
+                  <span id="val-ui-scale" class="val-badge">100%</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label data-i18n="sidebarPos">Позиция боковой панели</label>
+                <div class="tabs" id="opt-sidebar-pos">
+                  <button class="tab-btn active" data-pos="left" data-i18n="left">Слева</button>
+                  <button class="tab-btn" data-pos="right" data-i18n="right">Справа</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label data-i18n="scrimDim">Затемнение 3D-фона</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-scrim" style="--from:0%;--to:85%;--default:85%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="opt-scrim" class="gx-range" type="range" min="0" max="1" step="0.05" data-default="0.85" />
+                  </div>
+                  <span id="val-scrim" class="val-badge">85%</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label data-i18n="blurStrength">Сила размытия (Backdrop Blur)</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-blur" style="--from:0%;--to:60%;--default:60%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="opt-blur" class="gx-range" type="range" min="0" max="32" step="2" data-default="18" />
+                  </div>
+                  <span id="val-blur" class="val-badge">18px</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label for="opt-anim" data-i18n="enableAnim">Плавные анимации HLSR</label>
+                <label class="gx-switch"><input id="opt-anim" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+            </div>
+
+            <!-- TAB 2: HUD Customization -->
+            <div class="stab-pane hidden" id="stab-hud">
+              <h3 class="section-title" data-i18n="secHudMain">CEF HUD</h3>
+              <div class="setting-row">
+                <label for="cv-cef-hud">Включить CEF HUD (<code>gh_cef_hud</code>)</label>
+                <label class="gx-switch"><input id="cv-cef-hud" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label data-i18n="hudScale">Масштаб HUD</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-hud-scale" style="--from:0%;--to:40%;--default:40%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="opt-hud-scale" class="gx-range" type="range" min="0.75" max="1.4" step="0.05" data-default="1.0" />
+                  </div>
+                  <span id="val-hud-scale" class="val-badge">100%</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label data-i18n="hudOpacity">Прозрачность карточек HUD</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-hud-alpha" style="--from:0%;--to:75%;--default:75%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="opt-hud-alpha" class="gx-range" type="range" min="0.2" max="1" step="0.05" data-default="0.75" />
+                  </div>
+                  <span id="val-hud-alpha" class="val-badge">75%</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label data-i18n="upsPos">Позиция UPS спидометра</label>
+                <div class="tabs" id="opt-ups-pos">
+                  <button class="tab-btn active" data-ups="bottom" data-i18n="posBottom">Снизу</button>
+                  <button class="tab-btn" data-ups="crosshair" data-i18n="posCrosshair">У прицела</button>
+                  <button class="tab-btn" data-ups="top" data-i18n="posTop">Сверху</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label for="opt-hud-hp" data-i18n="showHp">Показывать здоровье (HP)</label>
+                <label class="gx-switch"><input id="opt-hud-hp" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="opt-hud-suit" data-i18n="showSuit">Показывать энергию костюма (SUIT)</label>
+                <label class="gx-switch"><input id="opt-hud-suit" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="opt-hud-ups" data-i18n="showUps">Показывать спидометр (UPS)</label>
+                <label class="gx-switch"><input id="opt-hud-ups" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="opt-hud-ammo" data-i18n="showAmmo">Показывать патроны (AMMO)</label>
+                <label class="gx-switch"><input id="opt-hud-ammo" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <h3 class="section-title" style="margin-top:18px;" data-i18n="secEngineHud">Индикаторы движка</h3>
+              <div class="setting-row">
+                <label for="cv-crosshair">Прицел (<code>crosshair</code>)</label>
+                <label class="gx-switch"><input id="cv-crosshair" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-showfps">Счётчик FPS (<code>cl_showfps</code>)</label>
+                <label class="gx-switch"><input id="cv-showfps" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-showpos">Позиция и скорость (<code>cl_showpos</code>)</label>
+                <label class="gx-switch"><input id="cv-showpos" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+            </div>
+
+            <!-- TAB 3: Controls (Mouse & Keyboard) -->
+            <div class="stab-pane hidden" id="stab-controls">
+              <h3 class="section-title" data-i18n="secMouse">Мышь</h3>
+              <div class="setting-row">
+                <label for="cv-sens">Чувствительность (<code>sensitivity</code>)</label>
+                <input id="cv-sens" class="input input-sm" type="number" min="0.1" max="20" step="0.1" />
+              </div>
+              <div class="setting-row">
+                <label for="cv-rawinput">Прямой ввод мыши (<code>m_rawinput</code>)</label>
+                <label class="gx-switch"><input id="cv-rawinput" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-mfilter">Сглаживание мыши (<code>m_filter</code>)</label>
+                <label class="gx-switch"><input id="cv-mfilter" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-maccel">Ускорение мыши (<code>m_customaccel</code>)</label>
+                <label class="gx-switch"><input id="cv-maccel" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <h3 class="section-title" style="margin-top:18px;" data-i18n="secKeyboard">Клавиатура и геймплей</h3>
+              <div class="setting-row">
+                <label for="cv-fastswitch">Быстрая смена оружия (<code>hud_fastswitch</code>)</label>
+                <label class="gx-switch"><input id="cv-fastswitch" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-console">Консоль разработчика (<code>con_enable</code>)</label>
+                <label class="gx-switch"><input id="cv-console" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label data-i18n="quickBindLabel">Быстрый бинд клавиши (<code>bind</code>)</label>
+                <div style="display:flex;gap:8px;">
+                  <input id="bind-key" class="input input-sm" type="text" placeholder="key (e.g. f6)" style="text-align:left;" />
+                  <input id="bind-cmd" class="input" type="text" placeholder="save quick" style="min-width:160px;" />
+                  <button id="btn-apply-bind" class="btn-primary" data-i18n="apply">Применить</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 4: Video -->
+            <div class="stab-pane hidden" id="stab-video">
+              <h3 class="section-title" data-i18n="secVideoMain">Основные параметры</h3>
+              <div class="setting-row">
+                <label for="cv-fov">Поле зрения FOV (<code>fov_desired</code>)</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-fov" style="--from:0%;--to:42.8%;--default:42.8%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="cv-fov" class="gx-range" type="range" min="75" max="110" step="1" data-default="90" />
+                  </div>
+                  <span id="val-fov" class="val-badge">90</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label for="cv-fps">Лимит FPS (<code>fps_max</code>)</label>
+                <input id="cv-fps" class="input input-sm" type="number" min="0" max="1000" step="10" />
+              </div>
+              <div class="setting-row">
+                <label for="cv-gamma">Яркость / Гамма (<code>mat_monitorgamma</code>)</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-gamma" style="--from:0%;--to:50%;--default:50%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="cv-gamma" class="gx-range" type="range" min="1.6" max="2.6" step="0.05" data-default="2.2" />
+                  </div>
+                  <span id="val-gamma" class="val-badge">2.20</span>
+                </div>
+              </div>
+              <h3 class="section-title" style="margin-top:18px;" data-i18n="secVideoAdv">Дополнительно (Source Graphics)</h3>
+              <div class="setting-row">
+                <label for="cv-vsync">Вертикальная синхронизация (<code>mat_vsync</code>)</label>
+                <label class="gx-switch"><input id="cv-vsync" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-multicore">Многоядерный рендеринг (<code>mat_queue_mode</code>)</label>
+                <select id="cv-multicore" class="select">
+                  <option value="-1">Auto (-1)</option>
+                  <option value="0">Single-core (0)</option>
+                  <option value="2">Multi-core (2)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="cv-hdr">HDR освещение (<code>mat_hdr_level</code>)</label>
+                <select id="cv-hdr" class="select">
+                  <option value="0">Off (0)</option>
+                  <option value="1">Bloom (1)</option>
+                  <option value="2">Full HDR (2)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="cv-aniso">Анизотропная фильтрация (<code>mat_forceaniso</code>)</label>
+                <select id="cv-aniso" class="select">
+                  <option value="0">Bilinear</option>
+                  <option value="1">Trilinear</option>
+                  <option value="2">2x</option>
+                  <option value="4">4x</option>
+                  <option value="8">8x</option>
+                  <option value="16">16x</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="cv-picmip">Качество текстур (<code>mat_picmip</code>)</label>
+                <select id="cv-picmip" class="select">
+                  <option value="-1">Very High (-1)</option>
+                  <option value="0">High (0)</option>
+                  <option value="1">Medium (1)</option>
+                  <option value="2">Low (2)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="cv-motionblur">Размытие движения (<code>mat_motion_blur_enabled</code>)</label>
+                <label class="gx-switch"><input id="cv-motionblur" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-colorcorr">Цветокоррекция (<code>mat_colorcorrection</code>)</label>
+                <label class="gx-switch"><input id="cv-colorcorr" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-shadows">Высокое качество теней (<code>r_shadowrendertotexture</code>)</label>
+                <label class="gx-switch"><input id="cv-shadows" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-water">Отражения воды (<code>r_waterforceexpensive</code>)</label>
+                <label class="gx-switch"><input id="cv-water" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+            </div>
+
+            <!-- TAB 5: Audio -->
+            <div class="stab-pane hidden" id="stab-audio">
+              <h3 class="section-title" data-i18n="secAudio">Звук</h3>
+              <div class="setting-row">
+                <label for="cv-vol">Общая громкость (<code>volume</code>)</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-vol" style="--from:0%;--to:50%;--default:50%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="cv-vol" class="gx-range" type="range" min="0" max="1" step="0.05" data-default="0.5" />
+                  </div>
+                  <span id="val-vol" class="val-badge">0.50</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label for="cv-musicvol">Громкость музыки (<code>snd_musicvolume</code>)</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-musicvol" style="--from:0%;--to:70%;--default:70%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="cv-musicvol" class="gx-range" type="range" min="0" max="1" step="0.05" data-default="0.7" />
+                  </div>
+                  <span id="val-musicvol" class="val-badge">0.70</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label for="cv-speakers">Конфигурация динамиков (<code>snd_surround_speakers</code>)</label>
+                <select id="cv-speakers" class="select">
+                  <option value="0">Headphones (0)</option>
+                  <option value="2">2 Speakers (2)</option>
+                  <option value="4">4 Speakers (4)</option>
+                  <option value="5">5.1 Surround (5)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label for="cv-captions">Субтитры (<code>closecaption</code>)</label>
+                <label class="gx-switch"><input id="cv-captions" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-mutefocus">Выключать звук при сворачивании (<code>snd_mute_losefocus</code>)</label>
+                <label class="gx-switch"><input id="cv-mutefocus" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-dsplow">Упрощённый DSP (<code>dsp_slow_cpu</code>)</label>
+                <label class="gx-switch"><input id="cv-dsplow" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+            </div>
+
+            <!-- TAB 6: Ghosting & SourceOptimizeTool -->
+            <div class="stab-pane hidden" id="stab-ghosting">
+              <h3 class="section-title">Ghosting Mod</h3>
+              <div class="setting-row">
+                <label for="cv-gh-name">Имя раннера / призрака (<code>gh_name</code>)</label>
+                <input id="cv-gh-name" class="input" type="text" style="max-width:240px;" />
+              </div>
+              <div class="setting-row">
+                <label for="cv-gh-opacity">Прозрачность призраков (<code>gh_opacity</code>)</label>
+                <div class="setting-ctrl gx-slider">
+                  <div class="gx-slider__track" id="track-gh-op" style="--from:0%;--to:68%;--default:68%;">
+                    <span class="gx-slider__default"></span>
+                    <input id="cv-gh-opacity" class="gx-range" type="range" min="0" max="255" step="5" data-default="175" />
+                  </div>
+                  <span id="val-gh-opacity" class="val-badge">175</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label for="cv-gh-notify">Уведомление о финише (<code>gh_runcomplete_notify</code>)</label>
+                <label class="gx-switch"><input id="cv-gh-notify" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+
+              <h3 class="section-title" style="margin-top:18px;" data-i18n="secOptimize">SourceOptimizeTool</h3>
+              <div class="setting-row">
+                <label for="cv-opt-all">Все оптимизации (<code>gh_optimize_all</code>)</label>
+                <label class="gx-switch"><input id="cv-opt-all" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-opt-load">Быстрая загрузка (<code>gh_optimize_load</code>)</label>
+                <label class="gx-switch"><input id="cv-opt-load" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-opt-mat">Кэш материалов (<code>gh_optimize_materials</code>)</label>
+                <label class="gx-switch"><input id="cv-opt-mat" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-opt-freeze">Фикс фризов save/load (<code>gh_optimize_saveloadfreeze</code>)</label>
+                <label class="gx-switch"><input id="cv-opt-freeze" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-opt-sound">Кэш soundscapes (<code>gh_optimize_soundscapes</code>)</label>
+                <label class="gx-switch"><input id="cv-opt-sound" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-opt-ambient">Кэш освещения (<code>gh_optimize_ambient</code>)</label>
+                <label class="gx-switch"><input id="cv-opt-ambient" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+              <div class="setting-row">
+                <label for="cv-opt-lightmaps">Кэш лайтмапов (<code>gh_optimize_lightmaps</code>)</label>
+                <label class="gx-switch"><input id="cv-opt-lightmaps" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -267,7 +581,7 @@
     <div id="toast" class="toast hidden"></div>
 
     <!-- Click-through HLSR-themed In-Game CEF HUD -->
-    <div id="hud-overlay" class="hud-overlay hidden">
+    <div id="hud-overlay" class="hud-overlay hidden" data-ups-pos="bottom">
       <div class="hud-group hud-vitals">
         <div class="hud-card" id="hud-hp-card">
           <div class="hud-label">HP</div>
@@ -281,7 +595,7 @@
         </div>
       </div>
 
-      <div class="hud-group hud-speed">
+      <div class="hud-group hud-speed" id="hud-speed-wrap">
         <div class="hud-card hud-speed-card">
           <div class="hud-speed-val" id="hud-ups">0</div>
           <div class="hud-label">UPS</div>

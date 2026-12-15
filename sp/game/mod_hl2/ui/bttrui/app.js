@@ -9,21 +9,22 @@
       resume: 'Продолжить игру',
       newGame: 'Новая игра',
       loadGame: 'Загрузить игру',
+      saveGame: 'Сохранить игру',
       savesTitle: 'Сохранения',
       quickSave: 'Быстрое сохранение',
       servers: 'Серверы Ghosting',
       startRace: 'Начать гонку',
       myDemos: 'Мои демки',
-      classicOptions: 'Настройки Source',
+      options: 'Настройки',
+      legacyOpts: 'VGUI Окно',
       bonusMaps: 'Бонусные карты',
-      themesAndSettings: 'Темы HLSR и настройки',
       disconnect: 'Отключиться',
       quit: 'Выход',
       refresh: 'Обновить',
-      nativeDialog: 'Окно VGUI',
       saveNow: 'Сохранить',
       load: 'Загрузить',
       del: 'Удалить',
+      apply: 'Применить',
       noSaves: 'Сохранения не найдены.',
       chapterPrefix: 'Глава',
       tabFav: 'Избранное',
@@ -42,9 +43,43 @@
       noPlayers: 'Выберите сервер с ответом, чтобы увидеть игроков.',
       asking: 'опрос...',
       noReply: 'нет ответа',
+      stabAppearance: 'Интерфейс и Темы',
+      stabHud: 'Настройка HUD',
+      stabControls: 'Управление',
+      stabVideo: 'Видео',
+      stabAudio: 'Аудио',
+      stabGhosting: 'Ghosting и Оптимизация',
+      secMenuStyle: 'Стиль меню',
+      menuStyleLabel: 'Режим главного меню',
+      menuStyleDesc: 'Переключение между современным HLSR Launcher и классическим VGUI2 на HTML',
       secThemes: 'Темы оформления (HLSR Launcher)',
       paperAccent: 'Акцент «Бумаги»:',
-      secGameplay: 'Геймплей и графика',
+      secLayout: 'Верстка интерфейса',
+      uiScale: 'Масштаб интерфейса',
+      sidebarPos: 'Позиция боковой панели',
+      left: 'Слева',
+      right: 'Справа',
+      scrimDim: 'Затемнение 3D-фона',
+      blurStrength: 'Сила размытия (Blur)',
+      enableAnim: 'Плавные анимации HLSR',
+      secHudMain: 'CEF HUD',
+      hudScale: 'Масштаб HUD',
+      hudOpacity: 'Непрозрачность карточек HUD',
+      upsPos: 'Позиция UPS спидометра',
+      posBottom: 'Снизу',
+      posCrosshair: 'У прицела',
+      posTop: 'Сверху',
+      showHp: 'Показывать здоровье (HP)',
+      showSuit: 'Показывать энергию костюма (SUIT)',
+      showUps: 'Показывать спидометр (UPS)',
+      showAmmo: 'Показывать патроны (AMMO)',
+      secEngineHud: 'Индикаторы движка',
+      secMouse: 'Мышь',
+      secKeyboard: 'Клавиатура и геймплей',
+      quickBindLabel: 'Быстрый бинд клавиши',
+      secVideoMain: 'Основные параметры',
+      secVideoAdv: 'Дополнительно (Source Graphics)',
+      secAudio: 'Звук',
       secOptimize: 'SourceOptimizeTool',
       quitConfirmTitle: 'Выйти из игры?',
       quitConfirmDesc: 'Несохранённый прогресс текущей сессии будет потерян.',
@@ -53,6 +88,7 @@
       savedToast: 'Сохранение создано',
       deletedToast: 'Сохранение удалено',
       connectingToast: 'Подключение к серверу...',
+      bindToast: 'Бинд применён',
       searchPlaceholder: 'Поиск сохранений...',
       newSavePlaceholder: 'Имя нового сохранения...',
       srvPlaceholder: 'IP:порт (например, 127.0.0.1:22228)',
@@ -66,21 +102,22 @@
       resume: 'Resume Game',
       newGame: 'New Game',
       loadGame: 'Load Game',
+      saveGame: 'Save Game',
       savesTitle: 'Saved Games',
       quickSave: 'Quick Save',
       servers: 'Ghosting Servers',
       startRace: 'Start Race',
       myDemos: 'My Demos',
-      classicOptions: 'Source Options',
+      options: 'Options',
+      legacyOpts: 'VGUI Dialog',
       bonusMaps: 'Bonus Maps',
-      themesAndSettings: 'HLSR Themes & Settings',
       disconnect: 'Disconnect',
       quit: 'Quit',
       refresh: 'Refresh',
-      nativeDialog: 'VGUI Dialog',
       saveNow: 'Save',
       load: 'Load',
       del: 'Delete',
+      apply: 'Apply',
       noSaves: 'No save files found.',
       chapterPrefix: 'Chapter',
       tabFav: 'Favorites',
@@ -99,9 +136,43 @@
       noPlayers: 'Select an online server to view players.',
       asking: 'asking...',
       noReply: 'no reply',
+      stabAppearance: 'UI & Themes',
+      stabHud: 'HUD Settings',
+      stabControls: 'Controls',
+      stabVideo: 'Video',
+      stabAudio: 'Audio',
+      stabGhosting: 'Ghosting & Optimize',
+      secMenuStyle: 'Menu Style',
+      menuStyleLabel: 'Main Menu Style',
+      menuStyleDesc: 'Switch between modern HLSR Launcher and recreated Classic VGUI2 in HTML',
       secThemes: 'Themes (HLSR Launcher)',
       paperAccent: 'Paper accent:',
-      secGameplay: 'Gameplay & Video',
+      secLayout: 'Interface Layout',
+      uiScale: 'UI Scale',
+      sidebarPos: 'Sidebar Position',
+      left: 'Left',
+      right: 'Right',
+      scrimDim: '3D Background Dimming',
+      blurStrength: 'Backdrop Blur Strength',
+      enableAnim: 'Smooth HLSR Animations',
+      secHudMain: 'CEF HUD',
+      hudScale: 'HUD Scale',
+      hudOpacity: 'HUD Card Opacity',
+      upsPos: 'UPS Speedometer Position',
+      posBottom: 'Bottom',
+      posCrosshair: 'Crosshair',
+      posTop: 'Top',
+      showHp: 'Show Health (HP)',
+      showSuit: 'Show Suit Power (SUIT)',
+      showUps: 'Show Speedometer (UPS)',
+      showAmmo: 'Show Ammo',
+      secEngineHud: 'Engine Indicators',
+      secMouse: 'Mouse',
+      secKeyboard: 'Keyboard & Gameplay',
+      quickBindLabel: 'Quick Key Bind',
+      secVideoMain: 'Display & Camera',
+      secVideoAdv: 'Advanced Graphics',
+      secAudio: 'Audio',
       secOptimize: 'SourceOptimizeTool',
       quitConfirmTitle: 'Quit Game?',
       quitConfirmDesc: 'Any unsaved progress in the current session will be lost.',
@@ -110,6 +181,7 @@
       savedToast: 'Game saved',
       deletedToast: 'Save deleted',
       connectingToast: 'Connecting to server...',
+      bindToast: 'Key bind applied',
       searchPlaceholder: 'Search saves...',
       newSavePlaceholder: 'New save name...',
       srvPlaceholder: 'IP:port (e.g. 127.0.0.1:22228)',
@@ -118,13 +190,43 @@
 
   const RACE_PHASES = ['', 'Lobby', 'Countdown', 'Loading', 'Staging', 'Start!', 'Racing'];
 
+  const DEFAULT_PREFS = {
+    theme: 'hlsr',
+    paperAccent: 'clay',
+    uiStyle: 'hlsr', // 'hlsr' | 'classic'
+    uiScale: 1.0,
+    sidebarPos: 'left',
+    scrimAlpha: 0.85,
+    blurPx: 18,
+    animations: true,
+    hudScale: 1.0,
+    hudAlpha: 0.75,
+    upsPos: 'bottom',
+    hudShowHp: true,
+    hudShowSuit: true,
+    hudShowUps: true,
+    hudShowAmmo: true,
+  };
+
+  function loadPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('hlsr_cef_prefs_v2') || '{}');
+      return Object.assign({}, DEFAULT_PREFS, raw);
+    } catch {
+      return Object.assign({}, DEFAULT_PREFS);
+    }
+  }
+
+  let prefs = loadPrefs();
+  function savePrefs() {
+    localStorage.setItem('hlsr_cef_prefs_v2', JSON.stringify(prefs));
+  }
+
   let lang = 'ru';
   let langManual = false;
   let activeView = 'home';
-  let state = { inGame: false, mapName: '', ghVersion: '—', onlineConnected: false, uiLanguage: 'russian' };
-
-  let currentTheme = localStorage.getItem('hlsr_cef_theme') || 'hlsr';
-  let currentPaperAccent = localStorage.getItem('hlsr_cef_paper_accent') || 'clay';
+  let activeSettingsTab = 'appearance';
+  let state = { inGame: false, hudMode: false, mapName: '', ghVersion: '—', onlineConnected: false, uiLanguage: 'russian' };
 
   let chaptersCache = [];
   let savesCache = [];
@@ -149,12 +251,63 @@
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
   }
 
-  function applyThemeNow() {
-    if (!window.HLSR_THEMES) return;
-    window.HLSR_THEMES.applyTheme($('#app'), currentTheme, currentPaperAccent);
-    localStorage.setItem('hlsr_cef_theme', currentTheme);
-    localStorage.setItem('hlsr_cef_paper_accent', currentPaperAccent);
+  function updateSliderVisual(inputEl, trackEl) {
+    if (!inputEl || !trackEl) return;
+    const min = parseFloat(inputEl.min);
+    const max = parseFloat(inputEl.max);
+    const val = parseFloat(inputEl.value);
+    const def = parseFloat(inputEl.dataset.default);
+    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    const defPct = max > min ? ((def - min) / (max - min)) * 100 : 0;
+    trackEl.style.setProperty('--to', `${Math.max(0, Math.min(100, pct)).toFixed(2)}%`);
+    trackEl.style.setProperty('--default', `${Math.max(0, Math.min(100, defPct)).toFixed(2)}%`);
+    trackEl.classList.toggle('is-default', Math.abs(val - def) < 0.001);
+  }
+
+  function applyPrefsToDom() {
+    const app = $('#app');
+    if (window.HLSR_THEMES) {
+      window.HLSR_THEMES.applyTheme(app, prefs.theme, prefs.paperAccent);
+    }
+    app.setAttribute('data-ui-style', prefs.uiStyle);
+    app.classList.toggle('sidebar-right', prefs.sidebarPos === 'right');
+    app.classList.toggle('no-anim', !prefs.animations);
+    app.style.zoom = String(prefs.uiScale);
+
+    // Dynamic scrim dimming & blur
+    if (prefs.uiStyle === 'hlsr') {
+      const a = prefs.scrimAlpha;
+      app.style.background =
+        `linear-gradient(90deg, rgba(var(--l-shade-rgb), ${(a).toFixed(2)}) 0%, rgba(var(--l-shade-rgb), ${(a * 0.5).toFixed(2)}) 36%, rgba(var(--l-shade-rgb), 0.03) 66%),` +
+        `linear-gradient(0deg, rgba(var(--l-shade-rgb), ${(a).toFixed(2)}) 0%, rgba(var(--l-shade-rgb), ${(a * 0.25).toFixed(2)}) 28%, rgba(var(--l-shade-rgb), 0) 50%)`;
+    } else {
+      app.style.background = 'transparent';
+    }
+
+    $$('.sidebar-rail, .content-sheet').forEach((el) => {
+      el.style.backdropFilter = `blur(${prefs.blurPx}px)`;
+      el.style.webkitBackdropFilter = `blur(${prefs.blurPx}px)`;
+    });
+
+    // HUD preferences
+    const hud = $('#hud-overlay');
+    hud.style.setProperty('--hud-scale', String(prefs.hudScale));
+    hud.style.setProperty('--hud-alpha', String(prefs.hudAlpha));
+    hud.setAttribute('data-ups-pos', prefs.upsPos);
+
+    // Sync active buttons
+    $$('#ui-style-tabs .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.style === prefs.uiStyle));
+    $$('#opt-sidebar-pos .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.pos === prefs.sidebarPos));
+    $$('#opt-ups-pos .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.ups === prefs.upsPos));
+
+    // Sync home view visibility for HLSR vs Classic VGUI2
+    if (activeView === 'home') {
+      $('#view-home').classList.toggle('hidden', prefs.uiStyle !== 'hlsr');
+      $('#view-classic').classList.toggle('hidden', prefs.uiStyle !== 'classic');
+    }
+
     renderThemePicker();
+    updateHudUi();
   }
 
   function renderThemePicker() {
@@ -163,7 +316,7 @@
     grid.innerHTML = '';
     window.HLSR_THEMES.THEMES.forEach((th) => {
       const card = document.createElement('button');
-      card.className = 'theme-card' + (th.id === currentTheme ? ' active' : '');
+      card.className = 'theme-card' + (th.id === prefs.theme ? ' active' : '');
       card.innerHTML = `
         <div class="theme-swatch">
           <span style="background:${th.swatch[0]}"></span>
@@ -174,26 +327,28 @@
         <div class="theme-hint">${lang === 'ru' ? th.hintRu : th.hintEn}</div>
       `;
       card.addEventListener('click', () => {
-        currentTheme = th.id;
-        applyThemeNow();
+        prefs.theme = th.id;
+        savePrefs();
+        applyPrefsToDom();
       });
       grid.appendChild(card);
     });
 
     const paperRow = $('#paper-accents-row');
-    const isPaper = currentTheme === 'paper';
+    const isPaper = prefs.theme === 'paper';
     paperRow.classList.toggle('hidden', !isPaper);
     if (isPaper) {
       const dots = $('#paper-accents-dots');
       dots.innerHTML = '';
       window.HLSR_THEMES.PAPER_ACCENTS.forEach((ac) => {
         const b = document.createElement('button');
-        b.className = 'accent-dot' + (ac.id === currentPaperAccent ? ' active' : '');
+        b.className = 'accent-dot' + (ac.id === prefs.paperAccent ? ' active' : '');
         b.style.background = ac.color;
         b.title = lang === 'ru' ? ac.titleRu : ac.titleEn;
         b.addEventListener('click', () => {
-          currentPaperAccent = ac.id;
-          applyThemeNow();
+          prefs.paperAccent = ac.id;
+          savePrefs();
+          applyPrefsToDom();
         });
         dots.appendChild(b);
       });
@@ -220,12 +375,15 @@
     if (!isHud || !state.hud) return;
 
     const h = state.hud;
-    const hp = Math.max(0, h.hp || 0);
-    $('#hud-hp').textContent = String(hp);
-    $('#hud-hp-bar').style.width = `${Math.min(100, hp)}%`;
-    $('#hud-hp-card').classList.toggle('low-hp', hp > 0 && hp <= 25);
+    $('#hud-hp-card').classList.toggle('hidden', !prefs.hudShowHp);
+    if (prefs.hudShowHp) {
+      const hp = Math.max(0, h.hp || 0);
+      $('#hud-hp').textContent = String(hp);
+      $('#hud-hp-bar').style.width = `${Math.min(100, hp)}%`;
+      $('#hud-hp-card').classList.toggle('low-hp', hp > 0 && hp <= 25);
+    }
 
-    const showSuit = !!h.suit || (h.armor || 0) > 0;
+    const showSuit = prefs.hudShowSuit && (!!h.suit || (h.armor || 0) > 0);
     $('#hud-armor-card').classList.toggle('hidden', !showSuit);
     if (showSuit) {
       const ar = Math.max(0, h.armor || 0);
@@ -233,11 +391,14 @@
       $('#hud-armor-bar').style.width = `${Math.min(100, ar)}%`;
     }
 
-    const ups = Math.max(0, h.speed || 0);
-    $('#hud-ups').textContent = String(ups);
-    $('#hud-ups-bar').style.width = `${Math.min(100, (ups / 800) * 100)}%`;
+    $('#hud-speed-wrap').classList.toggle('hidden', !prefs.hudShowUps);
+    if (prefs.hudShowUps) {
+      const ups = Math.max(0, h.speed || 0);
+      $('#hud-ups').textContent = String(ups);
+      $('#hud-ups-bar').style.width = `${Math.min(100, (ups / 800) * 100)}%`;
+    }
 
-    const hasAmmo = (h.clip1 >= 0 || h.ammo1 >= 0);
+    const hasAmmo = prefs.hudShowAmmo && (h.clip1 >= 0 || h.ammo1 >= 0);
     $('#hud-ammo-card').classList.toggle('hidden', !hasAmmo);
     if (hasAmmo) {
       $('#hud-clip').textContent = h.clip1 >= 0 ? String(h.clip1) : String(Math.max(0, h.ammo1));
@@ -269,6 +430,12 @@
     $('#new-save-row').classList.toggle('hidden', !inGame);
     $('#btn-home-disconnect').classList.toggle('hidden', !inGame && !online);
     $('#btn-home-race').classList.toggle('hidden', !(inGame && online));
+
+    // Classic VGUI2 menu buttons visibility
+    $('#cl-resume').classList.toggle('hidden', !inGame);
+    $('#cl-save').classList.toggle('hidden', !inGame);
+    $('#cl-race').classList.toggle('hidden', !(inGame && online));
+    $('#cl-disconnect').classList.toggle('hidden', !inGame && !online);
   }
 
   function onEngineState(newState) {
@@ -287,7 +454,9 @@
   function switchView(viewName) {
     activeView = viewName;
     $$('.rail-btn[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === viewName));
-    ['home', 'chapters', 'saves', 'servers', 'settings'].forEach((v) => {
+    $('#view-home').classList.toggle('hidden', !(viewName === 'home' && prefs.uiStyle === 'hlsr'));
+    $('#view-classic').classList.toggle('hidden', !(viewName === 'home' && prefs.uiStyle === 'classic'));
+    ['chapters', 'saves', 'servers', 'settings'].forEach((v) => {
       $(`#view-${v}`).classList.toggle('hidden', v !== viewName);
     });
 
@@ -302,6 +471,14 @@
       loadServers();
       serverPollTimer = setInterval(loadServers, 1000);
     }
+  }
+
+  function switchSettingsTab(tab) {
+    activeSettingsTab = tab;
+    $$('#settings-nav .snav-btn').forEach((b) => b.classList.toggle('active', b.dataset.stab === tab));
+    ['appearance', 'hud', 'controls', 'video', 'audio', 'ghosting'].forEach((tname) => {
+      $(`#stab-${tname}`).classList.toggle('hidden', tname !== tab);
+    });
   }
 
   async function loadChapters() {
@@ -424,10 +601,7 @@
         <td>${pingHtml}</td>
         <td style="font-family:var(--l-mono);font-size:12px;color:var(--l-text-dim);">${srv.address}</td>
       `;
-      tr.addEventListener('click', () => {
-        selectedServerAddr = srv.address;
-        renderServers();
-      });
+      tr.addEventListener('click', () => { selectedServerAddr = srv.address; renderServers(); });
       tr.addEventListener('dblclick', async () => {
         selectedServerAddr = srv.address;
         await window.bttrui.connectServer(srv.address);
@@ -462,70 +636,173 @@
     });
   }
 
-  const SETTING_CVARS = [
-    'fov_desired', 'fps_max', 'sensitivity', 'volume', 'gh_cef_hud', 'cl_showpos', 'cl_showfps',
+  const ALL_CVARS = [
+    'gh_cef_hud', 'crosshair', 'cl_showfps', 'cl_showpos',
+    'sensitivity', 'm_rawinput', 'm_filter', 'm_customaccel', 'hud_fastswitch', 'con_enable',
+    'fov_desired', 'fps_max', 'mat_monitorgamma', 'mat_vsync', 'mat_queue_mode',
+    'mat_hdr_level', 'mat_forceaniso', 'mat_picmip', 'mat_motion_blur_enabled',
+    'mat_colorcorrection', 'r_shadowrendertotexture', 'r_waterforceexpensive',
+    'volume', 'snd_musicvolume', 'snd_surround_speakers', 'closecaption', 'snd_mute_losefocus', 'dsp_slow_cpu',
+    'gh_name', 'gh_opacity', 'gh_runcomplete_notify',
     'gh_optimize_all', 'gh_optimize_load', 'gh_optimize_materials', 'gh_optimize_saveloadfreeze',
+    'gh_optimize_soundscapes', 'gh_optimize_ambient', 'gh_optimize_lightmaps',
   ];
 
-  function updateSliderVisual(inputEl, trackEl) {
-    const min = parseFloat(inputEl.min);
-    const max = parseFloat(inputEl.max);
-    const val = parseFloat(inputEl.value);
-    const def = parseFloat(inputEl.dataset.default);
-    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
-    const defPct = max > min ? ((def - min) / (max - min)) * 100 : 0;
-    trackEl.style.setProperty('--to', `${Math.max(0, Math.min(100, pct)).toFixed(2)}%`);
-    trackEl.style.setProperty('--default', `${Math.max(0, Math.min(100, defPct)).toFixed(2)}%`);
-    trackEl.classList.toggle('is-default', Math.abs(val - def) < 0.001);
+  async function loadSettings() {
+    // Sync local UI/HUD prefs controls
+    $('#opt-ui-scale').value = String(prefs.uiScale);
+    $('#val-ui-scale').textContent = `${Math.round(prefs.uiScale * 100)}%`;
+    updateSliderVisual($('#opt-ui-scale'), $('#track-ui-scale'));
+
+    $('#opt-scrim').value = String(prefs.scrimAlpha);
+    $('#val-scrim').textContent = `${Math.round(prefs.scrimAlpha * 100)}%`;
+    updateSliderVisual($('#opt-scrim'), $('#track-scrim'));
+
+    $('#opt-blur').value = String(prefs.blurPx);
+    $('#val-blur').textContent = `${prefs.blurPx}px`;
+    updateSliderVisual($('#opt-blur'), $('#track-blur'));
+    $('#opt-anim').checked = !!prefs.animations;
+
+    $('#opt-hud-scale').value = String(prefs.hudScale);
+    $('#val-hud-scale').textContent = `${Math.round(prefs.hudScale * 100)}%`;
+    updateSliderVisual($('#opt-hud-scale'), $('#track-hud-scale'));
+
+    $('#opt-hud-alpha').value = String(prefs.hudAlpha);
+    $('#val-hud-alpha').textContent = `${Math.round(prefs.hudAlpha * 100)}%`;
+    updateSliderVisual($('#opt-hud-alpha'), $('#track-hud-alpha'));
+
+    $('#opt-hud-hp').checked = !!prefs.hudShowHp;
+    $('#opt-hud-suit').checked = !!prefs.hudShowSuit;
+    $('#opt-hud-ups').checked = !!prefs.hudShowUps;
+    $('#opt-hud-ammo').checked = !!prefs.hudShowAmmo;
+
+    if (!window.bttrui) return;
+    const cv = (await window.bttrui.getCvars(ALL_CVARS)) || {};
+    const b = (k, def = 0) => parseInt(cv[k] ?? String(def), 10) > 0;
+    const f = (k, def) => { const n = parseFloat(cv[k]); return isNaN(n) ? def : n; };
+
+    $('#cv-cef-hud').checked = b('gh_cef_hud', 1);
+    $('#cv-crosshair').checked = b('crosshair', 1);
+    $('#cv-showfps').checked = b('cl_showfps', 0);
+    $('#cv-showpos').checked = b('cl_showpos', 0);
+
+    $('#cv-sens').value = cv.sensitivity ?? '3';
+    $('#cv-rawinput').checked = b('m_rawinput', 1);
+    $('#cv-mfilter').checked = b('m_filter', 0);
+    $('#cv-maccel').checked = b('m_customaccel', 0);
+    $('#cv-fastswitch').checked = b('hud_fastswitch', 1);
+    $('#cv-console').checked = b('con_enable', 1);
+
+    const fov = f('fov_desired', 90);
+    $('#cv-fov').value = String(fov);
+    $('#val-fov').textContent = String(Math.round(fov));
+    updateSliderVisual($('#cv-fov'), $('#track-fov'));
+
+    $('#cv-fps').value = cv.fps_max ?? '300';
+
+    const gamma = f('mat_monitorgamma', 2.2);
+    $('#cv-gamma').value = String(gamma);
+    $('#val-gamma').textContent = gamma.toFixed(2);
+    updateSliderVisual($('#cv-gamma'), $('#track-gamma'));
+
+    $('#cv-vsync').checked = b('mat_vsync', 0);
+    $('#cv-multicore').value = String(cv.mat_queue_mode ?? '-1');
+    $('#cv-hdr').value = String(cv.mat_hdr_level ?? '2');
+    $('#cv-aniso').value = String(cv.mat_forceaniso ?? '4');
+    $('#cv-picmip').value = String(cv.mat_picmip ?? '0');
+    $('#cv-motionblur').checked = b('mat_motion_blur_enabled', 0);
+    $('#cv-colorcorr').checked = b('mat_colorcorrection', 1);
+    $('#cv-shadows').checked = b('r_shadowrendertotexture', 1);
+    $('#cv-water').checked = b('r_waterforceexpensive', 1);
+
+    const vol = f('volume', 0.5);
+    $('#cv-vol').value = String(vol);
+    $('#val-vol').textContent = vol.toFixed(2);
+    updateSliderVisual($('#cv-vol'), $('#track-vol'));
+
+    const mvol = f('snd_musicvolume', 0.7);
+    $('#cv-musicvol').value = String(mvol);
+    $('#val-musicvol').textContent = mvol.toFixed(2);
+    updateSliderVisual($('#cv-musicvol'), $('#track-musicvol'));
+
+    $('#cv-speakers').value = String(cv.snd_surround_speakers ?? '2');
+    $('#cv-captions').checked = b('closecaption', 0);
+    $('#cv-mutefocus').checked = b('snd_mute_losefocus', 1);
+    $('#cv-dsplow').checked = b('dsp_slow_cpu', 0);
+
+    $('#cv-gh-name').value = cv.gh_name ?? '';
+    const ghop = f('gh_opacity', 175);
+    $('#cv-gh-opacity').value = String(ghop);
+    $('#val-gh-opacity').textContent = String(Math.round(ghop));
+    updateSliderVisual($('#cv-gh-opacity'), $('#track-gh-op'));
+    $('#cv-gh-notify').checked = b('gh_runcomplete_notify', 0);
+
+    $('#cv-opt-all').checked = b('gh_optimize_all', 1);
+    $('#cv-opt-load').checked = b('gh_optimize_load', 1);
+    $('#cv-opt-mat').checked = b('gh_optimize_materials', 1);
+    $('#cv-opt-freeze').checked = b('gh_optimize_saveloadfreeze', 1);
+    $('#cv-opt-sound').checked = b('gh_optimize_soundscapes', 1);
+    $('#cv-opt-ambient').checked = b('gh_optimize_ambient', 1);
+    $('#cv-opt-lightmaps').checked = b('gh_optimize_lightmaps', 1);
   }
 
-  async function loadSettings() {
-    if (!window.bttrui) return;
-    const cv = (await window.bttrui.getCvars(SETTING_CVARS)) || {};
-    const fov = parseFloat(cv.fov_desired ?? 90);
-    $('#cv-fov').value = String(isNaN(fov) ? 90 : fov);
-    $('#val-fov').textContent = String(Math.round(isNaN(fov) ? 90 : fov));
-    updateSliderVisual($('#cv-fov'), $('#track-fov'));
-    $('#cv-fps').value = cv.fps_max ?? '300';
-    $('#cv-sens').value = cv.sensitivity ?? '3';
-    const vol = parseFloat(cv.volume ?? 0.5);
-    $('#cv-vol').value = String(isNaN(vol) ? 0.5 : vol);
-    $('#val-vol').textContent = (isNaN(vol) ? 0.5 : vol).toFixed(2);
-    updateSliderVisual($('#cv-vol'), $('#track-vol'));
-    $('#cv-cef-hud').checked = parseInt(cv.gh_cef_hud ?? '1', 10) > 0;
-    $('#cv-showpos').checked = parseInt(cv.cl_showpos ?? '0', 10) > 0;
-    $('#cv-showfps').checked = parseInt(cv.cl_showfps ?? '0', 10) > 0;
-    $('#cv-opt-all').checked = parseInt(cv.gh_optimize_all ?? '1', 10) > 0;
-    $('#cv-opt-load').checked = parseInt(cv.gh_optimize_load ?? '1', 10) > 0;
-    $('#cv-opt-mat').checked = parseInt(cv.gh_optimize_materials ?? '1', 10) > 0;
-    $('#cv-opt-freeze').checked = parseInt(cv.gh_optimize_saveloadfreeze ?? '1', 10) > 0;
+  function bindSlider(inputSel, trackSel, valSel, formatFn, onChange) {
+    const inp = $(inputSel);
+    const trk = $(trackSel);
+    inp.addEventListener('input', () => {
+      $(valSel).textContent = formatFn(inp.value);
+      updateSliderVisual(inp, trk);
+      onChange(inp.value);
+    });
+    inp.addEventListener('dblclick', () => {
+      inp.value = inp.dataset.default;
+      inp.dispatchEvent(new Event('input'));
+    });
+  }
+
+  function bindCvarToggle(sel, cvarName) {
+    $(sel).addEventListener('change', (e) => window.bttrui.setCvar(cvarName, e.target.checked ? '1' : '0'));
+  }
+
+  function bindCvarValue(sel, cvarName) {
+    $(sel).addEventListener('change', (e) => window.bttrui.setCvar(cvarName, e.target.value));
   }
 
   function bindEvents() {
     $$('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
     $$('[data-jump]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.jump)));
+    $$('#settings-nav .snav-btn').forEach((b) => b.addEventListener('click', () => switchSettingsTab(b.dataset.stab)));
 
+    // Home actions (HLSR style)
     $('#btn-primary-cta').addEventListener('click', () => {
       if (state.inGame) window.bttrui.menuCmd('ResumeGame');
       else switchView('chapters');
     });
-
-    $('#btn-quicksave').addEventListener('click', () => {
-      window.bttrui.cmd('save quick');
-      showToast(t('savedToast'));
-    });
-
+    $('#btn-quicksave').addEventListener('click', () => { window.bttrui.cmd('save quick'); showToast(t('savedToast')); });
     $('#btn-home-servers').addEventListener('click', () => switchView('servers'));
     $('#btn-home-race').addEventListener('click', () => window.bttrui.startRace());
     $('#btn-home-disconnect').addEventListener('click', () => {
       if (state.onlineConnected) window.bttrui.disconnectServer();
       else window.bttrui.cmd('disconnect');
     });
-
     $('#btn-mydemos').addEventListener('click', () => window.bttrui.openMyDemos());
-    $('#btn-source-options').addEventListener('click', () => window.bttrui.openNative('OpenOptionsDialog'));
     $('#btn-bonus-maps').addEventListener('click', () => window.bttrui.openNative('OpenBonusMapsDialog'));
-    $('#btn-native-load').addEventListener('click', () => window.bttrui.openNative('OpenLoadGameDialog'));
+    $('#btn-legacy-vgui-opts').addEventListener('click', () => window.bttrui.openNative('OpenOptionsDialog'));
+
+    // Classic VGUI2 menu actions
+    $('#cl-resume').addEventListener('click', () => window.bttrui.menuCmd('ResumeGame'));
+    $('#cl-newgame').addEventListener('click', () => switchView('chapters'));
+    $('#cl-bonus').addEventListener('click', () => window.bttrui.openNative('OpenBonusMapsDialog'));
+    $('#cl-load').addEventListener('click', () => switchView('saves'));
+    $('#cl-save').addEventListener('click', () => switchView('saves'));
+    $('#cl-servers').addEventListener('click', () => switchView('servers'));
+    $('#cl-options').addEventListener('click', () => switchView('settings'));
+    $('#cl-race').addEventListener('click', () => window.bttrui.startRace());
+    $('#cl-disconnect').addEventListener('click', () => {
+      if (state.onlineConnected) window.bttrui.disconnectServer();
+      else window.bttrui.cmd('disconnect');
+    });
+    $('#cl-quit').addEventListener('click', () => $('#modal-quit').classList.remove('hidden'));
 
     const openQuit = () => $('#modal-quit').classList.remove('hidden');
     $('#rail-quit').addEventListener('click', openQuit);
@@ -533,14 +810,9 @@
     $('#btn-quit-cancel').addEventListener('click', () => $('#modal-quit').classList.add('hidden'));
     $('#btn-quit-yes').addEventListener('click', () => window.bttrui.cmd('quit'));
 
-    $('#btn-lang').addEventListener('click', () => {
-      langManual = true;
-      lang = lang === 'ru' ? 'en' : 'ru';
-      applyI18n();
-    });
+    $('#btn-lang').addEventListener('click', () => { langManual = true; lang = lang === 'ru' ? 'en' : 'ru'; applyI18n(); });
     $('#btn-console').addEventListener('click', () => window.bttrui.cmd('toggleconsole'));
     $('#btn-reload').addEventListener('click', () => window.bttrui.reload());
-    if ($('#btn-vgui')) $('#btn-vgui').addEventListener('click', () => window.bttrui.setEnabled(false));
 
     // Saves
     $('#save-search').addEventListener('input', renderSaves);
@@ -555,17 +827,12 @@
     });
 
     // Servers
-    $$('#server-tabs .tab-btn').forEach((b) => {
-      b.addEventListener('click', () => {
-        serverTab = b.dataset.tab;
-        $$('#server-tabs .tab-btn').forEach((x) => x.classList.toggle('active', x === b));
-        renderServers();
-      });
-    });
-    $('#btn-srv-refresh').addEventListener('click', () => {
-      window.bttrui.refreshServers();
-      loadServers();
-    });
+    $$('#server-tabs .tab-btn').forEach((b) => b.addEventListener('click', () => {
+      serverTab = b.dataset.tab;
+      $$('#server-tabs .tab-btn').forEach((x) => x.classList.toggle('active', x === b));
+      renderServers();
+    }));
+    $('#btn-srv-refresh').addEventListener('click', () => { window.bttrui.refreshServers(); loadServers(); });
     $('#btn-srv-add').addEventListener('click', async () => {
       const addr = ($('#srv-add-input').value || '').trim();
       if (!addr) return;
@@ -585,44 +852,103 @@
       await window.bttrui.connectServer(selectedServerAddr);
       showToast(t('connectingToast'));
     });
-    $('#btn-srv-disconnect').addEventListener('click', () => {
-      window.bttrui.disconnectServer();
-      setTimeout(loadServers, 300);
-    });
+    $('#btn-srv-disconnect').addEventListener('click', () => { window.bttrui.disconnectServer(); setTimeout(loadServers, 300); });
     $('#btn-srv-race').addEventListener('click', () => window.bttrui.startRace());
 
-    // Settings
-    $('#cv-fov').addEventListener('input', (e) => {
-      $('#val-fov').textContent = e.target.value;
-      updateSliderVisual(e.target, $('#track-fov'));
-      window.bttrui.setCvar('fov_desired', e.target.value);
+    // Appearance & Layout settings
+    $$('#ui-style-tabs .tab-btn').forEach((b) => b.addEventListener('click', () => {
+      prefs.uiStyle = b.dataset.style;
+      savePrefs();
+      applyPrefsToDom();
+    }));
+    $$('#opt-sidebar-pos .tab-btn').forEach((b) => b.addEventListener('click', () => {
+      prefs.sidebarPos = b.dataset.pos;
+      savePrefs();
+      applyPrefsToDom();
+    }));
+    bindSlider('#opt-ui-scale', '#track-ui-scale', '#val-ui-scale', (v) => `${Math.round(parseFloat(v) * 100)}%`, (v) => {
+      prefs.uiScale = parseFloat(v); savePrefs(); applyPrefsToDom();
     });
-    $('#cv-fov').addEventListener('dblclick', (e) => {
-      e.target.value = e.target.dataset.default;
-      e.target.dispatchEvent(new Event('input'));
+    bindSlider('#opt-scrim', '#track-scrim', '#val-scrim', (v) => `${Math.round(parseFloat(v) * 100)}%`, (v) => {
+      prefs.scrimAlpha = parseFloat(v); savePrefs(); applyPrefsToDom();
     });
-    $('#cv-fps').addEventListener('change', (e) => window.bttrui.setCvar('fps_max', e.target.value));
-    $('#cv-sens').addEventListener('change', (e) => window.bttrui.setCvar('sensitivity', e.target.value));
-    $('#cv-vol').addEventListener('input', (e) => {
-      $('#val-vol').textContent = parseFloat(e.target.value).toFixed(2);
-      updateSliderVisual(e.target, $('#track-vol'));
-      window.bttrui.setCvar('volume', e.target.value);
+    bindSlider('#opt-blur', '#track-blur', '#val-blur', (v) => `${v}px`, (v) => {
+      prefs.blurPx = parseInt(v, 10); savePrefs(); applyPrefsToDom();
     });
-    $('#cv-vol').addEventListener('dblclick', (e) => {
-      e.target.value = e.target.dataset.default;
-      e.target.dispatchEvent(new Event('input'));
+    $('#opt-anim').addEventListener('change', (e) => { prefs.animations = e.target.checked; savePrefs(); applyPrefsToDom(); });
+
+    // HUD customization
+    bindCvarToggle('#cv-cef-hud', 'gh_cef_hud');
+    bindSlider('#opt-hud-scale', '#track-hud-scale', '#val-hud-scale', (v) => `${Math.round(parseFloat(v) * 100)}%`, (v) => {
+      prefs.hudScale = parseFloat(v); savePrefs(); applyPrefsToDom();
     });
-    $('#cv-cef-hud').addEventListener('change', (e) => window.bttrui.setCvar('gh_cef_hud', e.target.checked ? '1' : '0'));
-    $('#cv-showpos').addEventListener('change', (e) => window.bttrui.setCvar('cl_showpos', e.target.checked ? '1' : '0'));
-    $('#cv-showfps').addEventListener('change', (e) => window.bttrui.setCvar('cl_showfps', e.target.checked ? '1' : '0'));
-    $('#cv-opt-all').addEventListener('change', (e) => window.bttrui.setCvar('gh_optimize_all', e.target.checked ? '1' : '0'));
-    $('#cv-opt-load').addEventListener('change', (e) => window.bttrui.setCvar('gh_optimize_load', e.target.checked ? '1' : '0'));
-    $('#cv-opt-mat').addEventListener('change', (e) => window.bttrui.setCvar('gh_optimize_materials', e.target.checked ? '1' : '0'));
-    $('#cv-opt-freeze').addEventListener('change', (e) => window.bttrui.setCvar('gh_optimize_saveloadfreeze', e.target.checked ? '1' : '0'));
+    bindSlider('#opt-hud-alpha', '#track-hud-alpha', '#val-hud-alpha', (v) => `${Math.round(parseFloat(v) * 100)}%`, (v) => {
+      prefs.hudAlpha = parseFloat(v); savePrefs(); applyPrefsToDom();
+    });
+    $$('#opt-ups-pos .tab-btn').forEach((b) => b.addEventListener('click', () => {
+      prefs.upsPos = b.dataset.ups; savePrefs(); applyPrefsToDom();
+    }));
+    $('#opt-hud-hp').addEventListener('change', (e) => { prefs.hudShowHp = e.target.checked; savePrefs(); applyPrefsToDom(); });
+    $('#opt-hud-suit').addEventListener('change', (e) => { prefs.hudShowSuit = e.target.checked; savePrefs(); applyPrefsToDom(); });
+    $('#opt-hud-ups').addEventListener('change', (e) => { prefs.hudShowUps = e.target.checked; savePrefs(); applyPrefsToDom(); });
+    $('#opt-hud-ammo').addEventListener('change', (e) => { prefs.hudShowAmmo = e.target.checked; savePrefs(); applyPrefsToDom(); });
+    bindCvarToggle('#cv-crosshair', 'crosshair');
+    bindCvarToggle('#cv-showfps', 'cl_showfps');
+    bindCvarToggle('#cv-showpos', 'cl_showpos');
+
+    // Controls
+    bindCvarValue('#cv-sens', 'sensitivity');
+    bindCvarToggle('#cv-rawinput', 'm_rawinput');
+    bindCvarToggle('#cv-mfilter', 'm_filter');
+    bindCvarToggle('#cv-maccel', 'm_customaccel');
+    bindCvarToggle('#cv-fastswitch', 'hud_fastswitch');
+    bindCvarToggle('#cv-console', 'con_enable');
+    $('#btn-apply-bind').addEventListener('click', () => {
+      const k = ($('#bind-key').value || '').trim();
+      const c = ($('#bind-cmd').value || '').trim();
+      if (k && c) {
+        window.bttrui.cmd(`bind "${k}" "${c}"`);
+        showToast(`${t('bindToast')}: ${k} -> ${c}`);
+      }
+    });
+
+    // Video
+    bindSlider('#cv-fov', '#track-fov', '#val-fov', (v) => String(Math.round(parseFloat(v))), (v) => window.bttrui.setCvar('fov_desired', v));
+    bindCvarValue('#cv-fps', 'fps_max');
+    bindSlider('#cv-gamma', '#track-gamma', '#val-gamma', (v) => parseFloat(v).toFixed(2), (v) => window.bttrui.setCvar('mat_monitorgamma', v));
+    bindCvarToggle('#cv-vsync', 'mat_vsync');
+    bindCvarValue('#cv-multicore', 'mat_queue_mode');
+    bindCvarValue('#cv-hdr', 'mat_hdr_level');
+    bindCvarValue('#cv-aniso', 'mat_forceaniso');
+    bindCvarValue('#cv-picmip', 'mat_picmip');
+    bindCvarToggle('#cv-motionblur', 'mat_motion_blur_enabled');
+    bindCvarToggle('#cv-colorcorr', 'mat_colorcorrection');
+    bindCvarToggle('#cv-shadows', 'r_shadowrendertotexture');
+    bindCvarToggle('#cv-water', 'r_waterforceexpensive');
+
+    // Audio
+    bindSlider('#cv-vol', '#track-vol', '#val-vol', (v) => parseFloat(v).toFixed(2), (v) => window.bttrui.setCvar('volume', v));
+    bindSlider('#cv-musicvol', '#track-musicvol', '#val-musicvol', (v) => parseFloat(v).toFixed(2), (v) => window.bttrui.setCvar('snd_musicvolume', v));
+    bindCvarValue('#cv-speakers', 'snd_surround_speakers');
+    bindCvarToggle('#cv-captions', 'closecaption');
+    bindCvarToggle('#cv-mutefocus', 'snd_mute_losefocus');
+    bindCvarToggle('#cv-dsplow', 'dsp_slow_cpu');
+
+    // Ghosting & SourceOptimizeTool
+    bindCvarValue('#cv-gh-name', 'gh_name');
+    bindSlider('#cv-gh-opacity', '#track-gh-op', '#val-gh-opacity', (v) => String(Math.round(parseFloat(v))), (v) => window.bttrui.setCvar('gh_opacity', v));
+    bindCvarToggle('#cv-gh-notify', 'gh_runcomplete_notify');
+    bindCvarToggle('#cv-opt-all', 'gh_optimize_all');
+    bindCvarToggle('#cv-opt-load', 'gh_optimize_load');
+    bindCvarToggle('#cv-opt-mat', 'gh_optimize_materials');
+    bindCvarToggle('#cv-opt-freeze', 'gh_optimize_saveloadfreeze');
+    bindCvarToggle('#cv-opt-sound', 'gh_optimize_soundscapes');
+    bindCvarToggle('#cv-opt-ambient', 'gh_optimize_ambient');
+    bindCvarToggle('#cv-opt-lightmaps', 'gh_optimize_lightmaps');
   }
 
   async function init() {
-    applyThemeNow();
+    applyPrefsToDom();
     bindEvents();
     applyI18n();
     if (window.bttrui) {

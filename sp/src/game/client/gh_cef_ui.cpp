@@ -1606,16 +1606,24 @@ private:
 				const char *cls = vgui::ipanel()->GetClassName( ch );
 				if ( !name ) name = "";
 				if ( !cls ) cls = "";
-				// Skip non-dialog structural panels of GameUI
-				if ( Q_strcmp( cls, "CBasePanel" ) == 0 || Q_strcmp( name, "BaseGameUIPanel" ) == 0 ) continue;
-				if ( Q_strcmp( cls, "CGameMenu" ) == 0 || Q_strcmp( name, "GameMenu" ) == 0 ) continue;
-				if ( Q_strcmp( cls, "CBackgroundMenuButton" ) == 0 || Q_strcmp( name, "BackgroundMenuButton" ) == 0 ) continue;
-				if ( Q_strcmp( name, "GameConsole" ) == 0 || Q_strcmp( cls, "CGameConsoleDialog" ) == 0 ) continue;
-				if ( Q_strcmp( name, "LoadingDialog" ) == 0 || Q_strcmp( name, "GhCefMainMenuPanel" ) == 0 ) continue;
-				if ( Q_strcmp( name, "GhMenuButtons" ) == 0 ) continue;
-				int w = 0, h = 0;
-				vgui::ipanel()->GetSize( ch, w, h );
-				if ( w > 64 && h > 64 )
+				// Only match genuine modal VGUI dialogs (ignore structural/background panels)
+				const bool isKnownDialog =
+					( Q_stristr( name, "OptionsDialog" ) != NULL ) ||
+					( Q_stristr( name, "BonusMapsDialog" ) != NULL ) ||
+					( Q_stristr( name, "LoadGameDialog" ) != NULL ) ||
+					( Q_stristr( name, "SaveGameDialog" ) != NULL ) ||
+					( Q_stristr( name, "NewGameDialog" ) != NULL ) ||
+					( Q_stristr( name, "GhMyDemos" ) != NULL ) ||
+					( Q_stristr( name, "GhServerBrowser" ) != NULL ) ||
+					( Q_stristr( cls, "COptionsDialog" ) != NULL ) ||
+					( Q_stristr( cls, "CBonusMapsDialog" ) != NULL ) ||
+					( Q_stristr( cls, "CLoadGameDialog" ) != NULL ) ||
+					( Q_stristr( cls, "CSaveGameDialog" ) != NULL ) ||
+					( Q_stristr( cls, "CGhMyDemos" ) != NULL ) ||
+					( Q_stristr( cls, "CGhServerBrowser" ) != NULL ) ||
+					( Q_stristr( cls, "QueryBox" ) != NULL ) ||
+					( Q_stristr( cls, "MessageBox" ) != NULL );
+				if ( isKnownDialog )
 					return true;
 			}
 		}
