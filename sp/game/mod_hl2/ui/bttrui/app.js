@@ -64,7 +64,17 @@
       blurStrength: 'Сила размытия (Blur)',
       enableAnim: 'Плавные анимации HLSR',
       htabColor: 'Цвет HUD',
+      htabCrosshair: 'Прицел',
       htabElements: 'Элементы',
+      enableHtmlCrosshair: 'HTML-прицел',
+      chStyle: 'Стиль',
+      chColor: 'Цвет прицела',
+      chSize: 'Размер',
+      chThick: 'Толщина',
+      chGap: 'Зазор',
+      chOutline: 'Обводка',
+      customElementsTitle: 'ПОЛЬЗОВАТЕЛЬСКИЕ ЭЛЕМЕНТЫ',
+      addTextBtn: '+ Текст',
       unifiedColor: 'Единый цвет HUD',
       unifiedColorDesc: 'Здоровье, костюм, спидометр и патроны',
       quickColor: 'БЫСТРЫЙ ЦВЕТ',
@@ -165,7 +175,17 @@
       blurStrength: 'Backdrop Blur Strength',
       enableAnim: 'Smooth HLSR Animations',
       htabColor: 'HUD color',
+      htabCrosshair: 'Crosshair',
       htabElements: 'Elements',
+      enableHtmlCrosshair: 'HTML Crosshair',
+      chStyle: 'Style',
+      chColor: 'Crosshair Color',
+      chSize: 'Size',
+      chThick: 'Thickness',
+      chGap: 'Gap',
+      chOutline: 'Outline',
+      customElementsTitle: 'CUSTOM ELEMENTS',
+      addTextBtn: '+ Text',
       unifiedColor: 'Unified HUD color',
       unifiedColorDesc: 'Health, suit, speedometer and ammo',
       quickColor: 'QUICK COLOR',
@@ -232,6 +252,22 @@
       ups:  156,
       ammo: 164,
     },
+    hudElScale: {
+      hp:   1.0,
+      suit: 1.0,
+      ups:  1.0,
+      ammo: 1.0,
+    },
+    crosshair: {
+      enabled: true,
+      style: 'cross',
+      color: '#00FF55',
+      size: 8,
+      thickness: 2,
+      gap: 3,
+      outline: true,
+    },
+    customWidgets: [],
     hudShowHp: true,
     hudShowSuit: true,
     hudShowUps: true,
@@ -327,24 +363,29 @@
     const pvStage = $('#hud-preview-stage');
     const hex = prefs.hudColorHex || '#FFDC00';
     const hudBlur = prefs.hudBlurPx != null ? prefs.hudBlurPx : 14;
+    const frost = Math.min(0.18, (hudBlur / 32) * 0.16);
     [hud, pvStage].forEach((el) => {
       if (!el) return;
       el.style.setProperty('--hud-scale', String(prefs.hudScale));
       el.style.setProperty('--hud-alpha', String(prefs.hudAlpha));
       el.style.setProperty('--hud-blur', `${hudBlur}px`);
+      el.style.setProperty('--hud-frost', frost.toFixed(3));
       el.style.setProperty('--hud-color', hex);
       el.classList.toggle('unified-color', !!prefs.hudUnifiedColor);
     });
 
     const pos = prefs.hudPos || DEFAULT_PREFS.hudPos;
     const widths = prefs.hudWidth || DEFAULT_PREFS.hudWidth;
+    const elScales = prefs.hudElScale || DEFAULT_PREFS.hudElScale;
     ['hp', 'suit', 'ups', 'ammo'].forEach((k) => {
       const p = pos[k] || DEFAULT_PREFS.hudPos[k];
       const w = widths[k] || DEFAULT_PREFS.hudWidth[k];
+      const sc = (elScales[k] != null ? elScales[k] : 1.0) * prefs.hudScale;
       const realEl = $(`#hud-pos-${k}`);
       if (realEl) {
         realEl.style.left = `${p.x}%`;
         realEl.style.top = `${p.y}%`;
+        realEl.style.transform = `translate(-50%, -50%) scale(${sc.toFixed(3)})`;
         const card = realEl.querySelector('.hud-card');
         if (card) card.style.minWidth = `${w}px`;
       }
@@ -352,11 +393,14 @@
       if (pvEl) {
         pvEl.style.left = `${p.x}%`;
         pvEl.style.top = `${p.y}%`;
-        pvEl.style.transform = `translate(-50%, -50%) scale(${(0.55 * prefs.hudScale).toFixed(3)})`;
+        pvEl.style.transform = `translate(-50%, -50%) scale(${(0.55 * sc).toFixed(3)})`;
         const card = pvEl.querySelector('.hud-card');
         if (card) card.style.minWidth = `${w}px`;
       }
     });
+
+    renderCrosshair();
+    renderCustomWidgets();
 
     if ($('#pv-hp')) $('#pv-hp').classList.toggle('hidden', !prefs.hudShowHp);
     if ($('#pv-suit')) $('#pv-suit').classList.toggle('hidden', !prefs.hudShowSuit);
@@ -714,7 +758,7 @@
   }
 
   const ALL_CVARS = [
-    'gh_cef_hud', 'crosshair', 'cl_showfps', 'cl_showpos',
+    'gh_cef_hud', 'gh_cef_crosshair', 'crosshair', 'cl_showfps', 'cl_showpos',
     'sensitivity', 'm_rawinput', 'm_filter', 'm_customaccel', 'hud_fastswitch', 'con_enable',
     'fov_desired', 'fps_max', 'mat_monitorgamma', 'mat_vsync', 'mat_queue_mode',
     'mat_hdr_level', 'mat_forceaniso', 'mat_picmip', 'mat_motion_blur_enabled',
@@ -752,6 +796,21 @@
     $('#opt-hud-blur').value = String(hb);
     $('#val-hud-blur').textContent = `${hb}px`;
     updateSliderVisual($('#opt-hud-blur'), $('#track-hud-blur'));
+
+    const ch = prefs.crosshair || DEFAULT_PREFS.crosshair;
+    $('#cv-cef-crosshair').checked = !!ch.enabled;
+    $('#opt-ch-style').value = ch.style || 'cross';
+    $('#opt-ch-color').value = ch.color || '#00FF55';
+    $('#opt-ch-size').value = String(ch.size ?? 8);
+    $('#val-ch-size').textContent = `${ch.size ?? 8}px`;
+    updateSliderVisual($('#opt-ch-size'), $('#track-ch-size'));
+    $('#opt-ch-thick').value = String(ch.thickness ?? 2);
+    $('#val-ch-thick').textContent = `${ch.thickness ?? 2}px`;
+    updateSliderVisual($('#opt-ch-thick'), $('#track-ch-thick'));
+    $('#opt-ch-gap').value = String(ch.gap ?? 3);
+    $('#val-ch-gap').textContent = `${ch.gap ?? 3}px`;
+    updateSliderVisual($('#opt-ch-gap'), $('#track-ch-gap'));
+    $('#opt-ch-outline').checked = ch.outline !== false;
 
     $('#opt-hud-hp').checked = !!prefs.hudShowHp;
     $('#opt-hud-suit').checked = !!prefs.hudShowSuit;
@@ -967,8 +1026,29 @@
     $$('#hud-subtabs .pers-subtab').forEach((b) => b.addEventListener('click', () => {
       $$('#hud-subtabs .pers-subtab').forEach((x) => x.classList.toggle('active', x === b));
       $('#htab-color').classList.toggle('hidden', b.dataset.htab !== 'color');
+      $('#htab-crosshair').classList.toggle('hidden', b.dataset.htab !== 'crosshair');
       $('#htab-elements').classList.toggle('hidden', b.dataset.htab !== 'elements');
     }));
+    const ensureCh = () => { if (!prefs.crosshair) prefs.crosshair = Object.assign({}, DEFAULT_PREFS.crosshair); return prefs.crosshair; };
+    $('#cv-cef-crosshair').addEventListener('change', (e) => {
+      ensureCh().enabled = e.target.checked;
+      window.bttrui.setCvar('gh_cef_crosshair', e.target.checked ? '1' : '0');
+      savePrefs(); applyPrefsToDom();
+    });
+    $('#opt-ch-style').addEventListener('change', (e) => { ensureCh().style = e.target.value; savePrefs(); applyPrefsToDom(); });
+    $('#opt-ch-color').addEventListener('input', (e) => { ensureCh().color = e.target.value; savePrefs(); applyPrefsToDom(); });
+    bindSlider('#opt-ch-size', '#track-ch-size', '#val-ch-size', (v) => `${v}px`, (v) => { ensureCh().size = parseInt(v, 10); savePrefs(); applyPrefsToDom(); });
+    bindSlider('#opt-ch-thick', '#track-ch-thick', '#val-ch-thick', (v) => `${v}px`, (v) => { ensureCh().thickness = parseInt(v, 10); savePrefs(); applyPrefsToDom(); });
+    bindSlider('#opt-ch-gap', '#track-ch-gap', '#val-ch-gap', (v) => `${v}px`, (v) => { ensureCh().gap = parseInt(v, 10); savePrefs(); applyPrefsToDom(); });
+    $('#opt-ch-outline').addEventListener('change', (e) => { ensureCh().outline = e.target.checked; savePrefs(); applyPrefsToDom(); });
+
+    $('#btn-add-text-widget').addEventListener('click', () => {
+      const txt = ($('#new-widget-text').value || '').trim() || 'HLSR Ghosting';
+      if (!Array.isArray(prefs.customWidgets)) prefs.customWidgets = [];
+      prefs.customWidgets.push({ id: `w_${Date.now()}`, text: txt, x: 50, y: 14, scale: 1.0, bg: true });
+      $('#new-widget-text').value = '';
+      savePrefs(); applyPrefsToDom();
+    });
     $('#opt-hud-unified').checked = !!prefs.hudUnifiedColor;
     $('#opt-hud-unified').addEventListener('change', (e) => {
       prefs.hudUnifiedColor = e.target.checked; savePrefs(); applyPrefsToDom();
@@ -991,6 +1071,7 @@
       prefs.hudBlurPx = DEFAULT_PREFS.hudBlurPx;
       prefs.hudPos = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudPos));
       prefs.hudWidth = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudWidth));
+      prefs.hudElScale = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudElScale));
       prefs.hudShowHp = prefs.hudShowSuit = prefs.hudShowUps = prefs.hudShowAmmo = true;
       savePrefs(); applyPrefsToDom(); loadSettings();
     });
@@ -1159,7 +1240,7 @@
     $$('.pv-hud-el').forEach((el) => {
       let dragging = false;
       el.addEventListener('pointerdown', (e) => {
-        if (e.target.classList.contains('pv-resize-handle')) return;
+        if (e.target.classList.contains('pv-resize-handle') || e.target.classList.contains('pv-resize-corner')) return;
         dragging = true;
         el.setPointerCapture(e.pointerId);
         e.preventDefault();
@@ -1201,6 +1282,142 @@
         applyPrefsToDom();
       });
       handle.addEventListener('pointerup', () => { resizing = false; });
+    });
+
+    // Bottom-right corner handles to scale each HUD element independently!
+    $$('.pv-resize-corner').forEach((corner) => {
+      let scaling = false;
+      let startX = 0, startY = 0, startSc = 1.0;
+      const key = corner.dataset.scale;
+      corner.addEventListener('pointerdown', (e) => {
+        scaling = true;
+        startX = e.clientX; startY = e.clientY;
+        if (!prefs.hudElScale) prefs.hudElScale = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudElScale));
+        startSc = prefs.hudElScale[key] != null ? prefs.hudElScale[key] : 1.0;
+        corner.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+        e.preventDefault();
+      });
+      corner.addEventListener('pointermove', (e) => {
+        if (!scaling) return;
+        const d = ((e.clientX - startX) + (e.clientY - startY)) / 120;
+        prefs.hudElScale[key] = Math.max(0.5, Math.min(2.2, Math.round((startSc + d) * 20) / 20));
+        savePrefs();
+        applyPrefsToDom();
+      });
+      corner.addEventListener('pointerup', () => { scaling = false; });
+    });
+  }
+
+  function buildCrosshairSvg(ch) {
+    const s = ch.size ?? 8, th = ch.thickness ?? 2, g = ch.gap ?? 3;
+    const col = ch.color || '#00FF55';
+    const out = ch.outline !== false ? 'stroke="#000" stroke-width="1" paint-order="stroke"' : '';
+    const r = s + g + th + 4;
+    const cx = r, cy = r, sz = r * 2;
+    let shapes = '';
+    if (ch.style === 'dot') {
+      shapes = `<circle cx="${cx}" cy="${cy}" r="${Math.max(1.5, th)}" fill="${col}" ${out}/>`;
+    } else if (ch.style === 'circle') {
+      shapes = `<circle cx="${cx}" cy="${cy}" r="${s + g}" fill="none" stroke="${col}" stroke-width="${th}"/>` +
+               `<circle cx="${cx}" cy="${cy}" r="${Math.max(1, th * 0.7)}" fill="${col}"/>`;
+    } else {
+      const topBar = ch.style === 't-shape' ? '' : `<rect x="${cx - th / 2}" y="${cy - g - s}" width="${th}" height="${s}" fill="${col}" ${out}/>`;
+      shapes = topBar +
+        `<rect x="${cx - th / 2}" y="${cy + g}" width="${th}" height="${s}" fill="${col}" ${out}/>` +
+        `<rect x="${cx - g - s}" y="${cy - th / 2}" width="${s}" height="${th}" fill="${col}" ${out}/>` +
+        `<rect x="${cx + g}" y="${cy - th / 2}" width="${s}" height="${th}" fill="${col}" ${out}/>`;
+      if (ch.style === 'cross-dot') {
+        shapes += `<circle cx="${cx}" cy="${cy}" r="${Math.max(1.2, th * 0.6)}" fill="${col}" ${out}/>`;
+      }
+    }
+    return `<svg width="${sz}" height="${sz}" viewBox="0 0 ${sz} ${sz}">${shapes}</svg>`;
+  }
+
+  function renderCrosshair() {
+    const ch = prefs.crosshair || DEFAULT_PREFS.crosshair;
+    const html = ch.enabled ? buildCrosshairSvg(ch) : '';
+    if ($('#hud-crosshair')) $('#hud-crosshair').innerHTML = html;
+    if ($('#pv-crosshair')) $('#pv-crosshair').innerHTML = html;
+  }
+
+  function renderCustomWidgets() {
+    const list = Array.isArray(prefs.customWidgets) ? prefs.customWidgets : [];
+    const realLayer = $('#hud-custom-layer');
+    const pvLayer = $('#pv-custom-layer');
+    const mgrList = $('#custom-widgets-list');
+    if (realLayer) realLayer.innerHTML = '';
+    if (pvLayer) pvLayer.innerHTML = '';
+    if (mgrList) mgrList.innerHTML = '';
+
+    const stage = $('#hud-preview-stage');
+    list.forEach((w) => {
+      const sc = (w.scale || 1.0) * prefs.hudScale;
+      const inner = w.bg
+        ? `<div class="hud-card" style="min-width:auto;padding:8px 14px;"><div class="hud-custom-text">${w.text}</div></div>`
+        : `<div class="hud-custom-text">${w.text}</div>`;
+
+      if (realLayer) {
+        const el = document.createElement('div');
+        el.className = 'hud-free-el';
+        el.style.left = `${w.x}%`;
+        el.style.top = `${w.y}%`;
+        el.style.transform = `translate(-50%, -50%) scale(${sc.toFixed(3)})`;
+        el.innerHTML = inner;
+        realLayer.appendChild(el);
+      }
+
+      if (pvLayer && stage) {
+        const pv = document.createElement('div');
+        pv.className = 'pv-hud-el';
+        pv.style.left = `${w.x}%`;
+        pv.style.top = `${w.y}%`;
+        pv.style.transform = `translate(-50%, -50%) scale(${(0.55 * sc).toFixed(3)})`;
+        pv.innerHTML = `${inner}<div class="pv-resize-corner" title="Размер"></div>`;
+
+        let dragging = false;
+        pv.addEventListener('pointerdown', (e) => {
+          if (e.target.classList.contains('pv-resize-corner')) return;
+          dragging = true; pv.setPointerCapture(e.pointerId); e.preventDefault();
+        });
+        pv.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const rc = stage.getBoundingClientRect();
+          w.x = Math.max(5, Math.min(95, Math.round((((e.clientX - rc.left) / rc.width) * 100) * 10) / 10));
+          w.y = Math.max(6, Math.min(94, Math.round((((e.clientY - rc.top) / rc.height) * 100) * 10) / 10));
+          savePrefs(); applyPrefsToDom();
+        });
+        pv.addEventListener('pointerup', () => { dragging = false; });
+
+        const corner = pv.querySelector('.pv-resize-corner');
+        let scaling = false, sx = 0, sy = 0, s0 = 1;
+        corner.addEventListener('pointerdown', (e) => {
+          scaling = true; sx = e.clientX; sy = e.clientY; s0 = w.scale || 1.0;
+          corner.setPointerCapture(e.pointerId); e.stopPropagation(); e.preventDefault();
+        });
+        corner.addEventListener('pointermove', (e) => {
+          if (!scaling) return;
+          w.scale = Math.max(0.5, Math.min(2.5, Math.round((s0 + ((e.clientX - sx) + (e.clientY - sy)) / 120) * 20) / 20));
+          savePrefs(); applyPrefsToDom();
+        });
+        corner.addEventListener('pointerup', () => { scaling = false; });
+
+        pvLayer.appendChild(pv);
+      }
+
+      if (mgrList) {
+        const row = document.createElement('div');
+        row.className = 'custom-widget-row';
+        row.innerHTML = `<input type="text" value="${w.text.replace(/"/g, '&quot;')}" /><button class="btn-danger" style="height:26px;padding:0 8px;font-size:11px;">✕</button>`;
+        row.querySelector('input').addEventListener('change', (e) => {
+          w.text = e.target.value; savePrefs(); applyPrefsToDom();
+        });
+        row.querySelector('button').addEventListener('click', () => {
+          prefs.customWidgets = prefs.customWidgets.filter((x) => x.id !== w.id);
+          savePrefs(); applyPrefsToDom();
+        });
+        mgrList.appendChild(row);
+      }
     });
   }
 

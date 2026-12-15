@@ -88,13 +88,29 @@ static ConVar gh_cef_hud(
 	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
 	"Enable click-through HLSR-themed CEF in-game HUD and hide stock VGUI HUD." );
 
+static ConVar gh_cef_crosshair(
+	"gh_cef_crosshair",
+	"1",
+	FCVAR_CLIENTDLL | FCVAR_ARCHIVE,
+	"Enable customizable HTML/SVG crosshair in CEF HUD and hide VGUI crosshairs." );
+
 bool GhCefUi_ShouldHideVguiHud( const char *pszElementName )
 {
-	if ( !gh_cef_hud.GetBool() || !pszElementName || !pszElementName[0] )
+	if ( !pszElementName || !pszElementName[0] )
+		return false;
+
+	if ( gh_cef_hud.GetBool() && gh_cef_crosshair.GetBool() )
+	{
+		if ( Q_strcmp( pszElementName, "CHudCrosshair" ) == 0 ||
+		     Q_strcmp( pszElementName, "CHudGhCrosshair" ) == 0 )
+			return true;
+	}
+
+	if ( !gh_cef_hud.GetBool() )
 		return false;
 
 	// Permanently suppress stock HL2 VGUI HUD + Ghosting VGUI speedometer
-	// replaced by the CEF HUD, while preserving crosshairs, chat, and race/ghost HUD.
+	// replaced by the CEF HUD, while preserving chat and race/ghost HUD.
 	return ( Q_strcmp( pszElementName, "CHudHealth" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudBattery" ) == 0 ||
 	         Q_strcmp( pszElementName, "CHudAmmo" ) == 0 ||

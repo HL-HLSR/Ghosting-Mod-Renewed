@@ -275,8 +275,9 @@
               <div class="pers-studio">
                 <!-- Left Controls Pane -->
                 <div class="pers-controls">
-                  <div class="pers-subtabs" id="hud-subtabs">
+                  <div class="pers-subtabs pers-subtabs-3" id="hud-subtabs">
                     <button class="pers-subtab active" data-htab="color" data-i18n="htabColor">Цвет HUD</button>
+                    <button class="pers-subtab" data-htab="crosshair" data-i18n="htabCrosshair">Прицел</button>
                     <button class="pers-subtab" data-htab="elements" data-i18n="htabElements">Элементы</button>
                   </div>
 
@@ -344,7 +345,54 @@
                     <button id="btn-reset-hud" class="btn-secondary" style="width:100%;margin-top:8px;" data-i18n="resetHud">↻ Сбросить внешний вид HUD</button>
                   </div>
 
-                  <!-- Sub-tab: Elements -->
+                  <!-- Sub-tab: HTML Crosshair -->
+                  <div id="htab-crosshair" class="pers-subpane hidden">
+                    <div class="pers-row">
+                      <label for="cv-cef-crosshair" data-i18n="enableHtmlCrosshair">HTML-прицел</label>
+                      <label class="gx-switch"><input id="cv-cef-crosshair" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                    <div class="pers-row">
+                      <label data-i18n="chStyle">Стиль</label>
+                      <select id="opt-ch-style" class="select" style="min-width:130px;height:34px;">
+                        <option value="cross">Cross (+)</option>
+                        <option value="cross-dot">Cross + Dot</option>
+                        <option value="dot">Dot (•)</option>
+                        <option value="circle">Circle (○)</option>
+                        <option value="t-shape">T-Shape</option>
+                      </select>
+                    </div>
+                    <div class="pers-row">
+                      <label for="opt-ch-color" data-i18n="chColor">Цвет прицела</label>
+                      <input id="opt-ch-color" type="color" value="#00FF55" style="width:48px;height:30px;border:1px solid var(--l-border);border-radius:6px;background:transparent;cursor:pointer;" />
+                    </div>
+                    <div class="pers-slider-block">
+                      <div class="pers-slider-head"><span data-i18n="chSize">Размер</span><span id="val-ch-size" class="val-badge">8px</span></div>
+                      <div class="gx-slider__track" id="track-ch-size" style="--from:0%;--to:30%;--default:30%;">
+                        <span class="gx-slider__default"></span>
+                        <input id="opt-ch-size" class="gx-range" type="range" min="2" max="24" step="1" data-default="8" />
+                      </div>
+                    </div>
+                    <div class="pers-slider-block">
+                      <div class="pers-slider-head"><span data-i18n="chThick">Толщина</span><span id="val-ch-thick" class="val-badge">2px</span></div>
+                      <div class="gx-slider__track" id="track-ch-thick" style="--from:0%;--to:20%;--default:20%;">
+                        <span class="gx-slider__default"></span>
+                        <input id="opt-ch-thick" class="gx-range" type="range" min="1" max="6" step="1" data-default="2" />
+                      </div>
+                    </div>
+                    <div class="pers-slider-block">
+                      <div class="pers-slider-head"><span data-i18n="chGap">Зазор</span><span id="val-ch-gap" class="val-badge">3px</span></div>
+                      <div class="gx-slider__track" id="track-ch-gap" style="--from:0%;--to:21%;--default:21%;">
+                        <span class="gx-slider__default"></span>
+                        <input id="opt-ch-gap" class="gx-range" type="range" min="0" max="14" step="1" data-default="3" />
+                      </div>
+                    </div>
+                    <div class="pers-row">
+                      <label for="opt-ch-outline" data-i18n="chOutline">Обводка</label>
+                      <label class="gx-switch"><input id="opt-ch-outline" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                  </div>
+
+                  <!-- Sub-tab: Elements + Custom Text Widgets -->
                   <div id="htab-elements" class="pers-subpane hidden">
                     <div class="pers-row">
                       <label for="cv-cef-hud">CEF HUD</label>
@@ -378,6 +426,13 @@
                       <label for="cv-showpos">Position</label>
                       <label class="gx-switch"><input id="cv-showpos" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
                     </div>
+
+                    <div class="pers-label" style="margin-top:14px;" data-i18n="customElementsTitle">ПОЛЬЗОВАТЕЛЬСКИЕ ЭЛЕМЕНТЫ</div>
+                    <div style="display:flex;gap:6px;margin-bottom:8px;">
+                      <input id="new-widget-text" class="input" type="text" placeholder="Текст на экран..." style="height:34px;min-width:0;" />
+                      <button id="btn-add-text-widget" class="btn-primary" style="height:34px;padding:0 12px;font-size:13px;" data-i18n="addTextBtn">+ Текст</button>
+                    </div>
+                    <div id="custom-widgets-list" class="custom-widgets-list"></div>
                   </div>
                 </div>
 
@@ -396,22 +451,28 @@
                   <div class="pers-preview-viewport">
                     <div id="hud-preview-stage" class="hud-preview-stage">
                       <img src="assets/hud-preview-bg.webp" alt="HL2 Preview" class="hud-preview-img" draggable="false" />
+                      <div id="pv-crosshair" class="hud-crosshair"></div>
                       <div class="pv-hud-el" data-el="hp" id="pv-hp">
                         <div class="hud-card"><div class="hud-label">HP</div><div class="hud-value">100</div><div class="hud-bar"><div class="hud-bar-fill" style="width:100%"></div></div></div>
-                        <div class="pv-resize-handle" data-resize="hp" title="Потяните, чтобы изменить ширину"></div>
+                        <div class="pv-resize-handle" data-resize="hp" title="Ширина"></div>
+                        <div class="pv-resize-corner" data-scale="hp" title="Размер элемента"></div>
                       </div>
                       <div class="pv-hud-el" data-el="suit" id="pv-suit">
                         <div class="hud-card"><div class="hud-label">SUIT</div><div class="hud-value">60</div><div class="hud-bar"><div class="hud-bar-fill hud-bar-accent" style="width:60%"></div></div></div>
-                        <div class="pv-resize-handle" data-resize="suit" title="Потяните, чтобы изменить ширину"></div>
+                        <div class="pv-resize-handle" data-resize="suit" title="Ширина"></div>
+                        <div class="pv-resize-corner" data-scale="suit" title="Размер элемента"></div>
                       </div>
                       <div class="pv-hud-el" data-el="ups" id="pv-ups">
                         <div class="hud-card hud-speed-card"><div class="hud-speed-val">412</div><div class="hud-label">UPS</div><div class="hud-bar"><div class="hud-bar-fill hud-bar-accent" style="width:52%"></div></div></div>
-                        <div class="pv-resize-handle" data-resize="ups" title="Потяните, чтобы изменить ширину"></div>
+                        <div class="pv-resize-handle" data-resize="ups" title="Ширина"></div>
+                        <div class="pv-resize-corner" data-scale="ups" title="Размер элемента"></div>
                       </div>
                       <div class="pv-hud-el" data-el="ammo" id="pv-ammo">
                         <div class="hud-card"><div class="hud-label">AMMO</div><div class="hud-ammo-vals"><span class="hud-value">45</span><span class="hud-ammo-sep">/</span><span class="hud-ammo-res">162</span><span class="hud-ammo-alt">+3</span></div></div>
-                        <div class="pv-resize-handle" data-resize="ammo" title="Потяните, чтобы изменить ширину"></div>
+                        <div class="pv-resize-handle" data-resize="ammo" title="Ширина"></div>
+                        <div class="pv-resize-corner" data-scale="ammo" title="Размер элемента"></div>
                       </div>
+                      <div id="pv-custom-layer"></div>
                     </div>
                   </div>
                 </div>
@@ -661,6 +722,7 @@
 
     <!-- Click-through HLSR-themed In-Game CEF HUD (freely positioned by Personalization Studio) -->
     <div id="hud-overlay" class="hud-overlay hidden">
+      <div id="hud-crosshair" class="hud-crosshair"></div>
       <div class="hud-free-el" id="hud-pos-hp">
         <div class="hud-card" id="hud-hp-card">
           <div class="hud-label">HP</div>
@@ -693,6 +755,7 @@
           </div>
         </div>
       </div>
+      <div id="hud-custom-layer"></div>
     </div>
   </div>
 
