@@ -55,6 +55,12 @@
   font-weight: 700;
   font-style: normal;
 }
+@font-face {
+  font-family: "HalfLife2Logo";
+  src: url("./fonts/halflife2.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
 
 /* ============================================================================
    HLSR Launcher Design System (Full-Scale 4px Grid + All 9 Official Themes)
@@ -1320,34 +1326,259 @@ button, input {
   transition: none !important;
 }
 
-/* Dynamic HUD positioning & customization */
+/* Dynamic HUD free positioning + unified custom color */
 .hud-overlay {
   --hud-scale: 1;
   --hud-alpha: 0.75;
+  --hud-color: var(--accent);
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: block;
+  padding: 0;
 }
-.hud-overlay .hud-card {
+.hud-free-el {
+  position: fixed;
+  transform: translate(-50%, -50%) scale(var(--hud-scale));
+  transform-origin: center center;
+}
+.hud-overlay .hud-card,
+.hud-preview-stage .hud-card {
   background: rgba(var(--l-shade-rgb), var(--hud-alpha));
-  transform: scale(var(--hud-scale));
-  transform-origin: bottom center;
 }
-.hud-overlay .hud-vitals .hud-card { transform-origin: bottom left; }
-.hud-overlay .hud-ammo .hud-card   { transform-origin: bottom right; }
-
-.hud-overlay[data-ups-pos="crosshair"] .hud-speed {
-  position: fixed;
-  left: 50%;
-  top: 56%;
-  transform: translateX(-50%);
+.hud-overlay.unified-color .hud-value,
+.hud-overlay.unified-color .hud-speed-val,
+.hud-preview-stage.unified-color .hud-value,
+.hud-preview-stage.unified-color .hud-speed-val {
+  color: var(--hud-color) !important;
 }
-.hud-overlay[data-ups-pos="top"] .hud-speed {
-  position: fixed;
-  left: 50%;
-  top: 24px;
-  transform: translateX(-50%);
+.hud-overlay.unified-color .hud-bar-fill,
+.hud-preview-stage.unified-color .hud-bar-fill {
+  background: var(--hud-color) !important;
 }
 
 /* ============================================================================
-   Authentic Classic VGUI2 GameUI Recreation in HTML
+   HLSR Personalization Studio (HUD Color Wheel + Draggable 16:9 Live Preview)
+   ============================================================================ */
+.pers-studio {
+  display: grid;
+  grid-template-columns: 330px 1fr;
+  gap: 18px;
+  height: 100%;
+  min-height: 460px;
+}
+
+.pers-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: rgba(var(--l-shade-rgb), 0.42);
+  border: 1px solid var(--l-border);
+  border-radius: var(--l-radius-sm);
+  padding: 14px;
+  overflow-y: auto;
+}
+
+.pers-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--l-border);
+  margin: -6px -6px 4px;
+}
+
+.pers-subtab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 10px 8px;
+  color: var(--l-text-dim);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--l-fast), border-color var(--l-fast);
+}
+.pers-subtab.active {
+  color: var(--l-text);
+  border-bottom-color: var(--accent);
+}
+
+.pers-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  font-size: 13px;
+}
+.pers-row-title { font-weight: 600; font-size: 14px; }
+
+.pers-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--l-text-dim);
+  margin: 8px 0 6px;
+}
+
+.quick-colors {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.qcolor-btn {
+  height: 28px;
+  border-radius: 7px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.12s;
+}
+.qcolor-btn:hover { transform: scale(1.1); }
+.qcolor-btn.active { border-color: #ffffff; box-shadow: 0 0 0 2px var(--accent); }
+
+.color-wheel-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: var(--l-radius-sm);
+  background: rgba(var(--l-panel-rgb), 0.52);
+  border: 1px solid var(--l-border);
+  margin-bottom: 12px;
+}
+
+.color-wheel-canvas {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  cursor: crosshair;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+
+.color-inputs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.color-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.color-field span {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--l-text-dim);
+  letter-spacing: 0.08em;
+}
+.color-field .input {
+  height: 32px;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 13px;
+  font-family: var(--l-mono);
+}
+
+.color-rgb-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.pers-slider-block {
+  margin: 8px 0;
+}
+.pers-slider-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+/* Right Preview Column */
+.pers-preview-col {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--l-border);
+  border-radius: var(--l-radius-sm);
+  background: rgba(var(--l-shade-rgb), 0.55);
+  overflow: hidden;
+}
+
+.pers-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--l-border);
+  gap: 10px;
+}
+
+.pers-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pers-zoom-controls .topbar-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.pers-preview-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: #07090d;
+}
+
+.hud-preview-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--l-border-strong);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+  transform-origin: center center;
+  transition: transform 0.16s var(--l-ease);
+}
+
+.hud-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.pv-hud-el {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(0.55);
+  transform-origin: center center;
+  cursor: grab;
+  z-index: 4;
+}
+.pv-hud-el:active {
+  cursor: grabbing;
+}
+.pv-hud-el:hover .hud-card {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+}
+
+/* ============================================================================
+   Pixel-Faithful Classic VGUI2 GameUI Recreation in HTML
    ============================================================================ */
 .launcher-root[data-ui-style="classic"] {
   background: transparent !important;
@@ -1360,15 +1591,19 @@ button, input {
   padding: 0;
 }
 .launcher-root[data-ui-style="classic"] .content-sheet {
-  margin: 48px auto;
-  max-width: 980px;
-  width: calc(100% - 96px);
+  margin: 44px auto;
+  max-width: 1120px;
+  width: calc(100% - 88px);
+  background: rgba(24, 24, 24, 0.90) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  border-radius: 6px !important;
+  backdrop-filter: none !important;
 }
 
 .classic-vgui2 {
   position: fixed;
-  left: 84px;
-  bottom: 14%;
+  left: 4.8vw;
+  bottom: 13vh;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1376,48 +1611,40 @@ button, input {
 }
 
 .classic-title {
-  font-family: "GorDIN", "Rubik", sans-serif;
-  font-size: 54px;
-  line-height: 58px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.92);
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.78);
-  margin-bottom: 22px;
-}
-
-.classic-sup {
-  font-size: 32px;
-  vertical-align: super;
-  margin-left: 2px;
-  color: #ffb038;
+  font-family: "HalfLife2Logo", "GorDIN", sans-serif;
+  font-size: 62px;
+  line-height: 62px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
+  margin-bottom: 18px;
 }
 
 .classic-menu {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 2px;
 }
 
 .classic-item {
   background: transparent;
   border: none;
-  padding: 3px 0;
-  font-family: "GorDIN", "Rubik", "Segoe UI", sans-serif;
-  font-size: 22px;
-  line-height: 28px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: rgba(235, 238, 240, 0.80);
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.88);
+  padding: 2px 0;
+  font-family: "GorDIN", "Verdana", "Segoe UI", sans-serif;
+  font-size: 21px;
+  line-height: 29px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
   cursor: pointer;
   text-align: left;
-  transition: color 0.1s ease, transform 0.1s ease;
+  transition: color 0.08s ease;
 }
 
 .classic-item:hover {
-  color: #ffd24a;
-  transform: translateX(4px);
+  color: #ffffff;
+  text-shadow: 0 0 10px rgba(255, 255, 255, 0.45), 0 1px 3px rgba(0, 0, 0, 0.9);
 }

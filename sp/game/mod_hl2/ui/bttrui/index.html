@@ -83,9 +83,9 @@
         </div>
       </section>
 
-      <!-- VIEW: Classic VGUI2 GameUI Recreation in HTML -->
+      <!-- VIEW: Classic VGUI2 GameUI Recreation in HTML (pixel-faithful to Source 2013) -->
       <section id="view-classic" class="classic-vgui2 hidden">
-        <div class="classic-title">HALF-LIFE<span class="classic-sup">2</span></div>
+        <div class="classic-title">HALF-LIFE'</div>
         <nav class="classic-menu">
           <button class="classic-item hidden" id="cl-resume" data-i18n="resume">Продолжить игру</button>
           <button class="classic-item" id="cl-newgame" data-i18n="newGame">Новая игра</button>
@@ -192,10 +192,7 @@
       <section id="view-settings" class="content-sheet hidden">
         <div class="sheet-header">
           <h2 data-i18n="options">Настройки</h2>
-          <div class="topbar-right">
-            <button id="btn-legacy-vgui-opts" class="topbar-btn" data-i18n="legacyOpts">VGUI Окно</button>
-            <button class="topbar-btn" data-jump="home">✕</button>
-          </div>
+          <button class="topbar-btn" data-jump="home">✕</button>
         </div>
         <div class="settings-split">
           <nav class="settings-nav" id="settings-nav">
@@ -273,69 +270,136 @@
               </div>
             </div>
 
-            <!-- TAB 2: HUD Customization -->
+            <!-- TAB 2: HLSR Personalization Studio (HUD Color, Draggable Layout, Live Preview) -->
             <div class="stab-pane hidden" id="stab-hud">
-              <h3 class="section-title" data-i18n="secHudMain">CEF HUD</h3>
-              <div class="setting-row">
-                <label for="cv-cef-hud">Включить CEF HUD (<code>gh_cef_hud</code>)</label>
-                <label class="gx-switch"><input id="cv-cef-hud" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-              </div>
-              <div class="setting-row">
-                <label data-i18n="hudScale">Масштаб HUD</label>
-                <div class="setting-ctrl gx-slider">
-                  <div class="gx-slider__track" id="track-hud-scale" style="--from:0%;--to:40%;--default:40%;">
-                    <span class="gx-slider__default"></span>
-                    <input id="opt-hud-scale" class="gx-range" type="range" min="0.75" max="1.4" step="0.05" data-default="1.0" />
+              <div class="pers-studio">
+                <!-- Left Controls Pane -->
+                <div class="pers-controls">
+                  <div class="pers-subtabs" id="hud-subtabs">
+                    <button class="pers-subtab active" data-htab="color" data-i18n="htabColor">Цвет HUD</button>
+                    <button class="pers-subtab" data-htab="elements" data-i18n="htabElements">Элементы</button>
                   </div>
-                  <span id="val-hud-scale" class="val-badge">100%</span>
-                </div>
-              </div>
-              <div class="setting-row">
-                <label data-i18n="hudOpacity">Прозрачность карточек HUD</label>
-                <div class="setting-ctrl gx-slider">
-                  <div class="gx-slider__track" id="track-hud-alpha" style="--from:0%;--to:75%;--default:75%;">
-                    <span class="gx-slider__default"></span>
-                    <input id="opt-hud-alpha" class="gx-range" type="range" min="0.2" max="1" step="0.05" data-default="0.75" />
+
+                  <!-- Sub-tab: Color & Opacity -->
+                  <div id="htab-color" class="pers-subpane">
+                    <div class="pers-row">
+                      <div>
+                        <div class="pers-row-title" data-i18n="unifiedColor">Единый цвет HUD</div>
+                        <div class="item-sub" data-i18n="unifiedColorDesc">Здоровье, костюм, спидометр и патроны</div>
+                      </div>
+                      <label class="gx-switch"><input id="opt-hud-unified" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+
+                    <div class="pers-label" data-i18n="quickColor">БЫСТРЫЙ ЦВЕТ</div>
+                    <div class="quick-colors" id="hud-quick-colors"></div>
+
+                    <div class="color-wheel-card">
+                      <canvas id="hud-color-wheel" width="128" height="128" class="color-wheel-canvas"></canvas>
+                      <div class="color-inputs">
+                        <div class="color-field">
+                          <span>HEX</span>
+                          <input id="hud-hex" class="input" type="text" value="#FFDC00" maxlength="7" />
+                        </div>
+                        <div class="color-rgb-row">
+                          <div class="color-field"><span>R</span><input id="hud-r" class="input" type="number" min="0" max="255" value="255" /></div>
+                          <div class="color-field"><span>G</span><input id="hud-g" class="input" type="number" min="0" max="255" value="220" /></div>
+                          <div class="color-field"><span>B</span><input id="hud-b" class="input" type="number" min="0" max="255" value="0" /></div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="pers-slider-block">
+                      <div class="pers-slider-head">
+                        <span data-i18n="hudOpacity">Прозрачность HUD</span>
+                        <span id="val-hud-alpha" class="val-badge">75%</span>
+                      </div>
+                      <div class="gx-slider__track" id="track-hud-alpha" style="--from:0%;--to:75%;--default:75%;">
+                        <span class="gx-slider__default"></span>
+                        <input id="opt-hud-alpha" class="gx-range" type="range" min="0.15" max="1" step="0.05" data-default="0.75" />
+                      </div>
+                    </div>
+
+                    <div class="pers-slider-block">
+                      <div class="pers-slider-head">
+                        <span data-i18n="hudScale">Масштаб HUD</span>
+                        <span id="val-hud-scale" class="val-badge">100%</span>
+                      </div>
+                      <div class="gx-slider__track" id="track-hud-scale" style="--from:0%;--to:40%;--default:40%;">
+                        <span class="gx-slider__default"></span>
+                        <input id="opt-hud-scale" class="gx-range" type="range" min="0.75" max="1.4" step="0.05" data-default="1.0" />
+                      </div>
+                    </div>
+
+                    <button id="btn-reset-hud" class="btn-secondary" style="width:100%;margin-top:8px;" data-i18n="resetHud">↻ Сбросить внешний вид HUD</button>
                   </div>
-                  <span id="val-hud-alpha" class="val-badge">75%</span>
+
+                  <!-- Sub-tab: Elements -->
+                  <div id="htab-elements" class="pers-subpane hidden">
+                    <div class="pers-row">
+                      <label for="cv-cef-hud">CEF HUD (<code>gh_cef_hud</code>)</label>
+                      <label class="gx-switch"><input id="cv-cef-hud" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                    <div class="pers-row">
+                      <label for="opt-hud-hp" data-i18n="showHp">Здоровье (HP)</label>
+                      <label class="gx-switch"><input id="opt-hud-hp" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                    <div class="pers-row">
+                      <label for="opt-hud-suit" data-i18n="showSuit">Костюм (SUIT)</label>
+                      <label class="gx-switch"><input id="opt-hud-suit" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                    <div class="pers-row">
+                      <label for="opt-hud-ups" data-i18n="showUps">Спидометр (UPS)</label>
+                      <label class="gx-switch"><input id="opt-hud-ups" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                    <div class="pers-row">
+                      <label for="opt-hud-ammo" data-i18n="showAmmo">Патроны (AMMO)</label>
+                      <label class="gx-switch"><input id="opt-hud-ammo" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                    <div class="pers-row">
+                      <label for="cv-crosshair">Прицел (<code>crosshair</code>)</label>
+                      <label class="gx-switch"><input id="cv-crosshair" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                    <div class="pers-row">
+                      <label for="cv-showfps">FPS (<code>cl_showfps</code>)</label>
+                      <label class="gx-switch"><input id="cv-showfps" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                    <div class="pers-row">
+                      <label for="cv-showpos">Position (<code>cl_showpos</code>)</label>
+                      <label class="gx-switch"><input id="cv-showpos" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div class="setting-row">
-                <label data-i18n="upsPos">Позиция UPS спидометра</label>
-                <div class="tabs" id="opt-ups-pos">
-                  <button class="tab-btn active" data-ups="bottom" data-i18n="posBottom">Снизу</button>
-                  <button class="tab-btn" data-ups="crosshair" data-i18n="posCrosshair">У прицела</button>
-                  <button class="tab-btn" data-ups="top" data-i18n="posTop">Сверху</button>
+
+                <!-- Right Live Interactive Preview Canvas -->
+                <div class="pers-preview-col">
+                  <div class="pers-preview-bar">
+                    <div class="pers-zoom-controls">
+                      <button class="topbar-btn" id="pv-zoom-out">−</button>
+                      <span id="pv-zoom-label" class="val-badge" style="min-width:46px;text-align:center;">Fit</span>
+                      <button class="topbar-btn" id="pv-zoom-in">+</button>
+                      <button class="topbar-btn" id="pv-zoom-fit">Fit</button>
+                      <button class="topbar-btn" id="pv-zoom-100">100%</button>
+                    </div>
+                    <span class="item-sub" data-i18n="dragHint">Перетаскивай элементы HUD прямо на превью</span>
+                  </div>
+                  <div class="pers-preview-viewport">
+                    <div id="hud-preview-stage" class="hud-preview-stage">
+                      <img src="assets/hud-preview-bg.webp" alt="HL2 Preview" class="hud-preview-img" draggable="false" />
+                      <div class="pv-hud-el" data-el="hp" id="pv-hp">
+                        <div class="hud-card"><div class="hud-label">HP</div><div class="hud-value">100</div><div class="hud-bar"><div class="hud-bar-fill" style="width:100%"></div></div></div>
+                      </div>
+                      <div class="pv-hud-el" data-el="suit" id="pv-suit">
+                        <div class="hud-card"><div class="hud-label">SUIT</div><div class="hud-value">60</div><div class="hud-bar"><div class="hud-bar-fill hud-bar-accent" style="width:60%"></div></div></div>
+                      </div>
+                      <div class="pv-hud-el" data-el="ups" id="pv-ups">
+                        <div class="hud-card hud-speed-card"><div class="hud-speed-val">412</div><div class="hud-label">UPS</div><div class="hud-bar"><div class="hud-bar-fill hud-bar-accent" style="width:52%"></div></div></div>
+                      </div>
+                      <div class="pv-hud-el" data-el="ammo" id="pv-ammo">
+                        <div class="hud-card"><div class="hud-label">AMMO</div><div class="hud-ammo-vals"><span class="hud-value">45</span><span class="hud-ammo-sep">/</span><span class="hud-ammo-res">162</span><span class="hud-ammo-alt">+3</span></div></div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div class="setting-row">
-                <label for="opt-hud-hp" data-i18n="showHp">Показывать здоровье (HP)</label>
-                <label class="gx-switch"><input id="opt-hud-hp" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-              </div>
-              <div class="setting-row">
-                <label for="opt-hud-suit" data-i18n="showSuit">Показывать энергию костюма (SUIT)</label>
-                <label class="gx-switch"><input id="opt-hud-suit" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-              </div>
-              <div class="setting-row">
-                <label for="opt-hud-ups" data-i18n="showUps">Показывать спидометр (UPS)</label>
-                <label class="gx-switch"><input id="opt-hud-ups" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-              </div>
-              <div class="setting-row">
-                <label for="opt-hud-ammo" data-i18n="showAmmo">Показывать патроны (AMMO)</label>
-                <label class="gx-switch"><input id="opt-hud-ammo" type="checkbox" checked /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-              </div>
-              <h3 class="section-title" style="margin-top:18px;" data-i18n="secEngineHud">Индикаторы движка</h3>
-              <div class="setting-row">
-                <label for="cv-crosshair">Прицел (<code>crosshair</code>)</label>
-                <label class="gx-switch"><input id="cv-crosshair" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-              </div>
-              <div class="setting-row">
-                <label for="cv-showfps">Счётчик FPS (<code>cl_showfps</code>)</label>
-                <label class="gx-switch"><input id="cv-showfps" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
-              </div>
-              <div class="setting-row">
-                <label for="cv-showpos">Позиция и скорость (<code>cl_showpos</code>)</label>
-                <label class="gx-switch"><input id="cv-showpos" type="checkbox" /><span class="gx-switch__track"><span class="gx-switch__thumb"></span></span></label>
               </div>
             </div>
 
@@ -580,31 +644,31 @@
 
     <div id="toast" class="toast hidden"></div>
 
-    <!-- Click-through HLSR-themed In-Game CEF HUD -->
-    <div id="hud-overlay" class="hud-overlay hidden" data-ups-pos="bottom">
-      <div class="hud-group hud-vitals">
+    <!-- Click-through HLSR-themed In-Game CEF HUD (freely positioned by Personalization Studio) -->
+    <div id="hud-overlay" class="hud-overlay hidden">
+      <div class="hud-free-el" id="hud-pos-hp">
         <div class="hud-card" id="hud-hp-card">
           <div class="hud-label">HP</div>
           <div class="hud-value" id="hud-hp">100</div>
           <div class="hud-bar"><div class="hud-bar-fill" id="hud-hp-bar" style="width:100%"></div></div>
         </div>
+      </div>
+      <div class="hud-free-el" id="hud-pos-suit">
         <div class="hud-card hidden" id="hud-armor-card">
           <div class="hud-label">SUIT</div>
           <div class="hud-value" id="hud-armor">0</div>
           <div class="hud-bar"><div class="hud-bar-fill hud-bar-accent" id="hud-armor-bar" style="width:0%"></div></div>
         </div>
       </div>
-
-      <div class="hud-group hud-speed" id="hud-speed-wrap">
+      <div class="hud-free-el" id="hud-pos-ups">
         <div class="hud-card hud-speed-card">
           <div class="hud-speed-val" id="hud-ups">0</div>
           <div class="hud-label">UPS</div>
           <div class="hud-bar"><div class="hud-bar-fill hud-bar-accent" id="hud-ups-bar" style="width:0%"></div></div>
         </div>
       </div>
-
-      <div class="hud-group hud-ammo hidden" id="hud-ammo-card">
-        <div class="hud-card">
+      <div class="hud-free-el" id="hud-pos-ammo">
+        <div class="hud-card hidden" id="hud-ammo-card">
           <div class="hud-label">AMMO</div>
           <div class="hud-ammo-vals">
             <span class="hud-value" id="hud-clip">0</span>

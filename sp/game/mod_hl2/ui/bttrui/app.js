@@ -62,6 +62,13 @@
       scrimDim: 'Затемнение 3D-фона',
       blurStrength: 'Сила размытия (Blur)',
       enableAnim: 'Плавные анимации HLSR',
+      htabColor: 'Цвет HUD',
+      htabElements: 'Элементы',
+      unifiedColor: 'Единый цвет HUD',
+      unifiedColorDesc: 'Здоровье, костюм, спидометр и патроны',
+      quickColor: 'БЫСТРЫЙ ЦВЕТ',
+      resetHud: '↻ Сбросить внешний вид HUD',
+      dragHint: 'Перетаскивай элементы HUD прямо на превью',
       secHudMain: 'CEF HUD',
       hudScale: 'Масштаб HUD',
       hudOpacity: 'Непрозрачность карточек HUD',
@@ -155,6 +162,13 @@
       scrimDim: '3D Background Dimming',
       blurStrength: 'Backdrop Blur Strength',
       enableAnim: 'Smooth HLSR Animations',
+      htabColor: 'HUD color',
+      htabElements: 'Elements',
+      unifiedColor: 'Unified HUD color',
+      unifiedColorDesc: 'Health, suit, speedometer and ammo',
+      quickColor: 'QUICK COLOR',
+      resetHud: '↻ Reset appearance',
+      dragHint: 'Drag HUD elements directly on the preview',
       secHudMain: 'CEF HUD',
       hudScale: 'HUD Scale',
       hudOpacity: 'HUD Card Opacity',
@@ -201,12 +215,22 @@
     animations: true,
     hudScale: 1.0,
     hudAlpha: 0.75,
-    upsPos: 'bottom',
+    hudUnifiedColor: true,
+    hudColorHex: '#FFDC00',
+    hudPos: {
+      hp:   { x: 9,  y: 91 },
+      suit: { x: 20, y: 91 },
+      ups:  { x: 50, y: 91 },
+      ammo: { x: 90, y: 91 },
+    },
     hudShowHp: true,
     hudShowSuit: true,
     hudShowUps: true,
     hudShowAmmo: true,
   };
+
+  const QUICK_COLORS = ['#FFDC00', '#FFFFFF', '#00FF55', '#00E5FF', '#3399FF', '#FF8811', '#FF44AA', '#AA55FF'];
+  let pvZoom = 1.0;
 
   function loadPrefs() {
     try {
@@ -289,16 +313,39 @@
       el.style.webkitBackdropFilter = `blur(${prefs.blurPx}px)`;
     });
 
-    // HUD preferences
+    // HUD preferences (real HUD + live preview)
     const hud = $('#hud-overlay');
-    hud.style.setProperty('--hud-scale', String(prefs.hudScale));
-    hud.style.setProperty('--hud-alpha', String(prefs.hudAlpha));
-    hud.setAttribute('data-ups-pos', prefs.upsPos);
+    const pvStage = $('#hud-preview-stage');
+    const hex = prefs.hudColorHex || '#FFDC00';
+    [hud, pvStage].forEach((el) => {
+      if (!el) return;
+      el.style.setProperty('--hud-scale', String(prefs.hudScale));
+      el.style.setProperty('--hud-alpha', String(prefs.hudAlpha));
+      el.style.setProperty('--hud-color', hex);
+      el.classList.toggle('unified-color', !!prefs.hudUnifiedColor);
+    });
+
+    const pos = prefs.hudPos || DEFAULT_PREFS.hudPos;
+    ['hp', 'suit', 'ups', 'ammo'].forEach((k) => {
+      const p = pos[k] || DEFAULT_PREFS.hudPos[k];
+      const realEl = $(`#hud-pos-${k}`);
+      if (realEl) { realEl.style.left = `${p.x}%`; realEl.style.top = `${p.y}%`; }
+      const pvEl = $(`#pv-${k}`);
+      if (pvEl) {
+        pvEl.style.left = `${p.x}%`;
+        pvEl.style.top = `${p.y}%`;
+        pvEl.style.transform = `translate(-50%, -50%) scale(${(0.55 * prefs.hudScale).toFixed(3)})`;
+      }
+    });
+
+    if ($('#pv-hp')) $('#pv-hp').classList.toggle('hidden', !prefs.hudShowHp);
+    if ($('#pv-suit')) $('#pv-suit').classList.toggle('hidden', !prefs.hudShowSuit);
+    if ($('#pv-ups')) $('#pv-ups').classList.toggle('hidden', !prefs.hudShowUps);
+    if ($('#pv-ammo')) $('#pv-ammo').classList.toggle('hidden', !prefs.hudShowAmmo);
 
     // Sync active buttons
     $$('#ui-style-tabs .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.style === prefs.uiStyle));
     $$('#opt-sidebar-pos .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.pos === prefs.sidebarPos));
-    $$('#opt-ups-pos .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.ups === prefs.upsPos));
 
     // Sync home view visibility for HLSR vs Classic VGUI2
     if (activeView === 'home') {
@@ -307,6 +354,8 @@
     }
 
     renderThemePicker();
+    renderQuickColors();
+    syncColorInputsFromHex(hex);
     updateHudUi();
   }
 
@@ -391,7 +440,7 @@
       $('#hud-armor-bar').style.width = `${Math.min(100, ar)}%`;
     }
 
-    $('#hud-speed-wrap').classList.toggle('hidden', !prefs.hudShowUps);
+    $('#hud-pos-ups').classList.toggle('hidden', !prefs.hudShowUps);
     if (prefs.hudShowUps) {
       const ups = Math.max(0, h.speed || 0);
       $('#hud-ups').textContent = String(ups);
@@ -787,7 +836,6 @@
     });
     $('#btn-mydemos').addEventListener('click', () => window.bttrui.openMyDemos());
     $('#btn-bonus-maps').addEventListener('click', () => window.bttrui.openNative('OpenBonusMapsDialog'));
-    $('#btn-legacy-vgui-opts').addEventListener('click', () => window.bttrui.openNative('OpenOptionsDialog'));
 
     // Classic VGUI2 menu actions
     $('#cl-resume').addEventListener('click', () => window.bttrui.menuCmd('ResumeGame'));
@@ -877,7 +925,48 @@
     });
     $('#opt-anim').addEventListener('change', (e) => { prefs.animations = e.target.checked; savePrefs(); applyPrefsToDom(); });
 
-    // HUD customization
+    // HUD Personalization Studio
+    $$('#hud-subtabs .pers-subtab').forEach((b) => b.addEventListener('click', () => {
+      $$('#hud-subtabs .pers-subtab').forEach((x) => x.classList.toggle('active', x === b));
+      $('#htab-color').classList.toggle('hidden', b.dataset.htab !== 'color');
+      $('#htab-elements').classList.toggle('hidden', b.dataset.htab !== 'elements');
+    }));
+    $('#opt-hud-unified').checked = !!prefs.hudUnifiedColor;
+    $('#opt-hud-unified').addEventListener('change', (e) => {
+      prefs.hudUnifiedColor = e.target.checked; savePrefs(); applyPrefsToDom();
+    });
+    $('#hud-hex').addEventListener('change', (e) => {
+      const v = e.target.value.trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(v)) { prefs.hudColorHex = v.toUpperCase(); savePrefs(); applyPrefsToDom(); }
+    });
+    ['#hud-r', '#hud-g', '#hud-b'].forEach((sel) => $(sel).addEventListener('input', () => {
+      const clamp = (n) => Math.max(0, Math.min(255, parseInt(n, 10) || 0));
+      const r = clamp($('#hud-r').value), g = clamp($('#hud-g').value), bl = clamp($('#hud-b').value);
+      const hex = '#' + [r, g, bl].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+      prefs.hudColorHex = hex; savePrefs(); applyPrefsToDom();
+    }));
+    $('#btn-reset-hud').addEventListener('click', () => {
+      prefs.hudUnifiedColor = DEFAULT_PREFS.hudUnifiedColor;
+      prefs.hudColorHex = DEFAULT_PREFS.hudColorHex;
+      prefs.hudScale = DEFAULT_PREFS.hudScale;
+      prefs.hudAlpha = DEFAULT_PREFS.hudAlpha;
+      prefs.hudPos = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudPos));
+      prefs.hudShowHp = prefs.hudShowSuit = prefs.hudShowUps = prefs.hudShowAmmo = true;
+      savePrefs(); applyPrefsToDom(); loadSettings();
+    });
+    const setPvZoom = (z, label) => {
+      pvZoom = Math.max(0.5, Math.min(1.8, z));
+      $('#hud-preview-stage').style.transform = `scale(${pvZoom.toFixed(2)})`;
+      $('#pv-zoom-label').textContent = label || `${Math.round(pvZoom * 100)}%`;
+    };
+    $('#pv-zoom-out').addEventListener('click', () => setPvZoom(pvZoom - 0.15));
+    $('#pv-zoom-in').addEventListener('click', () => setPvZoom(pvZoom + 0.15));
+    $('#pv-zoom-fit').addEventListener('click', () => setPvZoom(1.0, 'Fit'));
+    $('#pv-zoom-100').addEventListener('click', () => setPvZoom(1.0, '100%'));
+
+    initColorWheel();
+    initDraggableHudPreview();
+
     bindCvarToggle('#cv-cef-hud', 'gh_cef_hud');
     bindSlider('#opt-hud-scale', '#track-hud-scale', '#val-hud-scale', (v) => `${Math.round(parseFloat(v) * 100)}%`, (v) => {
       prefs.hudScale = parseFloat(v); savePrefs(); applyPrefsToDom();
@@ -885,9 +974,6 @@
     bindSlider('#opt-hud-alpha', '#track-hud-alpha', '#val-hud-alpha', (v) => `${Math.round(parseFloat(v) * 100)}%`, (v) => {
       prefs.hudAlpha = parseFloat(v); savePrefs(); applyPrefsToDom();
     });
-    $$('#opt-ups-pos .tab-btn').forEach((b) => b.addEventListener('click', () => {
-      prefs.upsPos = b.dataset.ups; savePrefs(); applyPrefsToDom();
-    }));
     $('#opt-hud-hp').addEventListener('change', (e) => { prefs.hudShowHp = e.target.checked; savePrefs(); applyPrefsToDom(); });
     $('#opt-hud-suit').addEventListener('change', (e) => { prefs.hudShowSuit = e.target.checked; savePrefs(); applyPrefsToDom(); });
     $('#opt-hud-ups').addEventListener('change', (e) => { prefs.hudShowUps = e.target.checked; savePrefs(); applyPrefsToDom(); });
@@ -945,6 +1031,107 @@
     bindCvarToggle('#cv-opt-sound', 'gh_optimize_soundscapes');
     bindCvarToggle('#cv-opt-ambient', 'gh_optimize_ambient');
     bindCvarToggle('#cv-opt-lightmaps', 'gh_optimize_lightmaps');
+  }
+
+  function renderQuickColors() {
+    const box = $('#hud-quick-colors');
+    if (!box) return;
+    box.innerHTML = '';
+    QUICK_COLORS.forEach((hex) => {
+      const b = document.createElement('button');
+      b.className = 'qcolor-btn' + (hex.toUpperCase() === (prefs.hudColorHex || '').toUpperCase() ? ' active' : '');
+      b.style.background = hex;
+      b.title = hex;
+      b.addEventListener('click', () => {
+        prefs.hudColorHex = hex;
+        savePrefs();
+        applyPrefsToDom();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function syncColorInputsFromHex(hex) {
+    const clean = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toUpperCase() : '#FFDC00';
+    if ($('#hud-hex') && document.activeElement !== $('#hud-hex')) $('#hud-hex').value = clean;
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    if ($('#hud-r') && document.activeElement !== $('#hud-r')) $('#hud-r').value = String(r);
+    if ($('#hud-g') && document.activeElement !== $('#hud-g')) $('#hud-g').value = String(g);
+    if ($('#hud-b') && document.activeElement !== $('#hud-b')) $('#hud-b').value = String(b);
+  }
+
+  function initColorWheel() {
+    const canvas = $('#hud-color-wheel');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height, cx = w / 2, cy = h / 2, rad = w / 2;
+    const img = ctx.createImageData(w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = x - cx, dy = y - cy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist <= rad) {
+          const hue = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+          const sat = Math.min(1, dist / rad);
+          const c = sat, hh = hue / 60, xx = c * (1 - Math.abs((hh % 2) - 1)), m = 1 - c;
+          let r = 0, g = 0, b = 0;
+          if (hh < 1) { r = c; g = xx; }
+          else if (hh < 2) { r = xx; g = c; }
+          else if (hh < 3) { g = c; b = xx; }
+          else if (hh < 4) { g = xx; b = c; }
+          else if (hh < 5) { r = xx; b = c; }
+          else { r = c; b = xx; }
+          const idx = (y * w + x) * 4;
+          img.data[idx] = Math.round((r + m) * 255);
+          img.data[idx + 1] = Math.round((g + m) * 255);
+          img.data[idx + 2] = Math.round((b + m) * 255);
+          img.data[idx + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    let picking = false;
+    const pick = (ev) => {
+      const rc = canvas.getBoundingClientRect();
+      const px = Math.max(0, Math.min(w - 1, Math.round(((ev.clientX - rc.left) / rc.width) * w)));
+      const py = Math.max(0, Math.min(h - 1, Math.round(((ev.clientY - rc.top) / rc.height) * h)));
+      const d = ctx.getImageData(px, py, 1, 1).data;
+      if (d[3] === 0) return;
+      const hex = '#' + [d[0], d[1], d[2]].map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase();
+      prefs.hudColorHex = hex;
+      savePrefs();
+      applyPrefsToDom();
+    };
+    canvas.addEventListener('pointerdown', (e) => { picking = true; canvas.setPointerCapture(e.pointerId); pick(e); });
+    canvas.addEventListener('pointermove', (e) => { if (picking) pick(e); });
+    canvas.addEventListener('pointerup', () => { picking = false; });
+  }
+
+  function initDraggableHudPreview() {
+    const stage = $('#hud-preview-stage');
+    if (!stage) return;
+    $$('.pv-hud-el').forEach((el) => {
+      let dragging = false;
+      el.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        el.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const rc = stage.getBoundingClientRect();
+        const x = Math.max(5, Math.min(95, ((e.clientX - rc.left) / rc.width) * 100));
+        const y = Math.max(6, Math.min(94, ((e.clientY - rc.top) / rc.height) * 100));
+        if (!prefs.hudPos) prefs.hudPos = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudPos));
+        prefs.hudPos[el.dataset.el] = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+        savePrefs();
+        applyPrefsToDom();
+      });
+      el.addEventListener('pointerup', () => { dragging = false; });
+    });
   }
 
   async function init() {
