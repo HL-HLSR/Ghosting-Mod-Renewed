@@ -575,6 +575,8 @@ public:
 		GhEpisodes_Query( m_Avail );
 		m_pSocial[0] = new CGhSocialIcon( this, "GhMenuDiscord", g_GhSocialIconDiscord, GH_NOTICE_URL_DISCORD_INDEX );
 		m_pSocial[1] = new CGhSocialIcon( this, "GhMenuGitHub", g_GhSocialIconGitHub, GH_NOTICE_URL_GITHUB_INDEX );
+		m_pCefToggleBtn = new CGhAnnivMenuButton( this, "GhMenuCefToggle", L"HLSR UI", "gh_enable_cef_ui" );
+		m_pCefToggleBtn->AddActionSignalTarget( this );
 		RebuildItems();
 		UpdateBoundsAndVisibility();
 	}
@@ -863,6 +865,10 @@ public:
 				SwitchCategory( GH_CAT_EP2 );
 			else
 				GhEpisodes_SwitchTo( GH_EXPANSION_EP2 );
+		}
+		else if ( Q_strcmp( command, "gh_enable_cef_ui" ) == 0 )
+		{
+			engine->ClientCmd_Unrestricted( "gh_cef_ui 1\n" );
 		}
 		else if ( Q_strcmp( command, "gh_servers" ) == 0 )
 		{
@@ -1270,6 +1276,17 @@ private:
 		const int iconSize = Scale( 13 );
 		for ( int i = 0; i < ARRAYSIZE( m_pSocial ); ++i )
 			m_pSocial[i]->SetBounds( x + i * ( iconSize + Scale( 8 ) ), screenH - bottomMargin + ( bottomMargin - iconSize ) / 2, iconSize, iconSize );
+
+		// Bottom-left "HLSR UI" button right beside the Discord/GitHub icons to re-enable CEF UI.
+		if ( m_pCefToggleBtn )
+		{
+			const int cefH = Scale( 20 );
+			const int cefX = Scale( 14 );
+			const int cefW = ( x - cefX - Scale( 10 ) > Scale( 64 ) ) ? ( x - cefX - Scale( 10 ) ) : Scale( 64 );
+			const int cefY = screenH - bottomMargin + ( bottomMargin - cefH ) / 2;
+			m_pCefToggleBtn->SetBounds( cefX, cefY, cefW, cefH );
+			m_pCefToggleBtn->SetVisible( true );
+		}
 	}
 
 	void MoveSelection( int delta )
@@ -1303,6 +1320,8 @@ private:
 		}
 		for ( int i = 0; i < ARRAYSIZE( m_pSocial ); ++i )
 			m_pSocial[i]->SetAlpha( nAlpha );
+		if ( m_pCefToggleBtn )
+			m_pCefToggleBtn->SetAlpha( nAlpha );
 	}
 
 	void ResetFade( float flDuration )
@@ -1482,6 +1501,7 @@ private:
 
 	CUtlVector<MenuEntry_t> m_Items;
 	CGhSocialIcon *m_pSocial[2];	// Discord, GitHub
+	CGhAnnivMenuButton *m_pCefToggleBtn;
 	DHANDLE<QueryBox> m_hConfirmMainMenu;
 };
 
