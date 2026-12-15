@@ -626,7 +626,7 @@ button, input {
 }
 .btn-danger:hover { background: rgba(224, 69, 90, 0.36); }
 
-/* Chapters Grid */
+/* Chapters Grid with official HL2 chapter thumbnails */
 .chapters-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -634,7 +634,7 @@ button, input {
 }
 
 .chapter-card {
-  padding: 18px 20px;
+  padding: 0;
   border-radius: var(--l-radius-sm);
   background: rgba(var(--l-panel-rgb), 0.58);
   border: 1px solid var(--l-border);
@@ -643,8 +643,51 @@ button, input {
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  overflow: hidden;
   transition: border-color 0.16s, background 0.16s, transform 0.12s;
+}
+
+.chapter-thumb-wrap {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #090b0f;
+}
+
+.chapter-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.22s var(--l-ease);
+}
+
+.chapter-card:hover .chapter-thumb {
+  transform: scale(1.04);
+}
+
+.chapter-card-meta {
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.save-card-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.save-thumb {
+  width: 128px;
+  height: 72px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--l-border-strong);
+  background: #0a0c10;
 }
 
 .chapter-card:hover {
@@ -1592,12 +1635,81 @@ button, input {
 }
 .launcher-root[data-ui-style="classic"] .content-sheet {
   margin: 44px auto;
-  max-width: 1120px;
+  max-width: 1040px;
   width: calc(100% - 88px);
-  background: rgba(24, 24, 24, 0.90) !important;
-  border: 1px solid rgba(255, 255, 255, 0.22) !important;
-  border-radius: 6px !important;
+  background: rgba(32, 32, 32, 0.92) !important;
+  border: 1px solid rgba(150, 150, 150, 0.42) !important;
+  border-radius: 4px !important;
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.72) !important;
   backdrop-filter: none !important;
+}
+.launcher-root[data-ui-style="classic"] .sheet-header {
+  padding: 12px 18px;
+  background: rgba(46, 46, 46, 0.92);
+  border-bottom: 1px solid rgba(120, 120, 120, 0.32);
+}
+.launcher-root[data-ui-style="classic"] .sheet-header h2 {
+  font-family: "GorDIN", "Verdana", sans-serif;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #e4e4e4;
+}
+.launcher-root[data-ui-style="classic"] .settings-split {
+  flex-direction: column;
+}
+.launcher-root[data-ui-style="classic"] .settings-nav {
+  width: 100%;
+  flex-direction: row;
+  flex-wrap: wrap;
+  padding: 8px 14px 0;
+  border-right: none;
+  border-bottom: 1px solid rgba(120, 120, 120, 0.35);
+  background: rgba(24, 24, 24, 0.85);
+  gap: 4px;
+}
+.launcher-root[data-ui-style="classic"] .snav-btn {
+  width: auto;
+  padding: 8px 14px;
+  border-radius: 3px 3px 0 0;
+  border: 1px solid rgba(120, 120, 120, 0.3);
+  border-bottom: none;
+  background: rgba(44, 44, 44, 0.7);
+  color: #b8b8b8;
+  font-size: 13px;
+}
+.launcher-root[data-ui-style="classic"] .snav-btn.active {
+  background: rgba(68, 68, 68, 0.95);
+  color: #ffffff;
+  border-color: rgba(170, 170, 170, 0.55);
+}
+.launcher-root[data-ui-style="classic"] .chapters-grid {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.launcher-root[data-ui-style="classic"] .chapter-card,
+.launcher-root[data-ui-style="classic"] .list-card,
+.launcher-root[data-ui-style="classic"] .setting-row {
+  border-radius: 3px;
+  background: rgba(44, 44, 44, 0.78);
+  border: 1px solid rgba(120, 120, 120, 0.3);
+}
+.launcher-root[data-ui-style="classic"] .btn-primary,
+.launcher-root[data-ui-style="classic"] .btn-secondary,
+.launcher-root[data-ui-style="classic"] .btn-danger,
+.launcher-root[data-ui-style="classic"] .topbar-btn {
+  border-radius: 3px;
+  background: rgba(66, 66, 66, 0.9);
+  border: 1px solid rgba(145, 145, 145, 0.45);
+  color: #efefef;
+}
+.launcher-root[data-ui-style="classic"] .btn-primary:hover,
+.launcher-root[data-ui-style="classic"] .btn-secondary:hover,
+.launcher-root[data-ui-style="classic"] .topbar-btn:hover {
+  background: rgba(96, 96, 96, 0.95);
+  color: #ffffff;
 }
 
 .classic-vgui2 {

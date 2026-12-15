@@ -789,6 +789,84 @@ static bool IsSafeSaveName( const std::string &name )
 	return name.find( ".." ) == std::string::npos;
 }
 
+static std::string Base64Encode( const unsigned char *data, size_t len )
+{
+	static const char kTbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string out;
+	out.reserve( ( ( len + 2 ) / 3 ) * 4 );
+	for ( size_t i = 0; i < len; i += 3 )
+	{
+		unsigned int v = static_cast<unsigned int>( data[i] ) << 16;
+		if ( i + 1 < len ) v |= static_cast<unsigned int>( data[i + 1] ) << 8;
+		if ( i + 2 < len ) v |= static_cast<unsigned int>( data[i + 2] );
+		out.push_back( kTbl[( v >> 18 ) & 0x3F] );
+		out.push_back( kTbl[( v >> 12 ) & 0x3F] );
+		out.push_back( ( i + 1 < len ) ? kTbl[( v >> 6 ) & 0x3F] : '=' );
+		out.push_back( ( i + 2 < len ) ? kTbl[v & 0x3F] : '=' );
+	}
+	return out;
+}
+
+// Converts Source's uncompressed 24/32-bit save .tga thumbnail into a data:image/bmp;base64 URI
+static std::string LoadSaveTgaAsDataUri( const std::wstring &tgaPath )
+{
+	std::ifstream in( tgaPath.c_str(), std::ios::binary );
+	if ( !in.is_open() ) return std::string();
+	std::vector<unsigned char> raw( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+	if ( raw.size() < 18 ) return std::string();
+	const unsigned char idLen = raw[0];
+	const unsigned char imgType = raw[2];
+	if ( imgType != 2 ) return std::string(); // uncompressed true-color only
+	const int w = raw[12] | ( raw[13] << 8 );
+	const int h = raw[14] | ( raw[15] << 8 );
+	const int bpp = raw[16];
+	const unsigned char desc = raw[17];
+	if ( w <= 0 || h <= 0 || w > 512 || h > 512 || ( bpp != 24 && bpp != 32 ) ) return std::string();
+	const size_t bytesPerPx = static_cast<size_t>( bpp / 8 );
+	const size_t srcOff = 18 + idLen;
+	if ( raw.size() < srcOff + static_cast<size_t>( w ) * static_cast<size_t>( h ) * bytesPerPx ) return std::string();
+
+	const size_t dstRowBytes = ( ( static_cast<size_t>( w ) * 3 + 3 ) & ~static_cast<size_t>( 3 ) );
+	const size_t pixSize = dstRowBytes * static_cast<size_t>( h );
+	const size_t fileSize = 54 + pixSize;
+	std::vector<unsigned char> bmp( fileSize, 0 );
+	// BITMAPFILEHEADER (14 bytes)
+	bmp[0] = 'B'; bmp[1] = 'M';
+	bmp[2] = static_cast<unsigned char>( fileSize & 0xFF );
+	bmp[3] = static_cast<unsigned char>( ( fileSize >> 8 ) & 0xFF );
+	bmp[4] = static_cast<unsigned char>( ( fileSize >> 16 ) & 0xFF );
+	bmp[5] = static_cast<unsigned char>( ( fileSize >> 24 ) & 0xFF );
+	bmp[10] = 54;
+	// BITMAPINFOHEADER (40 bytes)
+	bmp[14] = 40;
+	bmp[18] = static_cast<unsigned char>( w & 0xFF );
+	bmp[19] = static_cast<unsigned char>( ( w >> 8 ) & 0xFF );
+	bmp[22] = static_cast<unsigned char>( h & 0xFF );
+	bmp[23] = static_cast<unsigned char>( ( h >> 8 ) & 0xFF );
+	bmp[26] = 1;  // planes
+	bmp[28] = 24; // 24-bit BGR
+	bmp[34] = static_cast<unsigned char>( pixSize & 0xFF );
+	bmp[35] = static_cast<unsigned char>( ( pixSize >> 8 ) & 0xFF );
+	bmp[36] = static_cast<unsigned char>( ( pixSize >> 16 ) & 0xFF );
+	bmp[37] = static_cast<unsigned char>( ( pixSize >> 24 ) & 0xFF );
+
+	const bool topDown = ( desc & 0x20 ) != 0;
+	for ( int y = 0; y < h; ++y )
+	{
+		// BMP rows are bottom-up
+		const int srcY = topDown ? ( h - 1 - y ) : y;
+		const unsigned char *srcRow = &raw[srcOff + static_cast<size_t>( srcY ) * static_cast<size_t>( w ) * bytesPerPx];
+		unsigned char *dstRow = &bmp[54 + static_cast<size_t>( y ) * dstRowBytes];
+		for ( int x = 0; x < w; ++x )
+		{
+			dstRow[x * 3 + 0] = srcRow[x * bytesPerPx + 0];
+			dstRow[x * 3 + 1] = srcRow[x * bytesPerPx + 1];
+			dstRow[x * 3 + 2] = srcRow[x * bytesPerPx + 2];
+		}
+	}
+	return "data:image/bmp;base64," + Base64Encode( &bmp[0], bmp.size() );
+}
+
 static std::string ReadSmallTextFile( const std::wstring &path )
 {
 	std::ifstream in( path.c_str(), std::ios::binary );
@@ -1759,9 +1837,15 @@ private:
 		for ( size_t i = 0; i < saves.size(); ++i )
 		{
 			if ( i > 0 ) os << ",";
+			std::string thumb;
+			if ( i < 40 ) // cap base64 thumbnails to top 40 most recent saves for instant load
+			{
+				thumb = LoadSaveTgaAsDataUri( m_modDir + L"\\save\\" + Utf8ToWide( saves[i].name ) + L".tga" );
+			}
 			os << "{\"name\":" << JsonQuote( saves[i].name )
 			   << ",\"sizeBytes\":" << saves[i].sizeBytes
-			   << ",\"modified\":" << JsonQuote( saves[i].modified ) << "}";
+			   << ",\"modified\":" << JsonQuote( saves[i].modified )
+			   << ",\"thumb\":" << JsonQuote( thumb ) << "}";
 		}
 		os << "]";
 		return os.str();

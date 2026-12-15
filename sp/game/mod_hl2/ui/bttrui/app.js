@@ -544,9 +544,13 @@
       const btn = document.createElement('button');
       btn.className = 'chapter-card';
       btn.innerHTML = `
-        <span class="chapter-num">${t('chapterPrefix')} ${ch.number}</span>
-        <span class="chapter-title">${lang === 'ru' ? ch.titleRu : ch.titleEn}</span>
-        <span class="chapter-map">${ch.map}</span>
+        <div class="chapter-thumb-wrap">
+          <img class="chapter-thumb" src="assets/chapters/chapter${ch.number}.png" alt="${ch.titleEn}" loading="lazy" />
+        </div>
+        <div class="chapter-card-meta">
+          <span class="chapter-num">${t('chapterPrefix')} ${ch.number}</span>
+          <span class="chapter-title">${lang === 'ru' ? ch.titleRu : ch.titleEn}</span>
+        </div>
       `;
       btn.addEventListener('click', () => window.bttrui.cmd(`map ${ch.map}`));
       grid.appendChild(btn);
@@ -577,11 +581,15 @@
     el.innerHTML = '';
     list.forEach((sv) => {
       const row = document.createElement('div');
-      row.className = 'list-card';
+      row.className = 'list-card save-card';
+      const thumbSrc = sv.thumb || 'assets/hud-preview-bg.webp';
       row.innerHTML = `
-        <div>
-          <div class="item-title">${sv.name}</div>
-          <div class="item-sub">${sv.modified} · ${formatSize(sv.sizeBytes)}</div>
+        <div class="save-card-left">
+          <img class="save-thumb" src="${thumbSrc}" alt="${sv.name}" loading="lazy" />
+          <div>
+            <div class="item-title">${sv.name}</div>
+            <div class="item-sub">${sv.modified} · ${formatSize(sv.sizeBytes)}</div>
+          </div>
         </div>
         <div style="display:flex;gap:8px;">
           <button class="btn-primary" data-load="1">${t('load')}</button>
