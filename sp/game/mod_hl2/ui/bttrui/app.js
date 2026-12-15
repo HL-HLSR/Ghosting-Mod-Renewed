@@ -550,11 +550,39 @@
     }
   }
 
+  let lastBlurPayload = '';
+  function syncNativeHudBlur() {
+    if (!window.chrome || !window.chrome.webview) return;
+    const isHud = !!state.hudMode;
+    const blurPx = Math.round(Number(prefs.hudBlur) || 0);
+    let payload = '0|';
+    if (isHud && blurPx > 0) {
+      const dpr = window.devicePixelRatio || 1;
+      const rects = [];
+      $$('#hud-overlay .hud-card, #hud-overlay .wepsel-bucket').forEach((el) => {
+        if (el.offsetParent === null) return;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 2 || r.height <= 2) return;
+        const cs = getComputedStyle(el);
+        const rad = Math.round((parseFloat(cs.borderTopLeftRadius) || 12) * dpr);
+        rects.push(`${Math.round(r.left * dpr)},${Math.round(r.top * dpr)},${Math.round(r.width * dpr)},${Math.round(r.height * dpr)},${rad}`);
+      });
+      payload = rects.length ? `${blurPx}|${rects.join(';')}` : '0|';
+    }
+    if (payload !== lastBlurPayload) {
+      lastBlurPayload = payload;
+      window.chrome.webview.postMessage({ type: 'hudBlurRects', value: payload });
+    }
+  }
+
   function updateHudUi() {
     const isHud = !!state.hudMode;
     $('#app').classList.toggle('is-hud-mode', isHud);
     $('#hud-overlay').classList.toggle('hidden', !isHud);
-    if (!isHud || !state.hud) return;
+    if (!isHud || !state.hud) {
+      syncNativeHudBlur();
+      return;
+    }
 
     const h = state.hud;
     $('#hud-hp-card').classList.toggle('hidden', !prefs.hudShowHp);
@@ -591,6 +619,7 @@
     }
 
     renderWeaponSelection(h);
+    syncNativeHudBlur();
   }
 
   function updateStateUi() {
@@ -1428,14 +1457,15 @@
         ? `<div class="hud-card" style="min-width:auto;padding:8px 14px;"><div class="hud-custom-text">${w.text}</div></div>`
         : `<div class="hud-custom-text">${w.text}</div>`;
 
+      let realEl = null;
       if (realLayer) {
-        const el = document.createElement('div');
-        el.className = 'hud-free-el';
-        el.style.left = `${w.x}%`;
-        el.style.top = `${w.y}%`;
-        el.style.transform = `translate(-50%, -50%) scale(${sc.toFixed(3)})`;
-        el.innerHTML = inner;
-        realLayer.appendChild(el);
+        realEl = document.createElement('div');
+        realEl.className = 'hud-free-el';
+        realEl.style.left = `${w.x}%`;
+        realEl.style.top = `${w.y}%`;
+        realEl.style.transform = `translate(-50%, -50%) scale(${sc.toFixed(3)})`;
+        realEl.innerHTML = inner;
+        realLayer.appendChild(realEl);
       }
 
       if (pvLayer && stage) {
@@ -1456,9 +1486,20 @@
           const rc = stage.getBoundingClientRect();
           w.x = Math.max(5, Math.min(95, Math.round((((e.clientX - rc.left) / rc.width) * 100) * 10) / 10));
           w.y = Math.max(6, Math.min(94, Math.round((((e.clientY - rc.top) / rc.height) * 100) * 10) / 10));
-          savePrefs(); applyPrefsToDom();
+          pv.style.left = `${w.x}%`;
+          pv.style.top = `${w.y}%`;
+          if (realEl) {
+            realEl.style.left = `${w.x}%`;
+            realEl.style.top = `${w.y}%`;
+          }
         });
-        pv.addEventListener('pointerup', () => { dragging = false; });
+        pv.addEventListener('pointerup', () => {
+          if (!dragging) return;
+          dragging = false;
+          savePrefs();
+          syncNativeHudBlur();
+        });
+        pv.addEventListener('pointercancel', () => { dragging = false; });
 
         const corner = pv.querySelector('.pv-resize-corner');
         let scaling = false, sx = 0, sy = 0, s0 = 1;
@@ -1469,9 +1510,19 @@
         corner.addEventListener('pointermove', (e) => {
           if (!scaling) return;
           w.scale = Math.max(0.5, Math.min(2.5, Math.round((s0 + ((e.clientX - sx) + (e.clientY - sy)) / 120) * 20) / 20));
-          savePrefs(); applyPrefsToDom();
+          const curSc = w.scale * prefs.hudScale;
+          pv.style.transform = `translate(-50%, -50%) scale(${(0.55 * curSc).toFixed(3)})`;
+          if (realEl) {
+            realEl.style.transform = `translate(-50%, -50%) scale(${curSc.toFixed(3)})`;
+          }
         });
-        corner.addEventListener('pointerup', () => { scaling = false; });
+        corner.addEventListener('pointerup', () => {
+          if (!scaling) return;
+          scaling = false;
+          savePrefs();
+          syncNativeHudBlur();
+        });
+        corner.addEventListener('pointercancel', () => { scaling = false; });
 
         pvLayer.appendChild(pv);
       }
@@ -1502,6 +1553,8 @@
       onEngineState(st);
     }
   }
+
+  window.addEventListener('resize', () => { lastBlurPayload = ''; syncNativeHudBlur(); });
 
   init();
 })();

@@ -538,7 +538,21 @@ struct DwmMargins {
 	int cyBottomHeight;
 };
 
+struct WcaAccentPolicy {
+	int AccentState;
+	int AccentFlags;
+	unsigned int GradientColor;
+	int AnimationId;
+};
+
+struct WcaAttribData {
+	int Attrib;
+	void *pvData;
+	size_t cbData;
+};
+
 typedef HRESULT (WINAPI *FnDwmExtendFrameIntoClientArea)( HWND, const DwmMargins * );
+typedef BOOL (WINAPI *FnSetWindowCompositionAttribute)( HWND, WcaAttribData * );
 typedef HRESULT (STDAPICALLTYPE *FnCreateCoreWebView2EnvironmentWithOptions)(
 	PCWSTR browserExecutableFolder,
 	PCWSTR userDataFolder,
@@ -549,6 +563,7 @@ static HMODULE s_hWebView2Loader = NULL;
 static FnCreateCoreWebView2EnvironmentWithOptions s_pfnCreateWebView2Env = NULL;
 static HMODULE s_hDwmApi = NULL;
 static FnDwmExtendFrameIntoClientArea s_pfnDwmExtendFrame = NULL;
+static FnSetWindowCompositionAttribute s_pfnSetWindowCompositionAttribute = NULL;
 
 static void EnsureDwmLoaded()
 {
@@ -560,6 +575,42 @@ static void EnsureDwmLoaded()
 			s_pfnDwmExtendFrame = reinterpret_cast<FnDwmExtendFrameIntoClientArea>(
 				GetProcAddress( s_hDwmApi, "DwmExtendFrameIntoClientArea" ) );
 		}
+	}
+	if ( !s_pfnSetWindowCompositionAttribute )
+	{
+		HMODULE hUser32 = GetModuleHandleW( L"user32.dll" );
+		if ( hUser32 )
+		{
+			s_pfnSetWindowCompositionAttribute = reinterpret_cast<FnSetWindowCompositionAttribute>(
+				GetProcAddress( hUser32, "SetWindowCompositionAttribute" ) );
+		}
+	}
+}
+
+static const wchar_t *kCefBlurClass = L"GhCefHudBlurWindow";
+static bool s_bBlurClassReg = false;
+
+static LRESULT CALLBACK CefBlurWndProc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+{
+	switch ( msg )
+	{
+	case WM_NCHITTEST:
+		return HTTRANSPARENT;
+	case WM_MOUSEACTIVATE:
+		return MA_NOACTIVATE;
+	case WM_ERASEBKGND:
+		return 1;
+	case WM_PAINT:
+	{
+		PAINTSTRUCT ps;
+		HDC hdc = BeginPaint( hwnd, &ps );
+		if ( hdc )
+			FillRect( hdc, &ps.rcPaint, static_cast<HBRUSH>( GetStockObject( BLACK_BRUSH ) ) );
+		EndPaint( hwnd, &ps );
+		return 0;
+	}
+	default:
+		return DefWindowProcW( hwnd, msg, wp, lp );
 	}
 }
 
@@ -1158,6 +1209,8 @@ public:
 		: m_pGameUI( NULL )
 		, m_gameHwnd( NULL )
 		, m_hostHwnd( NULL )
+		, m_blurHwnd( NULL )
+		, m_bHasBlurRegion( false )
 		, m_env( NULL )
 		, m_controller( NULL )
 		, m_webview( NULL )
@@ -1359,6 +1412,7 @@ public:
 		if ( m_controller ) { m_controller->Close(); m_controller->Release(); m_controller = NULL; }
 		if ( m_webview ) { m_webview->Release(); m_webview = NULL; }
 		if ( m_env ) { m_env->Release(); m_env = NULL; }
+		if ( m_blurHwnd ) { DestroyWindow( m_blurHwnd ); m_blurHwnd = NULL; }
 		if ( m_hostHwnd ) { DestroyWindow( m_hostHwnd ); m_hostHwnd = NULL; }
 	}
 
@@ -1626,6 +1680,10 @@ private:
 		{
 			m_lastScreenRect = screenRc;
 			SetWindowPos( m_hostHwnd, NULL, topLeft.x, topLeft.y, w, h, SWP_NOZORDER | SWP_NOACTIVATE );
+			if ( m_blurHwnd && m_mode == CEF_MODE_HUD && m_bHasBlurRegion )
+			{
+				SetWindowPos( m_blurHwnd, m_hostHwnd, topLeft.x, topLeft.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW );
+			}
 		}
 
 		if ( m_controller )
@@ -1657,6 +1715,7 @@ private:
 
 		if ( newMode == CEF_MODE_MENU )
 		{
+			if ( m_blurHwnd ) ShowWindow( m_blurHwnd, SW_HIDE );
 			// Interactive menu mode: remove click-through flags
 			exStyle &= ~( WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_LAYERED );
 			SetWindowLongPtrW( m_hostHwnd, GWL_EXSTYLE, exStyle );
@@ -1680,12 +1739,20 @@ private:
 			SyncPopupBounds();
 			SetWindowPos( m_hostHwnd, NULL, 0, 0, 0, 0,
 				SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW );
+			if ( m_blurHwnd && m_bHasBlurRegion )
+			{
+				int bw = m_lastScreenRect.right - m_lastScreenRect.left;
+				int bh = m_lastScreenRect.bottom - m_lastScreenRect.top;
+				if ( bw > 0 && bh > 0 )
+					SetWindowPos( m_blurHwnd, m_hostHwnd, m_lastScreenRect.left, m_lastScreenRect.top, bw, bh, SWP_NOACTIVATE | SWP_SHOWWINDOW );
+			}
 			m_controller->put_IsVisible( TRUE );
 			if ( prevMode == CEF_MODE_MENU )
 				ReturnFocusToGame();
 		}
 		else // CEF_MODE_HIDDEN
 		{
+			if ( m_blurHwnd ) ShowWindow( m_blurHwnd, SW_HIDE );
 			m_controller->put_IsVisible( FALSE );
 			ShowWindow( m_hostHwnd, SW_HIDE );
 			if ( prevMode == CEF_MODE_MENU )
@@ -2153,12 +2220,129 @@ private:
 			JsonExtractString( msg, "value", names );
 			SendResponse( reqId, BuildCvarsJson( names ) );
 		}
+		else if ( type == "hudBlurRects" )
+		{
+			std::string payload;
+			JsonExtractString( msg, "value", payload );
+			UpdateHudBlurRegion( payload );
+		}
+	}
+
+	void EnsureBlurWindow()
+	{
+		if ( m_blurHwnd || !m_gameHwnd || !m_hostHwnd ) return;
+		EnsureDwmLoaded();
+		if ( !s_pfnSetWindowCompositionAttribute ) return;
+
+		HINSTANCE hInst = GetModuleHandleW( NULL );
+		if ( !s_bBlurClassReg )
+		{
+			WNDCLASSEXW wc = { 0 };
+			wc.cbSize = sizeof( wc );
+			wc.lpfnWndProc = CefBlurWndProc;
+			wc.hInstance = hInst;
+			wc.lpszClassName = kCefBlurClass;
+			if ( RegisterClassExW( &wc ) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS )
+				s_bBlurClassReg = true;
+		}
+
+		int w = ( m_lastScreenRect.right - m_lastScreenRect.left ) > 0 ? ( m_lastScreenRect.right - m_lastScreenRect.left ) : 1280;
+		int h = ( m_lastScreenRect.bottom - m_lastScreenRect.top ) > 0 ? ( m_lastScreenRect.bottom - m_lastScreenRect.top ) : 720;
+
+		m_blurHwnd = CreateWindowExW(
+			WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_NOPARENTNOTIFY,
+			kCefBlurClass, L"",
+			WS_POPUP,
+			m_lastScreenRect.left, m_lastScreenRect.top, w, h,
+			m_gameHwnd, NULL, hInst, NULL );
+		if ( !m_blurHwnd ) return;
+
+		if ( s_pfnDwmExtendFrame )
+		{
+			DwmMargins margins = { -1, -1, -1, -1 };
+			s_pfnDwmExtendFrame( m_blurHwnd, &margins );
+		}
+
+		WcaAccentPolicy policy = { 0 };
+		policy.AccentState = 3; // ACCENT_ENABLE_BLURBEHIND (hardware DWM Gaussian blur, zero lag)
+		policy.AccentFlags = 0;
+		policy.GradientColor = 0;
+		WcaAttribData data = { 19, &policy, sizeof( policy ) };
+		s_pfnSetWindowCompositionAttribute( m_blurHwnd, &data );
+	}
+
+	void UpdateHudBlurRegion( const std::string &payload )
+	{
+		// Format: "<blurPx>|x,y,w,h,r;x,y,w,h,r;..."
+		size_t bar = payload.find( '|' );
+		int blurPx = ( bar != std::string::npos ) ? atoi( payload.substr( 0, bar ).c_str() ) : 0;
+		if ( blurPx <= 0 || bar == std::string::npos || bar + 1 >= payload.size() )
+		{
+			m_bHasBlurRegion = false;
+			if ( m_blurHwnd ) ShowWindow( m_blurHwnd, SW_HIDE );
+			return;
+		}
+
+		EnsureBlurWindow();
+		if ( !m_blurHwnd ) return;
+
+		HRGN combined = NULL;
+		size_t pos = bar + 1;
+		while ( pos < payload.size() )
+		{
+			size_t semi = payload.find( ';', pos );
+			std::string item = ( semi == std::string::npos ) ? payload.substr( pos ) : payload.substr( pos, semi - pos );
+			pos = ( semi == std::string::npos ) ? payload.size() : semi + 1;
+
+			int x = 0, y = 0, w = 0, h = 0, r = 12;
+			if ( sscanf( item.c_str(), "%d,%d,%d,%d,%d", &x, &y, &w, &h, &r ) >= 4 && w > 2 && h > 2 )
+			{
+				int rad = ( r > 0 ) ? r * 2 : 0;
+				HRGN rgn = CreateRoundRectRgn( x, y, x + w + 1, y + h + 1, rad, rad );
+				if ( rgn )
+				{
+					if ( !combined )
+					{
+						combined = rgn;
+					}
+					else
+					{
+						CombineRgn( combined, combined, rgn, RGN_OR );
+						DeleteObject( rgn );
+					}
+				}
+			}
+		}
+
+		if ( !combined )
+		{
+			m_bHasBlurRegion = false;
+			ShowWindow( m_blurHwnd, SW_HIDE );
+			return;
+		}
+
+		SetWindowRgn( m_blurHwnd, combined, TRUE ); // OS owns combined HRGN now
+		m_bHasBlurRegion = true;
+
+		if ( m_mode == CEF_MODE_HUD && m_hostHwnd )
+		{
+			int bw = m_lastScreenRect.right - m_lastScreenRect.left;
+			int bh = m_lastScreenRect.bottom - m_lastScreenRect.top;
+			if ( bw > 0 && bh > 0 )
+				SetWindowPos( m_blurHwnd, m_hostHwnd, m_lastScreenRect.left, m_lastScreenRect.top, bw, bh, SWP_NOACTIVATE | SWP_SHOWWINDOW );
+		}
+		else
+		{
+			ShowWindow( m_blurHwnd, SW_HIDE );
+		}
 	}
 
 	IGameUI *m_pGameUI;
 	vgui::DHANDLE<CGhCefMainMenuPanel> m_hOverridePanel;
 	HWND m_gameHwnd;
 	HWND m_hostHwnd;
+	HWND m_blurHwnd;
+	bool m_bHasBlurRegion;
 	RECT m_lastScreenRect;
 
 	ICoreWebView2Environment *m_env;
