@@ -1369,10 +1369,11 @@ button, input {
   transition: none !important;
 }
 
-/* Dynamic HUD free positioning + unified custom color */
+/* Dynamic HUD free positioning + unified custom color + blur */
 .hud-overlay {
   --hud-scale: 1;
   --hud-alpha: 0.75;
+  --hud-blur: 14px;
   --hud-color: var(--accent);
   position: fixed;
   inset: 0;
@@ -1388,6 +1389,8 @@ button, input {
 .hud-overlay .hud-card,
 .hud-preview-stage .hud-card {
   background: rgba(var(--l-shade-rgb), var(--hud-alpha));
+  -webkit-backdrop-filter: blur(var(--hud-blur));
+  backdrop-filter: blur(var(--hud-blur));
 }
 .hud-overlay.unified-color .hud-value,
 .hud-overlay.unified-color .hud-speed-val,
@@ -1618,6 +1621,33 @@ button, input {
 .pv-hud-el:hover .hud-card {
   outline: 2px dashed var(--accent);
   outline-offset: 4px;
+}
+
+.pv-resize-handle {
+  position: absolute;
+  top: 6px;
+  right: -7px;
+  bottom: 6px;
+  width: 14px;
+  cursor: ew-resize;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pv-resize-handle::after {
+  content: "";
+  width: 4px;
+  height: 28px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.pv-hud-el:hover .pv-resize-handle::after,
+.pv-resize-handle:active::after {
+  opacity: 0.95;
+  transform: scaleY(1.15);
 }
 
 /* ============================================================================

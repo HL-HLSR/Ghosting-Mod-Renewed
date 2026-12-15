@@ -51,7 +51,8 @@
       stabGhosting: 'Ghosting и Оптимизация',
       secMenuStyle: 'Стиль меню',
       menuStyleLabel: 'Режим главного меню',
-      menuStyleDesc: 'Переключение между современным HLSR Launcher и классическим VGUI2 на HTML',
+      menuStyleDesc: 'Переключение на настоящий VGUI (вернуть обратно в HLSR CEF можно по клавише F9)',
+      hudBlur: 'Блюр HUD',
       secThemes: 'Темы оформления (HLSR Launcher)',
       paperAccent: 'Акцент «Бумаги»:',
       secLayout: 'Верстка интерфейса',
@@ -151,7 +152,8 @@
       stabGhosting: 'Ghosting & Optimize',
       secMenuStyle: 'Menu Style',
       menuStyleLabel: 'Main Menu Style',
-      menuStyleDesc: 'Switch between modern HLSR Launcher and recreated Classic VGUI2 in HTML',
+      menuStyleDesc: 'Switch to real native VGUI (press F9 anytime to return to HLSR CEF)',
+      hudBlur: 'HUD Blur',
       secThemes: 'Themes (HLSR Launcher)',
       paperAccent: 'Paper accent:',
       secLayout: 'Interface Layout',
@@ -215,6 +217,7 @@
     animations: true,
     hudScale: 1.0,
     hudAlpha: 0.75,
+    hudBlurPx: 14,
     hudUnifiedColor: true,
     hudColorHex: '#FFDC00',
     hudPos: {
@@ -222,6 +225,12 @@
       suit: { x: 20, y: 91 },
       ups:  { x: 50, y: 91 },
       ammo: { x: 90, y: 91 },
+    },
+    hudWidth: {
+      hp:   126,
+      suit: 126,
+      ups:  156,
+      ammo: 164,
     },
     hudShowHp: true,
     hudShowSuit: true,
@@ -317,24 +326,35 @@
     const hud = $('#hud-overlay');
     const pvStage = $('#hud-preview-stage');
     const hex = prefs.hudColorHex || '#FFDC00';
+    const hudBlur = prefs.hudBlurPx != null ? prefs.hudBlurPx : 14;
     [hud, pvStage].forEach((el) => {
       if (!el) return;
       el.style.setProperty('--hud-scale', String(prefs.hudScale));
       el.style.setProperty('--hud-alpha', String(prefs.hudAlpha));
+      el.style.setProperty('--hud-blur', `${hudBlur}px`);
       el.style.setProperty('--hud-color', hex);
       el.classList.toggle('unified-color', !!prefs.hudUnifiedColor);
     });
 
     const pos = prefs.hudPos || DEFAULT_PREFS.hudPos;
+    const widths = prefs.hudWidth || DEFAULT_PREFS.hudWidth;
     ['hp', 'suit', 'ups', 'ammo'].forEach((k) => {
       const p = pos[k] || DEFAULT_PREFS.hudPos[k];
+      const w = widths[k] || DEFAULT_PREFS.hudWidth[k];
       const realEl = $(`#hud-pos-${k}`);
-      if (realEl) { realEl.style.left = `${p.x}%`; realEl.style.top = `${p.y}%`; }
+      if (realEl) {
+        realEl.style.left = `${p.x}%`;
+        realEl.style.top = `${p.y}%`;
+        const card = realEl.querySelector('.hud-card');
+        if (card) card.style.minWidth = `${w}px`;
+      }
       const pvEl = $(`#pv-${k}`);
       if (pvEl) {
         pvEl.style.left = `${p.x}%`;
         pvEl.style.top = `${p.y}%`;
         pvEl.style.transform = `translate(-50%, -50%) scale(${(0.55 * prefs.hudScale).toFixed(3)})`;
+        const card = pvEl.querySelector('.hud-card');
+        if (card) card.style.minWidth = `${w}px`;
       }
     });
 
@@ -728,6 +748,11 @@
     $('#val-hud-alpha').textContent = `${Math.round(prefs.hudAlpha * 100)}%`;
     updateSliderVisual($('#opt-hud-alpha'), $('#track-hud-alpha'));
 
+    const hb = prefs.hudBlurPx != null ? prefs.hudBlurPx : 14;
+    $('#opt-hud-blur').value = String(hb);
+    $('#val-hud-blur').textContent = `${hb}px`;
+    updateSliderVisual($('#opt-hud-blur'), $('#track-hud-blur'));
+
     $('#opt-hud-hp').checked = !!prefs.hudShowHp;
     $('#opt-hud-suit').checked = !!prefs.hudShowSuit;
     $('#opt-hud-ups').checked = !!prefs.hudShowUps;
@@ -913,7 +938,12 @@
 
     // Appearance & Layout settings
     $$('#ui-style-tabs .tab-btn').forEach((b) => b.addEventListener('click', () => {
-      prefs.uiStyle = b.dataset.style;
+      if (b.dataset.style === 'vgui') {
+        // Switch cleanly to real native VGUI (F9 brings CEF back!)
+        if (window.bttrui) window.bttrui.setEnabled(false);
+        return;
+      }
+      prefs.uiStyle = 'hlsr';
       savePrefs();
       applyPrefsToDom();
     }));
@@ -958,7 +988,9 @@
       prefs.hudColorHex = DEFAULT_PREFS.hudColorHex;
       prefs.hudScale = DEFAULT_PREFS.hudScale;
       prefs.hudAlpha = DEFAULT_PREFS.hudAlpha;
+      prefs.hudBlurPx = DEFAULT_PREFS.hudBlurPx;
       prefs.hudPos = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudPos));
+      prefs.hudWidth = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudWidth));
       prefs.hudShowHp = prefs.hudShowSuit = prefs.hudShowUps = prefs.hudShowAmmo = true;
       savePrefs(); applyPrefsToDom(); loadSettings();
     });
@@ -981,6 +1013,9 @@
     });
     bindSlider('#opt-hud-alpha', '#track-hud-alpha', '#val-hud-alpha', (v) => `${Math.round(parseFloat(v) * 100)}%`, (v) => {
       prefs.hudAlpha = parseFloat(v); savePrefs(); applyPrefsToDom();
+    });
+    bindSlider('#opt-hud-blur', '#track-hud-blur', '#val-hud-blur', (v) => `${v}px`, (v) => {
+      prefs.hudBlurPx = parseInt(v, 10); savePrefs(); applyPrefsToDom();
     });
     $('#opt-hud-hp').addEventListener('change', (e) => { prefs.hudShowHp = e.target.checked; savePrefs(); applyPrefsToDom(); });
     $('#opt-hud-suit').addEventListener('change', (e) => { prefs.hudShowSuit = e.target.checked; savePrefs(); applyPrefsToDom(); });
@@ -1124,6 +1159,7 @@
     $$('.pv-hud-el').forEach((el) => {
       let dragging = false;
       el.addEventListener('pointerdown', (e) => {
+        if (e.target.classList.contains('pv-resize-handle')) return;
         dragging = true;
         el.setPointerCapture(e.pointerId);
         e.preventDefault();
@@ -1139,6 +1175,32 @@
         applyPrefsToDom();
       });
       el.addEventListener('pointerup', () => { dragging = false; });
+    });
+
+    // Edge resize handles to widen/shrink individual HUD cards
+    $$('.pv-resize-handle').forEach((handle) => {
+      let resizing = false;
+      let startX = 0;
+      let startW = 130;
+      const key = handle.dataset.resize;
+      handle.addEventListener('pointerdown', (e) => {
+        resizing = true;
+        startX = e.clientX;
+        if (!prefs.hudWidth) prefs.hudWidth = JSON.parse(JSON.stringify(DEFAULT_PREFS.hudWidth));
+        startW = prefs.hudWidth[key] || DEFAULT_PREFS.hudWidth[key];
+        handle.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+        e.preventDefault();
+      });
+      handle.addEventListener('pointermove', (e) => {
+        if (!resizing) return;
+        const delta = (e.clientX - startX) / (0.55 * prefs.hudScale * pvZoom);
+        const nextW = Math.max(96, Math.min(420, Math.round(startW + delta * 2)));
+        prefs.hudWidth[key] = nextW;
+        savePrefs();
+        applyPrefsToDom();
+      });
+      handle.addEventListener('pointerup', () => { resizing = false; });
     });
   }
 

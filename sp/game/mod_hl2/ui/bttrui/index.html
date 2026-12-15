@@ -211,11 +211,11 @@
               <div class="setting-row">
                 <div>
                   <div data-i18n="menuStyleLabel">Режим главного меню</div>
-                  <div class="item-sub" data-i18n="menuStyleDesc">Переключение между современным HLSR Launcher и воссозданным классическим VGUI2 на HTML</div>
+                  <div class="item-sub" data-i18n="menuStyleDesc">Переключение на настоящий VGUI (вернуть обратно в HLSR CEF можно по клавише F9)</div>
                 </div>
                 <div class="tabs" id="ui-style-tabs">
-                  <button class="tab-btn active" data-style="hlsr">HLSR Launcher</button>
-                  <button class="tab-btn" data-style="classic">Classic VGUI2</button>
+                  <button class="tab-btn active" data-style="hlsr">HLSR CEF</button>
+                  <button class="tab-btn" data-style="vgui">Classic VGUI</button>
                 </div>
               </div>
 
@@ -321,6 +321,17 @@
 
                     <div class="pers-slider-block">
                       <div class="pers-slider-head">
+                        <span data-i18n="hudBlur">Блюр HUD</span>
+                        <span id="val-hud-blur" class="val-badge">14px</span>
+                      </div>
+                      <div class="gx-slider__track" id="track-hud-blur" style="--from:0%;--to:44%;--default:44%;">
+                        <span class="gx-slider__default"></span>
+                        <input id="opt-hud-blur" class="gx-range" type="range" min="0" max="32" step="2" data-default="14" />
+                      </div>
+                    </div>
+
+                    <div class="pers-slider-block">
+                      <div class="pers-slider-head">
                         <span data-i18n="hudScale">Масштаб HUD</span>
                         <span id="val-hud-scale" class="val-badge">100%</span>
                       </div>
@@ -387,15 +398,19 @@
                       <img src="assets/hud-preview-bg.webp" alt="HL2 Preview" class="hud-preview-img" draggable="false" />
                       <div class="pv-hud-el" data-el="hp" id="pv-hp">
                         <div class="hud-card"><div class="hud-label">HP</div><div class="hud-value">100</div><div class="hud-bar"><div class="hud-bar-fill" style="width:100%"></div></div></div>
+                        <div class="pv-resize-handle" data-resize="hp" title="Потяните, чтобы изменить ширину"></div>
                       </div>
                       <div class="pv-hud-el" data-el="suit" id="pv-suit">
                         <div class="hud-card"><div class="hud-label">SUIT</div><div class="hud-value">60</div><div class="hud-bar"><div class="hud-bar-fill hud-bar-accent" style="width:60%"></div></div></div>
+                        <div class="pv-resize-handle" data-resize="suit" title="Потяните, чтобы изменить ширину"></div>
                       </div>
                       <div class="pv-hud-el" data-el="ups" id="pv-ups">
                         <div class="hud-card hud-speed-card"><div class="hud-speed-val">412</div><div class="hud-label">UPS</div><div class="hud-bar"><div class="hud-bar-fill hud-bar-accent" style="width:52%"></div></div></div>
+                        <div class="pv-resize-handle" data-resize="ups" title="Потяните, чтобы изменить ширину"></div>
                       </div>
                       <div class="pv-hud-el" data-el="ammo" id="pv-ammo">
                         <div class="hud-card"><div class="hud-label">AMMO</div><div class="hud-ammo-vals"><span class="hud-value">45</span><span class="hud-ammo-sep">/</span><span class="hud-ammo-res">162</span><span class="hud-ammo-alt">+3</span></div></div>
+                        <div class="pv-resize-handle" data-resize="ammo" title="Потяните, чтобы изменить ширину"></div>
                       </div>
                     </div>
                   </div>

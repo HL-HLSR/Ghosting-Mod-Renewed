@@ -32,6 +32,7 @@
 #include "c_basehlplayer.h"
 #include "basecombatweapon_shared.h"
 
+#include <vgui/Cursor.h>
 #include <vgui/IPanel.h>
 #include <vgui/ISurface.h>
 #include <vgui/IVGui.h>
@@ -277,7 +278,7 @@ public:
 
 	void Shutdown( IGameUI *pGameUI )
 	{
-		Deactivate( pGameUI );
+		Deactivate( pGameUI, 0 );
 		if ( m_hPanel.Get() ) { m_hPanel->MarkForDeletion(); m_hPanel = NULL; }
 		if ( m_fdWrite >= 0 ) { SendLine( "{\"type\":\"quit\"}" ); close( m_fdWrite ); m_fdWrite = -1; }
 		if ( m_fdRead >= 0 ) { close( m_fdRead ); m_fdRead = -1; }
@@ -1094,6 +1095,7 @@ public:
 		SetPaintBorderEnabled( false );
 		SetMouseInputEnabled( false );
 		SetKeyBoardInputEnabled( false );
+		SetCursor( vgui::dc_blank );
 		SetBounds( 0, 0, 1, 1 );
 		SetVisible( true );
 	}
@@ -1231,6 +1233,11 @@ public:
 		if ( m_mode != CEF_MODE_HIDDEN )
 		{
 			SyncPopupBounds();
+			if ( m_mode == CEF_MODE_MENU && vgui::surface() )
+			{
+				// dc_blank tells vguimatsurface not to overwrite the Win32 cursor (stops WebView2 cursor flicker!)
+				vgui::surface()->SetCursor( vgui::dc_blank );
+			}
 		}
 
 		// Push live state to JS: 30 Hz in HUD mode, ~4 Hz or on-change in Menu mode
@@ -1271,8 +1278,9 @@ public:
 		m_bPrevF9 = f9;
 	}
 
-	void Deactivate( IGameUI *pGameUI )
+	void Deactivate( IGameUI *pGameUI, vgui::VPANEL basePanel )
 	{
+		const bool wasActive = ( m_mode != CEF_MODE_HIDDEN ) || m_bOverrideInstalled;
 		SetOverlayMode( CEF_MODE_HIDDEN );
 		m_bNativeBypass = false;
 		if ( m_bOverrideInstalled )
@@ -1281,12 +1289,39 @@ public:
 				pGameUI->SetMainMenuOverride( NULL );
 			m_bOverrideInstalled = false;
 		}
+		if ( m_hOverridePanel.Get() )
+		{
+			m_hOverridePanel->SetVisible( false );
+			m_hOverridePanel->MarkForDeletion();
+			m_hOverridePanel = NULL;
+		}
+		if ( wasActive )
+		{
+			// Restore stock CGameMenu visibility if switching cleanly back to VGUI
+			if ( basePanel && vgui::ipanel() )
+			{
+				const int count = vgui::ipanel()->GetChildCount( basePanel );
+				for ( int i = 0; i < count; ++i )
+				{
+					vgui::VPANEL ch = vgui::ipanel()->GetChild( basePanel, i );
+					if ( !ch ) continue;
+					const char *cls = vgui::ipanel()->GetClassName( ch );
+					const char *name = vgui::ipanel()->GetName( ch );
+					if ( ( cls && Q_strcmp( cls, "CGameMenu" ) == 0 ) ||
+					     ( name && Q_strcmp( name, "GameMenu" ) == 0 ) )
+					{
+						vgui::ipanel()->SetVisible( ch, true );
+					}
+				}
+			}
+			ReturnFocusToGame();
+		}
 		PollF9WhenInactive();
 	}
 
 	void Shutdown( IGameUI *pGameUI )
 	{
-		Deactivate( pGameUI );
+		Deactivate( pGameUI, 0 );
 		if ( m_hOverridePanel.Get() )
 		{
 			m_hOverridePanel->MarkForDeletion();
@@ -2116,7 +2151,7 @@ void GhCefUi_SyncOverride( IGameUI *pGameUI, vgui::VPANEL basePanel, bool bGameU
 	if ( gh_cef_ui.GetBool() )
 		s_CefRuntime.Sync( pGameUI, basePanel, bGameUIVisible );
 	else
-		s_CefRuntime.Deactivate( pGameUI );
+		s_CefRuntime.Deactivate( pGameUI, basePanel );
 }
 
 void GhCefUi_Shutdown( IGameUI *pGameUI )
